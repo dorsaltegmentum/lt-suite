@@ -200,6 +200,19 @@ def boundary_map(module: dict) -> dict:
     lowered = cause and cause[0].lower() + cause[1:]
     reach = lock_reach(module)
     passing = single_pass_pages(module)
+    # The inventory may name a checkpoint that the page walk did not flag. One with no
+    # page index cannot be placed, so it stops the run at the first page.
+    first = min((p["page_index"] for p in pages if p.get("page_index") is not None), default=1)
+    checkpoints = set(cb.get("checkpoint_pages") or []) | {
+        c["page_index"] if c.get("page_index") is not None else first
+        for c in cb.get("checkpoints") or [] if c.get("in_flow")}
+    checkpoints |= {p.get("page_index") for p in pages if p.get("is_checkpoint")}
+    declared_single = set(cb.get("single_attempt_items") or [])
+    reports = {p.get("page_index") for p in pages if p.get("is_report_page")}
+    for idx in checkpoints - reports:
+        doors.append({"class": "checkpoint-page", "severity": SEVERITY["checkpoint-page"],
+                      "page_index": idx, "item_id": None,
+                      "detail": "never advance past a Checkpoint page"})
     for p in pages:
         idx = p.get("page_index")
         if p.get("is_report_page"):
@@ -208,10 +221,6 @@ def boundary_map(module: dict) -> dict:
                           "detail": "the report page is never visited; its panels are mirrors "
                                     "and its panel keys repeat keys of real pages"})
             continue
-        if p.get("is_checkpoint"):
-            doors.append({"class": "checkpoint-page", "severity": SEVERITY["checkpoint-page"],
-                          "page_index": idx, "item_id": None,
-                          "detail": "never advance past a Checkpoint page"})
         for it in p.get("items", []):
             if submitted_single(it) and idx in passing:
                 where = (f"and {lowered}" if reach["run_locked"] else
@@ -222,7 +231,7 @@ def boundary_map(module: dict) -> dict:
                                        "detail": f"{it['type']} is single-attempt, the capture "
                                                  f"reads it read_only and answered, {where}: "
                                                  f"already submitted"})
-            elif it.get("attempts") == "single":
+            elif it.get("attempts") == "single" or it["item_id"] in declared_single:
                 why = ("" if not submitted_single(it) else
                        ". The response appears submitted; checkpoint and run-lock evidence remain absent" if cause is None else
                        f". The capture reads it submitted and {lowered}, but page {idx} does "

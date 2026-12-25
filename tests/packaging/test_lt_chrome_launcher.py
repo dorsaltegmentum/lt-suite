@@ -462,7 +462,7 @@ def test_lt_chrome_snippet_and_install(sandbox, setup_module, capsys):
     assert cfg['command'] == 'node'
     assert cfg['startup_timeout_sec'] == 30
     assert cfg['default_tools_approval_mode'] == 'prompt'
-    assert cfg['enabled_tools'] == ['list_pages','select_page','navigate_page','evaluate_script','take_screenshot','wait_for']
+    assert cfg['enabled_tools'] == ['list_pages','select_page','navigate_page','evaluate_script','take_screenshot']
     assert cfg['env_vars'] == ['LT_SUITE_CONFIG','XDG_CONFIG_HOME','XDG_CACHE_HOME','APPDATA','LOCALAPPDATA']
     assert setup.main(['lt-chrome','install']) == 0
     target = Path(capsys.readouterr().out.strip())
@@ -668,7 +668,8 @@ _probe_spec = importlib.util.spec_from_file_location('ltchrome_probe_tests', Pat
 _probe_module = importlib.util.module_from_spec(_probe_spec)
 _probe_spec.loader.exec_module(_probe_module)
 configured_server = _probe_module.configured_server
-command_for, probe, DOCUMENTED_TOOLS = _probe_module.command_for, _probe_module.probe, _probe_module.DOCUMENTED_TOOLS
+command_for, probe = _probe_module.command_for, _probe_module.probe
+SERVER_TOOLS, FALLBACK_TOOLS = _probe_module.SERVER_TOOLS, _probe_module.FALLBACK_TOOLS
 
 
 @pytest.mark.parametrize('root', [True,False])
@@ -717,7 +718,7 @@ def workspace_isolation(configured_server, tmp_path, root, layout, *, interprete
             f.write_text('#!/bin/sh\necho planted-'+name+' > '+shlex.quote(str(marker))+'\nexit 7\n', encoding='utf-8', newline="\n")
             f.chmod(0o755)
     try:
-        assert probe(command if command is not None else command_for(root),home,env) == DOCUMENTED_TOOLS
+        assert probe(command if command is not None else command_for(root),home,env) == (SERVER_TOOLS if root else FALLBACK_TOOLS)
     finally:
         assert not marker.exists(), 'workspace executable ran: ' + marker.read_text(encoding='utf-8')
 

@@ -45,7 +45,6 @@ if __name__ == "__main__" and not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import argparse
-import decimal
 import hashlib
 import importlib
 import io
@@ -54,7 +53,6 @@ import os
 import re
 import shutil
 import subprocess
-import tempfile
 from dataclasses import dataclass, field
 
 from ltcore import config
@@ -112,6 +110,11 @@ class Result:
         return self.status in ("cleaned", "unchanged", "ran")
 
 
+def _tempdir(prefix: str):
+    import tempfile
+    return tempfile.TemporaryDirectory(prefix=prefix)
+
+
 def _optional(name):
     try:
         return importlib.import_module(name)
@@ -162,6 +165,7 @@ def build_argv(entry: dict, *, src: str | None = None, dst: str | None = None,
 
 def _replace(path: Path, data: bytes):
     """Replace through a closed temporary file on the destination filesystem."""
+    import tempfile
     temporary = None
     try:
         with tempfile.NamedTemporaryFile(dir=path.parent, prefix=".lt-clean-", delete=False) as f:
@@ -190,7 +194,7 @@ def _page_count(data: bytes) -> int | None:
     if executable is None:
         return None
     try:
-        with tempfile.TemporaryDirectory(prefix="lt-pages-") as directory:
+        with _tempdir("lt-pages-") as directory:
             path = Path(directory) / "document.pdf"
             path.write_bytes(data)
             completed = subprocess.run([executable, "--show-npages", str(path)],
@@ -227,7 +231,7 @@ def run_cleaner(entry: dict, path: str | os.PathLike, *, timeout_s: int | None =
         if isinstance(timeout, bool) or not isinstance(timeout, int) or timeout <= 0:
             raise CleanerError("timeout_s must be a positive integer")
         original = path.read_bytes()
-        with tempfile.TemporaryDirectory(prefix="lt-clean-") as directory:
+        with _tempdir("lt-clean-") as directory:
             src = Path(directory) / f"in{path.suffix}"
             dst = Path(directory) / f"out{path.suffix}"
             src.write_bytes(original)
@@ -400,6 +404,7 @@ def _qpdf_json(executable: str, path: Path, *, warnings_ok: bool = False) -> lis
     if completed.returncode not in ((0, 3) if warnings_ok else (0,)):
         raise CleanerError(f"qpdf --json exit {completed.returncode}: {completed.stderr.strip()}")
     try:
+        import decimal
         doc = json.loads(completed.stdout, parse_float=decimal.Decimal)
         objects = doc["qpdf"]
         complete = (doc["version"] == 2 and len(objects) == 2
@@ -413,6 +418,7 @@ def _qpdf_json(executable: str, path: Path, *, warnings_ok: bool = False) -> lis
 
 def _json_text(value) -> str:
     """JSON text in which Decimal values keep the exact digits qpdf wrote."""
+    import decimal
     if isinstance(value, decimal.Decimal):
         return format(value, "f")
     if isinstance(value, dict):
@@ -425,7 +431,7 @@ def _json_text(value) -> str:
 
 def _qpdf_rewrite(executable: str, data: bytes) -> bytes:
     """One qpdf pass: linearized, without /Info, the old /ID or catalog XMP."""
-    with tempfile.TemporaryDirectory(prefix="lt-pdf-") as directory:
+    with _tempdir("lt-pdf-") as directory:
         src, dst = Path(directory) / "in.pdf", Path(directory) / "out.pdf"
         update = Path(directory) / "update.json"
         src.write_bytes(data)
@@ -564,7 +570,7 @@ def metadata_left(data: bytes) -> list[str] | None:
         if executable is None:
             return None
         try:
-            with tempfile.TemporaryDirectory(prefix="lt-meta-check-") as directory:
+            with _tempdir("lt-meta-check-") as directory:
                 path = Path(directory) / "document.pdf"
                 path.write_bytes(data)
                 objects = _qpdf_json(executable, path)
@@ -628,7 +634,7 @@ def strip_pdf_metadata(path) -> Result:
         else:
             steps.append("object/JPEG metadata strip skipped (needs pikepdf and Pillow)")
         if exiftool is not None:
-            with tempfile.TemporaryDirectory(prefix="lt-meta-") as directory:
+            with _tempdir("lt-meta-") as directory:
                 temporary = Path(directory) / "document.pdf"
                 temporary.write_bytes(cleaned)
                 completed = subprocess.run(

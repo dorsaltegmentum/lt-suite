@@ -75,3 +75,8 @@ test('sanitize: course titles drop hidden HTML and Unicode format controls', asy
   });
   assert.equal(r.doc.lesson.course_title, 'Course title');
 });
+
+test('sanitize: a lone surrogate is sent as U+FFFD, which the sink can encode', async () => {
+  const r = await capture('cut \ud83d here, whole \u{1f600}');
+  assert.equal(r.doc.pages[0].items[0].prompt_text, 'cut \ufffd here, whole \u{1f600}');
+});

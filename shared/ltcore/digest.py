@@ -47,9 +47,9 @@ from pathlib import Path
 if __name__ == "__main__" and not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-import argparse  # noqa: E402
 import hashlib  # noqa: E402
 import json  # noqa: E402
+import os  # noqa: E402
 
 NEEDS: list[str] = []
 
@@ -112,6 +112,23 @@ def canonical_bytes(view: dict) -> bytes:
 
 def question_digest(module: dict) -> str:
     return hashlib.sha256(canonical_bytes(question_view(module))).hexdigest()
+
+
+def write_atomic(path: str | Path, text: str) -> None:
+    """Replace ``path`` with UTF-8 ``text`` in one step; a failed write keeps the old file."""
+    import tempfile
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, scratch = tempfile.mkstemp(prefix=f".{path.stem}-", dir=path.parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
+            f.write(text)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(scratch, path)
+    finally:
+        if os.path.exists(scratch):
+            os.unlink(scratch)
 
 
 def digest_of_file(path: str | Path) -> str:
@@ -187,7 +204,7 @@ def plan_pins(folder: Path) -> tuple[dict[Path, str], list[str], list[str]]:
     for p in answers:
         try:
             doc = json.loads(p.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError) as e:
+        except (OSError, ValueError) as e:
             errors.append(f"{p}: {e}")
             continue
         src = doc.get("source_module") or {}
@@ -198,7 +215,7 @@ def plan_pins(folder: Path) -> tuple[dict[Path, str], list[str], list[str]]:
         try:
             mod_bytes = current_bytes(mod_path.resolve())
             mod = json.loads(mod_bytes)
-        except (OSError, json.JSONDecodeError) as e:
+        except (OSError, ValueError) as e:
             errors.append(f"{p}: {mod_path}: {e}")
             continue
         sha, qd = hashlib.sha256(mod_bytes).hexdigest(), question_digest(mod)
@@ -215,7 +232,7 @@ def plan_pins(folder: Path) -> tuple[dict[Path, str], list[str], list[str]]:
     for p in reports:
         try:
             doc = json.loads(p.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError) as e:
+        except (OSError, ValueError) as e:
             errors.append(f"{p}: {e}")
             continue
         src = doc.get("source_answers")
@@ -269,7 +286,7 @@ def fix_pins(folder: str | Path, *, check: bool = False, out=None) -> int:
         print(f"OK: every pin under {folder} is current", file=out)
         return 0
     for p, text in sorted(new_text.items()):
-        p.write_text(text, encoding="utf-8", newline="\n")
+        write_atomic(p, text)
     for c in changes:
         print(f"fixed: {c}", file=out)
     print(f"{len(new_text)} file(s) rewritten under {folder}", file=out)
@@ -277,6 +294,8 @@ def fix_pins(folder: str | Path, *, check: bool = False, out=None) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
+    import argparse
+
     from ltcore.streams import configure_utf8
     configure_utf8()
 
@@ -299,13 +318,13 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         doc = json.loads(args.path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as e:
+    except (OSError, ValueError) as e:
         print(f"FATAL: {e}", file=sys.stderr)
         return 3
     if args.diff:
         try:
             new = json.loads(args.diff.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError) as e:
+        except (OSError, ValueError) as e:
             print(f"FATAL: {e}", file=sys.stderr)
             return 3
         diffs = question_diff(doc, new)

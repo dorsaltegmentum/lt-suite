@@ -378,7 +378,9 @@ def auto_route(S, D, spec, boxes):
         x = spec.get("x")
         if x is None:
             x = S.x if D.x0 + 12 <= S.x <= D.x1 - 12 else (D.x if S.x0 + 12 <= D.x <= S.x1 - 12 else (ox0 + ox1) / 2)
-        if D.y0 >= S.y1:
+        if not ox0 <= x <= ox1:      # a hinted port past the other box would end in empty space
+            pass
+        elif D.y0 >= S.y1:
             cands.append([(x, S.y1), (x, D.y0)])
         elif S.y0 >= D.y1:
             cands.append([(x, S.y0), (x, D.y1)])
@@ -387,7 +389,9 @@ def auto_route(S, D, spec, boxes):
         y = spec.get("y")
         if y is None:
             y = S.y if D.y0 + 8 <= S.y <= D.y1 - 8 else (D.y if S.y0 + 8 <= D.y <= S.y1 - 8 else (oy0 + oy1) / 2)
-        if D.x0 >= S.x1:
+        if not oy0 <= y <= oy1:
+            pass
+        elif D.x0 >= S.x1:
             cands.append([(S.x1, y), (D.x0, y)])
         elif S.x0 >= D.x1:
             cands.append([(S.x0, y), (D.x1, y)])
@@ -414,6 +418,8 @@ def auto_route(S, D, spec, boxes):
         p3 = port(D, "T" if down else "B", tx if tx is not None else 0.5)
         chans = [spec["ch"]] if "ch" in spec else [(p0[1] + p3[1]) / 2, p0[1] + (16 if down else -16), p3[1] - (16 if down else -16)]
         for ym in chans:
+            if not min(p0[1], p3[1]) < ym < max(p0[1], p3[1]):   # it would double back through its own box
+                continue
             cands.append([p0, (p0[0], ym), (p3[0], ym), p3])
     if shape in (None, "ZH") and (D.x0 > S.x1 + 10 or S.x0 > D.x1 + 10):
         right = D.x0 > S.x1
@@ -421,6 +427,8 @@ def auto_route(S, D, spec, boxes):
         p3 = port(D, "L" if right else "R", tx if tx is not None else 0.5)
         chans = [spec["ch"]] if "ch" in spec else [(p0[0] + p3[0]) / 2, p0[0] + (14 if right else -14), p3[0] - (14 if right else -14)]
         for xm in chans:
+            if not min(p0[0], p3[0]) < xm < max(p0[0], p3[0]):
+                continue
             cands.append([p0, (xm, p0[1]), (xm, p3[1]), p3])
     if shape == "PTS":
         cands.append(spec["pts"](S, D))

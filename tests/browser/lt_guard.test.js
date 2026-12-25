@@ -703,3 +703,37 @@ test('lt_guard: with no script waiting, the deferred mutators lock 5 s after $ro
   assert.throws(() => env.root.removePagesAfterUncommittedCheckpoints(), /never-submit/);
   assert.equal(env.commits.length, 0);
 });
+
+test('lt_guard: the 22nd policy never evicts an earlier one', async () => {
+  const { env, G } = setup();
+  await run(G, POLICY);
+  await run(G, { ...POLICY, never_indexes: [3, 4] });
+  for (let i = 0; i < 25; i++) await run(G, { ...POLICY, never_routes: ['complete', 'r' + i] });
+  assert.equal(env.navigateEvent(H.DEFAULT_ORIGIN + RUN + '/page/4').canceled, true, 'page 4 stays forbidden');
+});
+test('lt_guard: a commit word after 300 label characters still blocks the click', () => {
+  const { env, G } = setup();
+  let calls = 0;
+  const b = env.el('button', { text: 'x'.repeat(300) + ' Submit attempt', on: { click: () => { calls++; } } });
+  b.click();
+  assert.equal(calls, 0);
+  assert.equal(G.trips(), 1);
+});
+test('lt_guard: a script press on an input or aria-label Check Answer needs a token', () => {
+  const { env, G } = setup();
+  let calls = 0;
+  const on = { click: () => { calls++; } };
+  env.el('input', { attrs: { type: 'button', value: 'Check Answer' }, on }).click();
+  env.el('button', { attrs: { 'aria-label': 'Check Answer' }, on }).click();
+  assert.equal(calls, 0);
+  assert.equal(G.trips(), 2);
+});
+test('lt_guard: a control the guard cannot read is blocked', () => {
+  const { env, G } = setup();
+  let calls = 0;
+  const b = env.el('button', { text: 'Save', on: { click: () => { calls++; } } });
+  b.getAttribute = () => ({ toString() { throw new Error('unreadable'); } });
+  b.click();
+  assert.equal(calls, 0);
+  assert.equal(G.status().guard_trips, 1);
+});

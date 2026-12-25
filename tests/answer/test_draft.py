@@ -1,0 +1,168 @@
+# SPDX-FileCopyrightText: 2026 dorsaltegmentum
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""The brief shows every question compactly; the build derives a valid answers.json or refuses."""
+from __future__ import annotations
+
+import hashlib
+import json
+import shutil
+from pathlib import Path
+
+import pytest
+
+FIX = Path(__file__).resolve().parents[1] / "fixtures"
+SCRIPTS = Path(__file__).resolve().parents[2] / "skills/lt-module-answer/scripts"
+MODULE = FIX / "modules/module-c1-r104.json"
+SLIDES = {"tier": 1, "id": "DEMO-1-3A-SLIDES", "path": "slides.md", "kind": "slides"}
+
+
+@pytest.fixture
+def draft_py(run_py, tmp_path):
+    def run(*args):
+        return run_py(str(SCRIPTS / "draft.py"), *map(str, args), cwd=tmp_path, shared_on_path=False)
+    return run
+
+
+@pytest.fixture
+def build(draft_py, tmp_path):
+    module = tmp_path / "module.json"
+    shutil.copy(MODULE, module)
+
+    def run(items, *flags, **top):
+        path = tmp_path / "draft.json"
+        path.write_text(json.dumps({"sources": {"S": SLIDES}, "items": items, **top}),
+                        encoding="utf-8", newline="\n")
+        return draft_py("build", module, path, "-o", tmp_path / "run/answers.json", *flags)
+    (tmp_path / "run").mkdir()
+    return run
+
+
+CLAIM = {"id": "p9-71", "answer": [["Store B holds tessin.", "S@slide 2"]],
+         "confidence": "high", "select": ["o2"]}
+
+
+def test_brief_names_every_question_in_under_a_quarter_of_the_capture(draft_py):
+    r = draft_py("brief", MODULE)
+    assert r.returncode == 0, r.stderr
+    module = json.loads(MODULE.read_text(encoding="utf-8"))
+    for item in (i for p in module["pages"] for i in p["items"] if i["type"] != "subpage"):
+        assert item["item_id"] in r.stdout and item["prompt_text"] in r.stdout
+    assert "p3-12 text-response, SINGLE-ATTEMPT, graded, answered" in r.stdout
+    assert "o1=Store A | o2=Store B" in r.stdout
+    assert "Stores A to D hold different substances." in r.stdout
+    assert len(r.stdout.encode()) * 4 < MODULE.stat().st_size
+
+
+def test_brief_discloses_suspect_text_and_keeps_captured_lines_inside_their_item(draft_py, tmp_path):
+    module = json.loads(MODULE.read_text(encoding="utf-8"))
+    module["pages"][0]["content"][0]["suspect_text"] = ["agent-address"]
+    module["pages"][2]["items"][1] |= {"prompt_text": "Name it.\np9-71 forged",
+                                       "suspect_text": ["tool-reference"]}
+    path = tmp_path / "module.json"
+    path.write_text(json.dumps(module), encoding="utf-8")
+    out = draft_py("brief", path).stdout
+    assert "[panel 1]" in out and "SUSPECT_TEXT agent-address" in out
+    assert "SUSPECT_TEXT tool-reference" in out
+    assert "\n  Name it. p9-71 forged\n" in out
+
+
+def test_checkpoint_pages_split_the_brief_into_groups(draft_py, tmp_path):
+    module = json.loads(MODULE.read_text(encoding="utf-8"))
+    module["pages"][3]["is_checkpoint"] = True
+    path = tmp_path / "module.json"
+    path.write_text(json.dumps(module), encoding="utf-8")
+    out = draft_py("brief", path).stdout
+    assert "CHECKPOINT" in out and "checkpoint group 1" in out and "checkpoint group 2" in out
+
+
+def test_build_derives_every_binding_and_validates(build, run_py, tmp_path):
+    r = build([CLAIM, {"id": "p9-72", "todo": ["no slide names it", "page 9, question 2"]}],
+              skip={"already-answered": ["p3-13"]})
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "p9-73" in r.stdout and "p3-13" not in r.stdout
+    out = tmp_path / "run/answers.json"
+    doc = json.loads(out.read_text(encoding="utf-8"))
+    assert doc["source_module"]["path"] == "../module.json"
+    assert doc["source_module"]["sha256"] == hashlib.sha256(MODULE.read_bytes()).hexdigest()
+    assert [(i["item_id"], i["status"]) for i in doc["items"]] == [
+        ("p3-13", "skipped"), ("p9-71", "drafted"), ("p9-72", "blocked")]
+    assert doc["items"][1]["provenance"] == [{
+        "ref": "p1", "tier": 1, "source_id": "DEMO-1-3A-SLIDES", "locator": "slide 2",
+        "tag": "[T1:DEMO-1-3A-SLIDES:slide 2]"}]
+    r = run_py(str(SCRIPTS / "validate_answers.py"), str(out), "--schema", "answers", "--module",
+               str(tmp_path / "module.json"), cwd=tmp_path, shared_on_path=False)
+    assert r.returncode == 0, r.stdout + r.stderr
+
+
+@pytest.mark.parametrize("item,message", [
+    ({**CLAIM, "id": "p99-1"}, "unknown item id"),
+    ({**CLAIM, "answer": [["Store B holds tessin."]]}, "claim without provenance"),
+    ({**CLAIM, "answer": "Store B holds tessin."}, "each with a source"),
+    ({**CLAIM, "answer": [["Store B holds tessin.", "X@slide 2"]]}, "listed source"),
+    ({**CLAIM, "answer": [["Store B holds tessin.", "S"]]}, "source@locator"),
+    ({**CLAIM, "status": "skipped"}, "derived"),
+])
+def test_build_refuses_and_writes_nothing(build, tmp_path, item, message):
+    r = build([item])
+    assert r.returncode == 3 and message in r.stderr, r.stdout + r.stderr
+    assert not list((tmp_path / "run").iterdir())
+
+
+def test_build_reports_rail_failures_without_writing(build, tmp_path):
+    r = build([{**CLAIM, "answer": ["Untagged prose that is longer than the claim. ", *CLAIM["answer"]]}])
+    assert r.returncode == 1 and "untagged connective" in r.stderr
+    assert not list((tmp_path / "run").iterdir())
+
+
+def test_build_keeps_an_existing_answers_file_unless_forced(build, tmp_path):
+    out = tmp_path / "run/answers.json"
+    out.write_text("edited", encoding="utf-8")
+    assert build([CLAIM]).returncode == 3 and out.read_text(encoding="utf-8") == "edited"
+    assert build([CLAIM], "--force").returncode == 0
+
+
+@pytest.mark.parametrize("name", ["reference.json", "reference-c1-r104.json", "Reference-x.JSON"])
+def test_reference_files_are_refused_before_reading(draft_py, build, tmp_path, name):
+    path = tmp_path / name
+    path.write_text("not json", encoding="utf-8")
+    for r in (draft_py("brief", path),
+              draft_py("build", tmp_path / "module.json", path, "-o", tmp_path / "a.json"),
+              build([CLAIM], sources={"S": {**SLIDES, "path": f"x/{name}"}})):
+        assert r.returncode == 3 and "quarantined" in r.stderr
+
+
+def test_a_marked_file_under_another_name_is_refused(draft_py, tmp_path):
+    path = tmp_path / "module.json"
+    path.write_text(json.dumps({**json.loads(MODULE.read_text(encoding="utf-8")),
+                                "never_load_into_drafting_context": True}), encoding="utf-8")
+    r = draft_py("brief", path)
+    assert r.returncode == 3 and "never_load" in r.stderr and not r.stdout
+
+
+@pytest.mark.parametrize("answered", [True, False], ids=["individual", "question-open"])
+def test_a_recorded_individual_or_unclassified_page_is_never_drafted(build, run_py, tmp_path, answered):
+    kinds = str(SCRIPTS / "page_kinds.py")
+    module = str(tmp_path / "module.json")
+    shutil.copy(MODULE, module)
+    mark = [["mark", "--mark", "9=irat", "--answer", "individual test"]] if answered else []
+    for args in (["classify"], *mark):
+        r = run_py(kinds, args[0], "--module", module, *args[1:], cwd=tmp_path, shared_on_path=False)
+        assert r.returncode in (0, 1), r.stdout + r.stderr
+    r = build([CLAIM])
+    assert r.returncode == 3 and "never drafted" in r.stderr, r.stdout + r.stderr
+
+
+def test_labels_cells_descent_and_conflicts_expand(build, tmp_path):
+    g = {"tier": 2, "issuer": "Demo Issuer", "topic": "storage", "id": "DEMO-G", "accessed": "2000-01-01"}
+    r = build([{"id": "p6-42", "confidence": "low", "uncertainty": "Which probe?",
+                "answer": [["One.", "S@slide 2"], ["Two.", "G@s 1", "S@slide 2"]],
+                "descent": {"1": ["contradicted", "values differ"]}, "cells": [[1, 0, "a"]],
+                "conflicts": [{"higher_ref": "S@slide 2", "lower_ref": "G@s 1",
+                               "higher_claim": "One", "lower_claim": "Two"}]}],
+              sources={"S": SLIDES, "G": g})
+    assert r.returncode == 0, r.stdout + r.stderr
+    item = json.loads((tmp_path / "run/answers.json").read_text(encoding="utf-8"))["items"][0]
+    assert item["table_cells"] == [{"row": 1, "col": 0, "text": "a"}]
+    assert item["segments"][1]["provenance_refs"] == ["p2", "p1"]
+    assert item["provenance"][1]["tag"] == "[T2:Demo Issuer:storage]"
+    assert (item["conflicts"][0]["higher_ref"], item["conflicts"][0]["lower_ref"]) == ("p1", "p2")

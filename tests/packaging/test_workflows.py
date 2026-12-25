@@ -53,6 +53,9 @@ def test_ci_has_all_jobs_and_installs_before_python_checks():
     assert 'tools/build_dist.py --out dist --check' in '\n'.join(c for _, c in runs(jobs['dist']))
     assert 'area-tests' in '\n'.join(c for _, c in runs(jobs['py']))
     assert jobs['py']['strategy']['matrix']['python'] == ['3.11', '3.13', '3.14']
+    for name in ('py', 'py-ascii'):
+        assert jobs[name]['strategy']['matrix']['shard'] == ['1/3', '2/3', '3/3']
+        assert any('area-tests --shard ${{ matrix.shard }}' in c for _, c in runs(jobs[name]))
     ascii_step = next(s for s in jobs['py-ascii']['steps'] if 'area-tests' in s.get('run', ''))
     assert ascii_step['env'] == {'LC_ALL': 'C', 'LANG': 'C', 'PYTHONUTF8': '0',
                                  'PYTHONCOERCECLOCALE': '0'}

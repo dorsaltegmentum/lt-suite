@@ -1,0 +1,52 @@
+# SPDX-FileCopyrightText: 2026 dorsaltegmentum
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""Size ceilings for the text hosts load into a session, and the rails that text must keep."""
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+import pytest
+
+REPO = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPO / "tools"))
+import check_skills  # noqa: E402
+
+MAX_BYTES = {
+    "AGENTS.md": 3200,
+    "skills/lt-module-fill/SKILL.md": 8200,
+    "skills/lt-module-capture/SKILL.md": 5700,
+    "skills/lt-module-answer/SKILL.md": 5700,
+    "skills/lt-module-export/SKILL.md": 4700,
+    "skills/lt-suite-setup/SKILL.md": 4700,
+    "skills/mechanistic-diagram/SKILL.md": 4700,
+}
+MAX_RULE_BYTES = 1700
+MAX_DESCRIPTION = 180
+SKILLS = sorted(p.relative_to(REPO).as_posix() for p in REPO.glob("skills/*/SKILL.md"))
+RULES = sorted(p.relative_to(REPO).as_posix() for p in REPO.glob("rules/*"))
+
+
+@pytest.mark.parametrize("name", ["AGENTS.md", *RULES, *SKILLS])
+def test_file_fits_its_byte_ceiling(name):
+    # A new skill without a ceiling fails here with a KeyError.
+    limit = MAX_RULE_BYTES if name in RULES else MAX_BYTES[name]
+    size = len((REPO / name).read_bytes().replace(b"\r\n", b"\n"))
+    assert size <= limit, f"{name} is {size} bytes; the ceiling is {limit}"
+
+
+@pytest.mark.parametrize("name", SKILLS)
+def test_description_fits_its_ceiling(name):
+    frontmatter, _, _ = check_skills.parse_frontmatter((REPO / name).read_text(encoding="utf-8"))
+    size = len(frontmatter["description"])
+    assert size <= MAX_DESCRIPTION, f"{name} description is {size} characters"
+
+
+@pytest.mark.parametrize("name", ["AGENTS.md", *RULES])
+def test_always_loaded_text_keeps_all_nine_rails(name):
+    # AGENTS.md and the rule file are the only rails a session holds before a skill loads.
+    block = check_skills.safety_block(REPO)
+    rails = [line for line in block.splitlines() if line[:1].isdigit()]
+    assert [line[:2] for line in rails] == [f"{n}." for n in range(1, 10)]
+    text = (REPO / name).read_text(encoding="utf-8")
+    assert [line for line in rails if line not in text.splitlines()] == []

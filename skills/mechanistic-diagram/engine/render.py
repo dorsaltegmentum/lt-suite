@@ -31,8 +31,8 @@ KEY_ROLES = ["risk", "mech", "anat", "sign", "inv", "dx", "tx"]
 # case.json ("key": {"roles": [...], "arrows": [[label, kind], ...]}).
 KEY_ARROWS = [("Causal link", "stim"), ("Required structure or function", "req"),
               ("Evidence against diagnosis", "excl"), ("Blocked by treatment", "inh")]
-SUB_FS, GROUP_FS, NAMES_FS, KEY_FS = 19, 21, 17, 14      # the title stays 30 px
-TITLE_FS = 30                # title and group name use the configured mono (fonts.mono), Bold
+SUB_FS, GROUP_FS, NAMES_FS, KEY_FS = (themes.TYPE[k] for k in ("subtitle", "group", "members", "body"))
+TITLE_FS = themes.TYPE["title"]                # title and group name use the configured mono (fonts.mono), Bold
 PNG_CORNER = 16          # the PNG page's corner radius in canvas px (containers 12, boxes 7)
 
 
@@ -65,9 +65,16 @@ def round_png(path, r):
     im = Image.open(path).convert("RGBA")
     w, h = im.size
     ss = 4
-    mask = Image.new("L", (w * ss, h * ss), 0)
-    ImageDraw.Draw(mask).rounded_rectangle((0, 0, w * ss - 1, h * ss - 1), radius=r * ss, fill=255)
-    mask = mask.resize((w, h), Image.LANCZOS)
+    k = int(r) + 8                                  # one corner and the filter's reach; the rest is opaque
+    sw, sh = (2 * k, 2 * k) if min(w, h) >= 2 * k else (w, h)
+    small = Image.new("L", (sw * ss, sh * ss), 0)
+    ImageDraw.Draw(small).rounded_rectangle((0, 0, sw * ss - 1, sh * ss - 1), radius=r * ss, fill=255)
+    small = small.resize((sw, sh), Image.LANCZOS)
+    mask = small if (sw, sh) == (w, h) else Image.new("L", (w, h), 255)
+    if mask is not small:
+        for x in (0, k):
+            for y in (0, k):
+                mask.paste(small.crop((x, y, x + k, y + k)), (x and w - k, y and h - k))
     a = im.getchannel("A")
     from PIL import ImageChops
     im.putalpha(ImageChops.multiply(a, mask))
@@ -87,7 +94,7 @@ def used_layers(g):
 def key_block(x, y, w, h, T, case, used=None):
     """Legend panel at (x, y) with size (w, h). With the glyph layers (decor.py): boxes with their role glyph
     and the stage number on the left; arrows, flags, lab marks and range bars on the right."""
-    out = [f'<rect x="{x:.1f}" y="{y:.1f}" width="{w:.1f}" height="{h:.1f}" rx="12" ry="12" fill="{T["key_fill"]}" stroke="{T["key_stroke"]}" stroke-width="1.2"/>',
+    out = [f'<rect x="{x:.1f}" y="{y:.1f}" width="{w:.1f}" height="{h:.1f}" rx="{themes.RADIUS["panel"]}" ry="{themes.RADIUS["panel"]}" fill="{T["key_fill"]}" stroke="{T["key_stroke"]}" stroke-width="{themes.STROKE["panel"]}"/>',
            f'<text x="{x + 16:.1f}" y="{y + 26:.1f}" font-family="{T["mono"]}" font-size="{E.CL_FS}" font-weight="700" fill="{T["cl_text"]}">KEY</text>']
     if used is not None:
         rows, _ = decor.key_layout(x, y, w, h, case, used)
@@ -100,7 +107,7 @@ def key_block(x, y, w, h, T, case, used=None):
         fill, border, text = T["roles"][r]
         yy = top + i * step
         dash = E.anat_dash_attr() if r == "anat" else ""
-        out.append(f'<rect x="{col1:.1f}" y="{yy:.1f}" width="34" height="20" rx="6" fill="{fill}" stroke="{border}" stroke-width="1.5"{dash}/>')
+        out.append(f'<rect x="{col1:.1f}" y="{yy:.1f}" width="34" height="20" rx="{themes.RADIUS["swatch"]}" fill="{fill}" stroke="{border}" stroke-width="{themes.STROKE["node"]}"{dash}/>')
         out.append(f'<text x="{col1 + 46:.1f}" y="{yy + 15:.1f}" font-family="{T["sans"]}" font-size="{KEY_FS}" font-weight="{wt}" fill="{T["ink"]}">{E.esc(ROLE_NAME[r])}</text>')
     col2 = col1 + 46 + max(E.text_w(ROLE_NAME[r]) for r in roles) + 40
     room = x + w - 16 - (col2 + 66)

@@ -21,18 +21,16 @@ answer-bearing match mappings or sheet metadata values enter this store.
 """
 from __future__ import annotations
 
-import argparse
 import copy
 import hashlib
 import json
-import os
 import re
-import tempfile
+import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
 from ltcore import config, rat, store
-from ltcore.digest import canonical_bytes, item_view, normalise_text
+from ltcore.digest import dump_json, item_view, normalise_text, write_atomic
 
 NEEDS = ["schemas/page-kinds.schema.json"]
 SCHEMA = Path(__file__).resolve().parent.parent / NEEDS[0]
@@ -117,23 +115,12 @@ def validate_record(record):
 def atomic_write(path, record):
     """Validate before replacing a store. Never expose a partially written record."""
     validate_record(record)
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, scratch = tempfile.mkstemp(prefix=".page-kinds-", dir=path.parent)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
-            f.write(json.dumps(record, indent=1, ensure_ascii=False) + "\n")
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(scratch, path)
-    finally:
-        if os.path.exists(scratch):
-            os.unlink(scratch)
+    write_atomic(path, dump_json(record))
 
 
 def record_hash(record):
     """Hash exact store serialization, matching atomic_write and CLI files."""
-    return hashlib.sha256((json.dumps(record, indent=1, ensure_ascii=False) + "\n").encode()).hexdigest() if record else None
+    return hashlib.sha256(dump_json(record).encode()).hexdigest() if record else None
 
 
 def page_current(page, record):
@@ -336,6 +323,8 @@ def choose(module, record, policy, index, fill, answer, sheet=None, answers=None
 
 
 def main(argv=None):
+    import argparse
+
     from ltcore.streams import configure_utf8
     configure_utf8()
 
@@ -387,5 +376,5 @@ def main(argv=None):
         return 2 if not decisions else 1 if any(d.get("question") for d in decisions) else 0
     except (config.ConfigError, rat.RatError, OSError, ValueError, KeyError, TypeError) as exc:
         message = str(exc) if isinstance(exc, rat.RatError) else "input, config or root error"
-        print("page-kinds: " + message, file=__import__("sys").stderr)
+        print("page-kinds: " + message, file=sys.stderr)
         return 3

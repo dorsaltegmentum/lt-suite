@@ -3,8 +3,7 @@
 
 # PDF export
 
-`module_pdf.py` typesets a module page to A4 PDFs, `module_pdf_qc.py` checks them, and
-`pdf_base.py` holds the page frame, fonts, themes and styles.
+`--out` is refused inside `notes.graph_path` and `curriculum.root`.
 
 ## Palettes and fonts
 
@@ -36,8 +35,6 @@ the text a PDF actually carries.
 
 ## Page layout rules
 
-The template is a plain list of nodes. `module_pdf.py` changes four behaviours:
-
 1. A paragraph never breaks across a page unless it is taller than 90 percent of one.
 2. A heading never ends a page alone; it stays with the first thing under it.
 3. A "continued" label lands on the page it labels, inside the unit it labels.
@@ -53,8 +50,7 @@ otherwise it is rasterised to a PNG at twice its size and a note says so.
 
 ## QC gates
 
-`module_pdf_qc.py` reads every content line of the page from the source file, never
-through the renderer's tree, and fails a PDF on any of:
+QC compares each PDF with the source page and fails on any of:
 
 - a content line missing from the PDF (compared as text, whitespace ignored);
 - a heading or meta line that ends a page;

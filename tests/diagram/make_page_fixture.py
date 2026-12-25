@@ -22,8 +22,7 @@ DEFAULT_OUT = HERE / "fixtures" / "toy-case-page.html"
 MARKER = "/* ENGINE_SCRIPTS */"
 PAYLOAD = re.compile(r"(data:[a-z/+.-]+;base64,)[A-Za-z0-9+/=]+")
 FONT_FACE = re.compile(r"@font-face\s*\{[^}]*\}\s*")
-ENGINE_SCRIPT = re.compile(r"<script>\n(?:// SPDX[^\n]*\n)*/\* Mechanistic diagram Artifact: the page's pure logic.*?</script>",
-                           re.S)
+ENGINE_SCRIPT = re.compile(r"<script>\n// SPDX.*?</script>", re.S)
 
 
 def strip(html):

@@ -418,3 +418,62 @@ def test_stamp_reports_pending_keys_by_page_without_saved_files(tmp_path):
                                lambda path: False, missing)
     assert stamp.pending_media_keys(missing) == [
         'page 4: pending_keys=30,u30', 'page 5: pending_keys=31']
+
+
+def test_a_refused_reference_never_prints_its_values(tmp_path):
+    # Schema messages quote the offending value, which in a reference is the student's answer.
+    inc, _ = layout(tmp_path)
+    mid = example()['module_id']
+    ref = json.loads(REF_EXAMPLE.read_text(encoding='utf-8'))
+    ref['module_id'] = mid
+    ref['items'][0]['item_id'] = {'text': 'QUARANTINED-ANSWER'}
+    put(inc / f'module-{mid}.json', example())
+    put(inc / f'reference-{mid}.json', ref)
+    r = run(tmp_path, mid)
+    assert r.returncode == 2, r.stdout + r.stderr
+    assert 'QUARANTINED-ANSWER' not in r.stdout + r.stderr
+    assert '[items' in r.stdout, 'the failing location is still named'
+
+
+def test_success_prints_one_line_that_names_a_missing_reference(tmp_path):
+    inc, cap = layout(tmp_path)
+    mid = example()['module_id']
+    put(inc / f'module-{mid}.json', example())
+    (inc / 'media').mkdir()
+    (inc / 'media' / f'lt-{mid}-slide-grid-01.png').write_bytes(PNG)
+    r = run(tmp_path, mid)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert len(r.stdout.splitlines()) == 1, r.stdout
+    assert str(cap / f'module-{mid}.json') in r.stdout
+    assert 'reference: none' in r.stdout
+
+
+def test_a_lone_surrogate_does_not_crash_the_stamp(tmp_path):
+    inc, cap = layout(tmp_path)
+    doc = example()
+    mid = doc['module_id']
+    doc['lesson']['title'] = 'cut \ud83d here'
+    put(inc / f'module-{mid}.json', doc)
+    r = run(tmp_path, mid)
+    assert r.returncode == 0, r.stdout + r.stderr
+    saved = json.loads((cap / f'module-{mid}.json').read_text(encoding='utf-8'))
+    assert saved['lesson']['title'] == 'cut ? here'
+
+
+def test_a_copy_that_fails_part_way_leaves_no_file(tmp_path, monkeypatch):
+    # Without hard links the copy goes to the final name; a full disk must not leave a stub.
+    stamp = load_stamp()
+    src = tmp_path / 'a.png'
+    src.write_bytes(PNG)
+
+    def no_link(*a):
+        raise PermissionError('no hard links')
+
+    def full(fin, fout):
+        fout.write(b'part')
+        raise OSError('disk full')
+    monkeypatch.setattr(stamp.os, 'link', no_link)
+    monkeypatch.setattr(stamp.shutil, 'copyfileobj', full)
+    with pytest.raises(OSError, match='disk full'):
+        stamp.publish(src, tmp_path / 'b.png', move=True)
+    assert src.is_file() and not (tmp_path / 'b.png').exists()

@@ -82,8 +82,6 @@ if __name__ == "__main__" and not __package__:
 
 import argparse  # noqa: E402
 import copy  # noqa: E402
-import difflib  # noqa: E402
-import hashlib  # noqa: E402
 import itertools  # noqa: E402
 import json  # noqa: E402
 import math  # noqa: E402
@@ -421,8 +419,9 @@ def load_custom(path: str | os.PathLike) -> dict[str, dict]:
     optional cvd ("check" or "report") and a ``[palette.roles]`` table."""
     p = Path(path)
     try:
-        with open(p, "rb") as fh:
-            doc = tomllib.load(fh)
+        doc = tomllib.loads(p.read_bytes().decode("utf-8-sig"))
+    except UnicodeDecodeError:
+        raise PaletteError(f"{p}: not UTF-8 text; save the file as UTF-8") from None
     except OSError as exc:
         raise PaletteError(f"{p}: cannot read custom palettes: {exc.strerror or exc}") from None
     except tomllib.TOMLDecodeError as exc:
@@ -463,6 +462,7 @@ def load_catalog(cfg: Any = None) -> dict[str, dict]:
 def get(palette_id: str, cfg: Any = None) -> dict:
     pals = available(cfg)
     if palette_id not in pals:
+        import difflib
         near = difflib.get_close_matches(palette_id, list(pals), n=3)
         hint = f"; did you mean {', '.join(near)}?" if near else ""
         raise PaletteError(f"unknown palette {palette_id!r}{hint} "
@@ -894,6 +894,7 @@ def _roles_digest(entry: Mapping, ov: Mapping | None, gate: str | None = None) -
                        "mode": entry.get("mode", "auto"), "algo": ALGO_VERSION,
                        "min": [TEXT_MIN, TEXT_TARGET, NONTEXT_MIN, JND_OK, CVD_MIN, GREY_MIN]},
                       sort_keys=True)
+    import hashlib
     return hashlib.sha256(blob.encode("utf-8")).hexdigest()[:8]
 
 
@@ -1104,6 +1105,7 @@ def copies_manifest(linked):
 
 
 def file_sha256(path):
+    import hashlib
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 

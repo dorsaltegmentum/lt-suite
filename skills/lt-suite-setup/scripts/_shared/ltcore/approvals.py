@@ -24,6 +24,7 @@ CLI:
     python3 -m ltcore.approvals add --approvals F --module-id ID --item ITEM --quote TEXT
                                     --question-digest DIGEST
                                     [--kind single-attempt|waiver] [--rail RAIL] [--recorded-at T]
+                                    [--answers A]
     python3 -m ltcore.approvals check --module M --answers A --approvals F
     python3 -m ltcore.approvals show F
 
@@ -37,14 +38,13 @@ from pathlib import Path
 if __name__ == "__main__" and not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-import argparse  # noqa: E402
 import datetime as dt  # noqa: E402
 import hashlib  # noqa: E402
 import json  # noqa: E402
 import os  # noqa: E402
 import re  # noqa: E402
-import tempfile  # noqa: E402
 
+from ltcore.digest import canonical_bytes, dump_json, write_atomic  # noqa: E402
 from ltcore.digest import question_digest as capture_digest  # noqa: E402
 
 NEEDS: list[str] = []
@@ -56,6 +56,9 @@ KINDS = ("single-attempt", "waiver")
 WAIVER_RAILS = ("approval-manual-at-boundary", "write-past-first-door", "passed-single-approval")
 _TS_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$")
 _DIGEST_RE = re.compile(r"^[0-9a-f]{64}$")
+# Opening words that refuse. "Yes, but do not submit" opens with a yes and is recorded.
+_REFUSAL_RE = re.compile(r"\W*(please\W+)?(no|nope|nah|not|don'?t|do\s+not|never|stop|wait|skip"
+                         r"|cancel)\b", re.I)
 
 
 class ApprovalError(Exception):
@@ -85,6 +88,12 @@ def approval_id(module_id: str, item_id: str | None, quote: str, recorded_at: st
         if value is not None:
             rec[key] = value
     return _record_id(module_id, rec)
+
+
+def draft_digest(item: dict) -> str:
+    """Hash one answers.json item, every field except the approval that names it."""
+    draft = {k: v for k, v in item.items() if k != "single_attempt_approval"}
+    return hashlib.sha256(canonical_bytes(draft)).hexdigest()
 
 
 def now_utc() -> str:
@@ -118,7 +127,7 @@ def problems(doc) -> list[str]:
         return out + ["approvals is not a list"]
     seen: set[str] = set()
     allowed = {"approval_id", "kind", "item_id", "item_ids", "rail", "approved_by", "quote",
-               "recorded_at", "note", "question_digest"}
+               "recorded_at", "note", "question_digest", "draft_digest"}
     for k, r in enumerate(recs):
         tag = f"approvals[{k}]"
         if not isinstance(r, dict):
@@ -135,6 +144,9 @@ def problems(doc) -> list[str]:
         if (not isinstance(qdigest, str) or not _DIGEST_RE.fullmatch(qdigest)
                 or qdigest == "0" * 64):
             out.append(f"{tag}: question_digest must bind the approval to a capture")
+        if "draft_digest" in r and (not isinstance(r["draft_digest"], str)
+                                    or not _DIGEST_RE.fullmatch(r["draft_digest"])):
+            out.append(f"{tag}: draft_digest must be 64 hexadecimal digits")
         if kind not in KINDS:
             out.append(f"{tag}: kind {kind!r} is not one of {list(KINDS)}")
         if r.get("approved_by") != "user":
@@ -194,7 +206,7 @@ def load(path: str | os.PathLike, module_id: str | None = None, *, missing_ok: b
         raise ApprovalError(f"no approvals file at {p}")
     try:
         doc = json.loads(p.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as e:
+    except (OSError, ValueError) as e:
         raise ApprovalError(f"{p}: {e}") from e
     bad = problems(doc)
     if bad:
@@ -209,26 +221,11 @@ def find(doc: dict, aid: str) -> dict | None:
     return next((r for r in doc.get("approvals", []) if r.get("approval_id") == aid), None)
 
 
-def _write_atomic(path: Path, doc: dict) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    text = json.dumps(doc, indent=1, ensure_ascii=False) + "\n"
-    fd, tmp = tempfile.mkstemp(prefix=".approvals-", suffix=".json", dir=str(path.parent))
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
-            fh.write(text)
-        os.replace(tmp, path)
-    except BaseException:
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
-        raise
-
-
 def append(path: str | os.PathLike, module_id: str, item_id: str | None, quote: str, *,
            kind: str = "single-attempt", rail: str | None = None,
            item_ids: list[str] | None = None, recorded_at: str | None = None,
-           note: str | None = None, question_digest: str | None = None) -> dict:
+           note: str | None = None, question_digest: str | None = None,
+           draft_digest: str | None = None) -> dict:
     """Record one approval and return it. The file is created when absent.
 
     Recording the same words for the same item at the same time again returns the
@@ -237,6 +234,9 @@ def append(path: str | os.PathLike, module_id: str, item_id: str | None, quote: 
     """
     if not quote or not quote.strip():
         raise ApprovalError("quote is empty; record the user's words verbatim")
+    if _REFUSAL_RE.match(quote.replace("\u2019", "'")):
+        raise ApprovalError(f"{item_id or rail}: the quote {quote!r} opens with a refusal, which "
+                            "approves nothing; leave the item unwritten or ask the user again")
     if kind not in KINDS:
         raise ApprovalError(f"kind {kind!r} is not one of {list(KINDS)}")
     if kind == "single-attempt" and not item_id:
@@ -261,6 +261,8 @@ def append(path: str | os.PathLike, module_id: str, item_id: str | None, quote: 
         rec["note"] = note
     if question_digest is not None:
         rec["question_digest"] = question_digest
+    if draft_digest is not None:
+        rec["draft_digest"] = draft_digest
     rec = {"approval_id": _record_id(module_id, rec), **rec}
     have = find(doc, rec["approval_id"])
     if have is not None:
@@ -272,7 +274,7 @@ def append(path: str | os.PathLike, module_id: str, item_id: str | None, quote: 
     bad = problems(doc)
     if bad:
         raise ApprovalError(bad)
-    _write_atomic(p, doc)
+    write_atomic(p, dump_json(doc))
     return rec
 
 
@@ -285,7 +287,7 @@ def check(module: dict, answers: dict, approvals_path: str | os.PathLike | None)
     another item, or one that is not a single-attempt approval.
     """
     caps = {i["item_id"]: i for p in module.get("pages", []) for i in p.get("items", [])}
-    wanted = [(a["item_id"], a["single_attempt_approval"]) for a in answers.get("items", [])
+    wanted = [(a["item_id"], a["single_attempt_approval"], a) for a in answers.get("items", [])
               if a.get("single_attempt_approval")]
     if not wanted:
         return {}
@@ -303,7 +305,7 @@ def check(module: dict, answers: dict, approvals_path: str | os.PathLike | None)
         except ApprovalError as e:
             errs.extend(e.problems)
     out: dict[str, dict] = {}
-    for iid, ap in wanted:
+    for iid, ap, answer in wanted:
         cap = caps.get(iid)
         if cap is None or cap.get("attempts") != "single":
             errs.append(f"{iid}: single_attempt_approval on an item the capture does not mark "
@@ -334,6 +336,10 @@ def check(module: dict, answers: dict, approvals_path: str | os.PathLike | None)
             errs.append(f"{iid}: approval {aid} question_digest differs from the supplied capture; "
                         "ask the user for a new approval")
             continue
+        if "draft_digest" in rec and rec["draft_digest"] != draft_digest(answer):
+            errs.append(f"{iid}: the drafted answer changed after approval {aid}; show the user the "
+                        "current draft, ask for approval again and record it with `approve`")
+            continue
         out[iid] = rec
     if errs:
         raise ApprovalError(errs)
@@ -361,9 +367,12 @@ def check_waiver(doc: dict | None, module_id: str | None, aid: str, rail: str,
         out.append(f"approval {aid} is a {rec.get('kind')} approval, not a waiver")
     elif rec.get("rail") != rail:
         out.append(f"approval {aid} waives {rec.get('rail')!r}, not {rail!r}")
-    elif rec.get("item_ids") and item_ids:
-        extra = sorted(set(item_ids) - set(rec["item_ids"]))
-        if extra:
+    else:
+        scope = set(rec.get("item_ids") or []) | ({rec["item_id"]} if rec.get("item_id") else set())
+        extra = sorted(set(item_ids or []) - scope)
+        if scope and not item_ids:
+            out.append(f"approval {aid} covers only item(s) {sorted(scope)}; the waiver names none")
+        elif scope and extra:
             out.append(f"approval {aid} does not cover item(s) {extra}")
     return out
 
@@ -371,11 +380,13 @@ def check_waiver(doc: dict | None, module_id: str | None, aid: str, rail: str,
 def _read_json(path: str) -> dict:
     try:
         return json.loads(Path(path).read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as e:
+    except (OSError, ValueError) as e:
         raise ApprovalError(f"{path}: {e}") from e
 
 
 def main(argv: list[str] | None = None) -> int:
+    import argparse
+
     from ltcore.streams import configure_utf8
     configure_utf8()
 
@@ -392,6 +403,7 @@ def main(argv: list[str] | None = None) -> int:
     a.add_argument("--item-ids", nargs="+")
     a.add_argument("--recorded-at")
     a.add_argument("--question-digest", help="question digest of the approved capture")
+    a.add_argument("--answers", help="answers.json; binds the approval to the item's current draft")
     c = sub.add_parser("check", help="check answers' single-attempt approvals")
     c.add_argument("--module", required=True)
     c.add_argument("--answers", required=True)
@@ -401,9 +413,16 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
     try:
         if args.cmd == "add":
+            digest = None
+            if args.answers:
+                drafted = next((x for x in _read_json(args.answers).get("items", [])
+                                if x.get("item_id") == args.item), None)
+                if drafted is None:
+                    raise ApprovalError(f"{args.item} has no answer in {args.answers}")
+                digest = draft_digest(drafted)
             rec = append(args.approvals, args.module_id, args.item, args.quote, kind=args.kind,
                          rail=args.rail, item_ids=args.item_ids, recorded_at=args.recorded_at,
-                         question_digest=args.question_digest)
+                         question_digest=args.question_digest, draft_digest=digest)
             print(rec["approval_id"])
         elif args.cmd == "check":
             got = check(_read_json(args.module), _read_json(args.answers), args.approvals)

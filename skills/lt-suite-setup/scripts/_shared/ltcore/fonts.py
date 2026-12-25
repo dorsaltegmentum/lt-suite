@@ -55,13 +55,12 @@ if __name__ == "__main__" and not __package__:
 import argparse  # noqa: E402
 import hashlib  # noqa: E402
 import json  # noqa: E402
+import mmap  # noqa: E402
 import os  # noqa: E402
 import re  # noqa: E402
 import shutil  # noqa: E402
 import struct  # noqa: E402
 import subprocess  # noqa: E402
-import tempfile  # noqa: E402
-import urllib.request  # noqa: E402
 from dataclasses import dataclass, field  # noqa: E402
 from typing import Any, Callable, Iterable, Mapping  # noqa: E402
 
@@ -149,7 +148,10 @@ def read_info(path: str | os.PathLike, index: int = 0) -> FontInfo:
     (standard library only)."""
     p = Path(path)
     try:
-        data = p.read_bytes()
+        with open(p, "rb") as fh:
+            data = mmap.mmap(fh.fileno(), 0, access=mmap.ACCESS_READ)
+    except ValueError:  # mmap refuses an empty file
+        raise FontError(f"{p}: empty file") from None
     except OSError as exc:
         raise FontError(f"{p}: cannot read: {exc.strerror or exc}") from None
     try:
@@ -184,6 +186,8 @@ def read_info(path: str | os.PathLike, index: int = 0) -> FontInfo:
                 axes[tag] = (mn, df, mx)
     except (struct.error, KeyError, IndexError) as exc:
         raise FontError(f"{p}: unreadable font tables ({exc})") from None
+    finally:
+        data.close()
     family = names.get(16) or names.get(1) or p.stem
     sub = names.get(17) or names.get(2) or ""
     return FontInfo(p, family, sub, weight, italic, upm, asc, desc, gap, xh, ch, axes, fs_type, "\n".join(names.get(n, "") for n in (0, 13)))
@@ -742,6 +746,7 @@ def static_instance(src: str | os.PathLike, *, weight: int, italic: bool = False
     elif weight < 700:
         os2.fsSelection |= 0x40
     out_dir.mkdir(parents=True, exist_ok=True)
+    import tempfile
     fd, tmp = tempfile.mkstemp(dir=out_dir, suffix=".tmp")
     os.close(fd)
     try:
@@ -932,7 +937,7 @@ def svg_with_stacks(svg, cfg=None):
 
 # =========================================================================== fetch
 def fetch(font_id: str, cfg: Any = None, *, dest_root: str | os.PathLike | None = None,
-          allow_download: bool | None = None, opener: Callable = urllib.request.urlopen) -> list[Path]:
+          allow_download: bool | None = None, opener: Callable | None = None) -> list[Path]:
     """Download a catalog font into <data>/fonts/<id>/ and check every file against
     its pinned sha256. Refused when fonts.allow_download is false. A mismatch writes
     nothing. Returns the written paths (fonts and licence)."""
@@ -953,6 +958,9 @@ def fetch(font_id: str, cfg: Any = None, *, dest_root: str | os.PathLike | None 
     items = list(spec["files"]) + ([spec["licence"]] if spec.get("licence") else [])
     # Stage the complete set privately, then install only after every pin passes.
     # TemporaryDirectory uses 0700; mkstemp uses 0600, including the licence.
+    import tempfile
+    if opener is None:
+        from urllib.request import urlopen as opener
     with tempfile.TemporaryDirectory(prefix="lt-font-fetch-") as directory:
         got: list[tuple[dict, Path]] = []
         for it in items:

@@ -231,13 +231,12 @@ const fetchLtMedia = async (opts) => {
     ? Number(g.download_pause_ms) : Math.max(2000, gap * 8);
   let authenticate;
   const out = [], planned = [];
-  let revealed = 0, imgs = [];
+  let imgs = [];
   try {
     if (transport === 'sink') {
       try { authenticate = await bounded(() => ltSinkSession(sinkBase, token, Math.min(postMs, remaining()))); }
       catch (e) { ensureTime(); return {ok: false, fatal: 'sink-unauthenticated'}; }
     }
-    const before = document.querySelectorAll('img').length;
     const height = document.body.scrollHeight;
     const scrollY0 = window.scrollY;
     try {
@@ -251,8 +250,6 @@ const fetchLtMedia = async (opts) => {
       stable = (n === last) ? stable + 1 : 0;
       last = n;
     }
-    revealed = document.querySelectorAll('img').length - before;
-
     imgs = Array.from(document.querySelectorAll('img'))
       .filter(n => n.currentSrc || n.src)
       .map(n => ({ node: n, src: n.currentSrc || n.src,
@@ -260,17 +257,14 @@ const fetchLtMedia = async (opts) => {
       .filter(x => !/^data:/.test(x.src));
 
     /* Records how a URL is built and leaves the URL out. Signed URLs act as credentials, and
-     * some browser tools mask long opaque strings in results anyway. Counting path segments
-     * and listing query-parameter NAMES is enough for the measurement. */
+     * some browser tools mask long opaque strings in results anyway. The
+     * origin and the query-parameter NAMES are enough to explain a blocked image. */
     const shape = u => {
       try {
         const p = new URL(u, location.href);
-        const segs = p.pathname.split('/').filter(Boolean);
-        return { same_origin: p.origin === location.origin, scheme: p.protocol,
-                 segments: segs.length, first_segment_len: (segs[0] || '').length,
-                 last_segment_len: (segs[segs.length - 1] || '').length,
+        return { same_origin: p.origin === location.origin,
                  query_keys: Array.from(p.searchParams.keys()).sort() };
-      } catch (e) { return { same_origin: false, scheme: null, segments: 0, query_keys: [] }; }
+      } catch (e) { return { same_origin: false, query_keys: [] }; }
     };
 
     const EXT = { 'image/png': '.png', 'image/jpeg': '.jpg', 'image/jpg': '.jpg',
@@ -414,8 +408,7 @@ const fetchLtMedia = async (opts) => {
       const file = `lt-${moduleId}-${stem}${ext}`;
       const r = await bounded(() => post(file, blob));
       out.push({ ...p, result: r.ok ? 'saved' : 'failed', bytes: blob.size, file,
-                 mime: blob.type, route: r.route || null, svg_bytes: svgBytes,
-                 handed_off: r.handed_off === true, sink_error: r.sink_error || null,
+                 sink_error: r.sink_error || null,
                  error: r.ok ? null : (r.error || `sink ${r.status}`) });
     }
 
@@ -441,28 +434,20 @@ const fetchLtMedia = async (opts) => {
     ...(transport === 'download' ? {downloads_confirmed: false,
       download_note: 'The browser cannot confirm files landed. Run collect_downloads.py and stamp_capture.py.',
       download_gap_ms: gap, download_pause_ms: pause, download_batch_size: 8} : {}),
-    images: out.map(o => ({ panel_key: o.panel_key, key: o.key, role: o.role, paired: o.paired,
-                            result: o.result, route: o.route || null, file: o.file, bytes: o.bytes,
-                            svg_bytes: o.svg_bytes || null, handed_off: o.handed_off === true,
-                            sink_error: o.sink_error || null,
-                            mime: o.mime || null, natural: o.natural, error: o.error || null })),
+    images: out.map(o => ({ ...(o.key ? { key: o.key, role: o.role } : { panel_key: o.panel_key }),
+                            paired: o.paired, result: o.result, file: o.file,
+                            ...(o.error ? { error: o.error } : {}),
+                            ...(o.sink_error ? { sink_error: o.sink_error } : {}) })),
     url_shape: Array.from(new Set(out.map(o => JSON.stringify(o.url_shape)))).map(s => JSON.parse(s)),
     summary: {
-      imgs_in_dom: imgs.length,
-      // <img> elements that scrolling added to the DOM.
-      imgs_revealed_by_scrolling: revealed,
-      unique_srcs: planned.length,
       saved: out.filter(o => o.result === 'saved').length,
       failed: out.filter(o => o.result === 'failed').length,
       cross_origin_blocked: out.filter(o => /blocked-cross-origin/.test(o.error || '')).length,
-      paired_by_key: out.filter(o => o.paired === 'by-key-in-url').length,
-      paired_by_position: out.filter(o => o.paired === 'by-position').length,
-      unpaired: out.filter(o => /^unpaired/.test(o.paired)).length,
-      /* keys_not_fetched: keys module.json lists for this page with no saved image (uploads
+      /* keys_not_fetched: requested keys module.json lists for this page with no saved image (uploads
        * appear as u<key>, their file stem). imgs_without_a_captured_key: <img> elements no
        * captured key matched, such as pictures inside authored prose. */
       keys_on_page: keysOnPage.size,
-      keys_not_fetched: Array.from(keysOnPage).filter(k => !fetched.has(k)),
+      keys_not_fetched: Array.from(keysOnPage).filter(k => (!selected || selected.has(k)) && !fetched.has(k)),
       imgs_without_a_captured_key: out.filter(o => !o.key).length
     }
   };

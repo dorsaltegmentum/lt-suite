@@ -49,8 +49,10 @@ The `uv` commands can download dependencies; review the dependency groups in `py
 Run a focused test directory while developing, then the full checks before requesting review.
 The area runner starts one Python process per test folder to isolate skill import paths.
 Document commands, results, skipped checks, and required external binaries in the pull request.
-Edit canonical files under `shared/`; regenerate skill copies with `python3 tools/sync_shared.py --strict`.
-Run `python3 tools/gen_manifests.py --check` when packaging files or skill versions change.
+Edit sources in `shared/`, skill source folders and `packaging/`; regenerate skill copies with `python3 tools/sync_shared.py --strict`.
+Never hand-edit `scripts/_shared/`, `references/_shared/`, `rules/`, generated requirements, licence or NOTICE copies, manifests or MCP examples.
+Give each new source file SPDX copyright and `AGPL-3.0-or-later` headers.
+Run `python3 tools/gen_manifests.py --check` when packaging files, skill versions or `shared/references/safety.md` change.
 Run `python3 tools/gen_manifests.py` first when those inputs require regenerated manifests.
 Use `python3 tools/check_isolation.py` to verify standalone skill packages.
 Dependency updates must regenerate `uv.lock` and the hashed skill requirements through `tools/sync_shared.py`.
@@ -68,12 +70,12 @@ Use these frontmatter rules:
 
 - Match `name` to its folder; use lowercase letters, numbers, and single internal hyphens.
 - Limit `name` to 64 characters, with no leading, trailing, or consecutive hyphens.
-- Limit `description` to 200 characters; put detailed triggers in the first body section.
+- Limit `description` to 180 characters; put detailed triggers in the first body section.
 - Set `license: AGPL-3.0-or-later` and match `metadata.version` to the plugin version.
 - Quote `compatibility` and limit its value to 500 characters when present.
 - Omit `allowed-tools` and `metadata.phase`.
 
-Keep the body within 500 lines; move supporting detail into `references/`.
+Keep `AGENTS.md`, rule files and each `SKILL.md` under the byte ceilings in `tests/rails/test_budget.py`; move supporting detail into `references/`.
 Retain the inline safety block and use tool-neutral browser-adapter instructions.
 Resolve scripts from the skill directory so each skill runs outside the repository.
 Declare shared data in module `NEEDS`; regenerate copies instead of editing generated files.

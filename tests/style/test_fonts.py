@@ -8,8 +8,10 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import os
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -331,3 +333,24 @@ def test_fetch_refused_without_permission_or_https(tmp_path, monkeypatch):
 def test_fetch_unpinned_font_points_to_packages():
     with pytest.raises(F.FontError, match="package manager"):
         F.fetch("adwaita-sans", dest_root=Path("/nonexistent"))
+
+
+def test_style_modules_import_no_unused_heavy_modules():
+    code = ("import sys; from ltcore import config, palettes, fonts, cleaners, raster; "
+            "heavy = {'numpy', 'PIL', 'fontTools', 'urllib.request', 'ssl', 'socket', 'difflib', "
+            "'decimal', 'tempfile'}; print(sorted(heavy & set(sys.modules)))")
+    r = subprocess.run([sys.executable, "-S", "-c", code], capture_output=True, text=True,
+                       env={**os.environ, "PYTHONPATH": str(REPO / "shared")}, check=True)
+    assert r.stdout.strip() == "[]"
+
+
+def test_read_info_reads_tables_only_and_rejects_empty_files(tmp_path, monkeypatch):
+    empty = tmp_path / "empty.ttf"
+    empty.write_bytes(b"")
+    with pytest.raises(F.FontError):
+        F.read_info(empty)
+
+    def whole_file(self):
+        raise AssertionError("read_info must not load the whole font")
+    monkeypatch.setattr(Path, "read_bytes", whole_file)
+    assert F.read_info(NOTO).family == "Noto Sans"

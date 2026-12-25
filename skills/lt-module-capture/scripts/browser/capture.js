@@ -1065,11 +1065,12 @@ const captureLtRun = async (opts) => {
     a.href = url; a.download = file;
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 15000);
-    return { name, route: 'download', ok: true, handed_off: true, file, bytes: new Blob([body]).size };
+    return { name, route: 'download', ok: true, handed_off: true, file };
   };
 
   const post = async (name, doc) => {
-    const body = JSON.stringify(doc);
+    // Half of a surrogate pair cannot be encoded as UTF-8; the sink would refuse the document.
+    const body = JSON.stringify(doc, (k, v) => typeof v === 'string' ? v.replace(/\p{Cs}/gu, '\uFFFD') : v);
     if (o.transport === 'download') return saveViaDownload(name, body);
     const ac = new AbortController();
     const timer = setTimeout(() => ac.abort(), o.postMs);
@@ -1080,7 +1081,7 @@ const captureLtRun = async (opts) => {
         body
       });
       const ok = res.ok === undefined ? (res.status >= 200 && res.status < 300) : !!res.ok;
-      const r = { name, route: 'sink', status: res.status, ok, bytes: new Blob([body]).size };
+      const r = { name, route: 'sink', status: res.status, ok };
       if (ok) {
         // The sink replies with the name it saved under (module-<id>.json or a numbered copy).
         try {
@@ -1106,8 +1107,7 @@ const captureLtRun = async (opts) => {
    * cannot cost the module file. */
   const transport = [await post(`module-${module.module_id}`, module)];
   transport.push(moduleOnly
-    ? { name: `reference-${module.module_id}`, route: 'skipped', ok: true,
-        note: 'module_only: no reference sent. The reference from the first capture stays the only one.' }
+    ? { name: `reference-${module.module_id}`, route: 'skipped', ok: true }
     : await post(`reference-${module.module_id}`, reference));
 
   const tables = modPages.flatMap(p => p.items).filter(i => i.type === 'table-completion');
@@ -1122,7 +1122,7 @@ const captureLtRun = async (opts) => {
     reference_ok: !!transport[1].ok,
     transport,
     module_only: moduleOnly,
-    bad_drop_patterns: o.badPatterns,
+    ...(o.badPatterns.length ? { bad_drop_patterns: o.badPatterns } : {}),
     untrusted_flags: (() => {
       const ids = modPages.flatMap(p => [
         ...p.items.filter(i => i.suspect_text?.length).map(i => i.item_id),

@@ -32,14 +32,14 @@ Repository = "https://github.com/dorsaltegmentum/lt-suite"
 Issues = "https://github.com/dorsaltegmentum/lt-suite/issues"
 
 [dependency-groups]
-# Schema validation for handoff files (ltcore.validate exits 3 without it).
-core = ["jsonschema>=4.23"]
+# ltcore uses only the standard library.
+core = []
 # mechanistic-diagram
 diagram = ["Pillow>=11.0", "numpy>=2.1", "fonttools>=4.55"]
 # lt-module-export
 export = ["reportlab>=4.2", "pypdfium2>=4.30", "Pillow>=11.0", "fonttools>=4.55"]
 # lt-module-fill (micrograph labels and placement)
-fill = ["Pillow>=11.0", "numpy>=2.1", "scipy>=1.14"]
+fill = ["Pillow>=11.0"]
 # Used only when installed.
 optional = ["pikepdf>=9.4", "pymupdf>=1.25", "opencv-python-headless>=4.10", "scikit-learn>=1.6"]
 # Maintainer tools run through uvx in CI; listed here for a local dev environment.
@@ -54,6 +54,8 @@ ci = [
     { include-group = "diagram" },
     { include-group = "export" },
     { include-group = "fill" },
+    # Reference validator: tests compare ltcore.schema with it.
+    "jsonschema>=4.23",
     "pytest>=8.3",
     "PyYAML>=6.0.2",
 ]

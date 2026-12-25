@@ -121,3 +121,21 @@ def test_test_areas_run_in_separate_sessions_and_collect_failures(tmp_path, monk
     assert len(calls) == 2
     assert Path(calls[0][-2]).name == 'first'
     assert Path(calls[1][-2]).name == 'second'
+
+
+def test_shards_cover_every_area_once_and_reject_bad_parts(tmp_path, monkeypatch):
+    # An area outside every shard would leave CI green without running its tests.
+    m = module()
+    names = ['a', 'b', 'c', 'd', 'e']
+    for area in names:
+        (tmp_path / 'tests' / area).mkdir(parents=True)
+        (tmp_path / 'tests' / area / 'test_example.py').touch()
+    monkeypatch.setattr(m, 'ROOT', tmp_path)
+    ran = []
+    monkeypatch.setattr(m.subprocess, 'run', lambda command, **kw: (
+        ran.append(Path(command[-2]).name), subprocess.CompletedProcess(command, 0))[1])
+    for part in (1, 2, 3):
+        assert m.main(['area-tests', '--shard', f'{part}/3']) == 0
+    assert sorted(ran) == names
+    for bad in ('0/3', '4/3', '1/6', 'x'):
+        assert m.main(['area-tests', '--shard', bad]) == 1

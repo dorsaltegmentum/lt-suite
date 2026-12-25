@@ -1,5 +1,5 @@
 {
   "files": 2,
-  "min_tests": 18,
-  "groups": {"built page": 1, "present": 1, "trace": 4, "quiz": 2, "the Palette switch": 1}
+  "min_tests": 19,
+  "groups": {"built page": 1, "mechanism as text": 1, "present": 1, "trace": 4, "quiz": 2, "the Palette switch": 1}
 }

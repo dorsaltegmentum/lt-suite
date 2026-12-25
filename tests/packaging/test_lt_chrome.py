@@ -14,7 +14,9 @@ import time
 import pytest
 
 REPO = Path(__file__).resolve().parents[2]
-DOCUMENTED_TOOLS = {
+SERVER_TOOLS = {'evaluate_script', 'list_pages', 'navigate_page', 'select_page', 'take_screenshot'}
+# Without a plugin folder the bootstrap still runs the pinned package through npx.
+FALLBACK_TOOLS = {
     'close_page', 'evaluate_script', 'get_console_message', 'get_css_styles',
     'lighthouse_audit', 'list_console_messages', 'list_pages', 'navigate_page',
     'new_page', 'screencast_start', 'screencast_stop', 'select_page',
@@ -124,7 +126,7 @@ def test_server_flags_match_pinned_cli_help(configured_server):
 
 def test_runtime_tools_list_equals_documented_set(configured_server):
     _, scratch, _, env = configured_server
-    assert probe(command_for(), scratch, env) == DOCUMENTED_TOOLS
+    assert probe(command_for(), scratch, env) == SERVER_TOOLS
 
 
 def test_generated_mcp_json_quiet_end_to_end(tmp_path):
@@ -140,7 +142,7 @@ def test_generated_mcp_json_fallback_end_to_end(configured_server):
     config = Path(scratch)/'quiet.toml'
     config.write_text('[browser]\nadapter="claude-in-chrome"\n', encoding='utf-8', newline="\n")
     env = dict(env, LT_SUITE_CONFIG=str(config))
-    assert probe(command_for(False), scratch, env) == DOCUMENTED_TOOLS
+    assert probe(command_for(False), scratch, env) == FALLBACK_TOOLS
     if os.name == 'posix' and Path('/proc').is_dir():
         run = Path(scratch)/'cache/lt-suite/lt-chrome/run'
         for cwd in Path('/proc').glob('[0-9]*/cwd'):
@@ -155,7 +157,7 @@ def test_user_cd4a_config_cannot_widen_tools(configured_server, root):
     folder.mkdir(parents=True, exist_ok=True)
     (folder/'config.json').write_text(json.dumps({'categoryExtensions':True,'wsEndpoint':'ws://192.0.2.1:9/x'}), encoding='utf-8', newline="\n")
     env = dict(env, CHROME_DEVTOOLS_MCP_CATEGORY_EXPERIMENTAL_THIRD_PARTY='1')
-    assert probe(command_for(root), scratch, env) == DOCUMENTED_TOOLS
+    assert probe(command_for(root), scratch, env) == (SERVER_TOOLS if root else FALLBACK_TOOLS)
 
 
 def test_probe_fails_in_ci_when_npx_is_missing(monkeypatch):

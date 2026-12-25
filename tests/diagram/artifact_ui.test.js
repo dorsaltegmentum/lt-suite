@@ -172,6 +172,9 @@ test('page boots in Read mode with the remembered size', () => {
     assert.ok(Object.values(f.nodes).every((g) => (g.getAttribute('data-v') || '') === ''));
     assert.equal(f.svg.querySelectorAll('g.qcard').length, Object.keys(f.nodes).length);
   });
+  assert.ok($('paper').classList.contains('fit'), 'a figure wider than its frame starts at fit width');
+  click(win.document, $('size-actual'));
+  assert.ok(!$('paper').classList.contains('fit'));
   click(win.document, $('size-fit'));
   assert.ok($('paper').classList.contains('fit'));
 });
@@ -333,4 +336,14 @@ test('the Palette switch shows one figure outright and remembers it', () => {
   assert.ok(shell.classList.contains('pal-' + first) && !shell.classList.contains('pal-' + second));
   click(win.document, $('pal-auto'));
   assert.ok(!shell.classList.contains('pal-' + first));
+});
+
+test('the mechanism as text lists every box once and every arrow', () => {
+  const {$} = boot();
+  const data = JSON.parse($('fig-data').textContent), body = $('fig-text');
+  assert.equal($('fig-alt').hidden, false);
+  const boxes = body.querySelectorAll('ol').flatMap((ol) => ol.children);
+  assert.equal(boxes.length, data.order.length);
+  assert.equal(body.querySelectorAll('ul').flatMap((ul) => ul.children).length, data.edges.length);
+  assert.equal(body.querySelector('h3').textContent, data.stages[0].title);
 });

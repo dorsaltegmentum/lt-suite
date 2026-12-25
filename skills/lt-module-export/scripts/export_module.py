@@ -49,7 +49,6 @@ import urllib.parse
 import uuid
 
 from ltcore import config as config_mod, store as store_mod, page_kinds, rat
-from pdf_base import SELF_REFERENCE_TEXT
 
 
 RESERVED = '<>:"\\|?*'
@@ -75,6 +74,8 @@ RESERVED_STAMP_PROPERTIES = {
     "title", "type", "tags", "lt-run", "lt-source", "lt-captured",
     "lt-exported", "lt-exported-by",
 }
+# Same text as pdf_base.SELF_REFERENCE_TEXT; importing pdf_base would load ReportLab.
+SELF_REFERENCE_TEXT = "this module"
 PDF_DEPENDENCIES = {"reportlab", "PIL", "fontTools", "pypdfium2"}
 PMID_RE = re.compile(r"^PMID:\s*(\d+)$", re.I)
 DOI_RE = re.compile(r"^(10\.\d{4,9}/\S+)$")
@@ -1918,7 +1919,7 @@ def export_run(args, cfg, st, validate_mod, scratch, outputs, want_pdf) -> int:
         report["pdf"] = {
             "dir": str(pdf_dir),
             "passed": rc == 0,
-            "files": sorted(str(path) for path in pdf_dir.glob("*.pdf")),
+            "files": [],
         }
         if rc != 0:
             print(
@@ -1927,6 +1928,9 @@ def export_run(args, cfg, st, validate_mod, scratch, outputs, want_pdf) -> int:
                 file=sys.stderr,
             )
             return 1
+        # A folder scan would also list PDFs left by an earlier title or palette set.
+        built = load_json(pdf_dir / ".build.json")
+        report["pdf"]["files"] = sorted(row["path"] for row in built.values())
         report["wrote"] += report["pdf"]["files"]
 
     targets = []
@@ -2003,7 +2007,7 @@ def export_run(args, cfg, st, validate_mod, scratch, outputs, want_pdf) -> int:
                 )
         print(f"\nNothing was written outside {out_dir}.", file=sys.stderr)
         if args.json:
-            print(json.dumps(report, indent=1))
+            print(json.dumps(report))
         return 4
 
     # Blocked targets stop before the run record writes outside export staging.
@@ -2040,7 +2044,7 @@ def export_run(args, cfg, st, validate_mod, scratch, outputs, want_pdf) -> int:
         report["wrote"].append(str(target.path))
 
     if args.json:
-        print(json.dumps(report, indent=1))
+        print(json.dumps(report))
     else:
         print(f"module   {module_id}  —  {week} {title}")
         print(f"page     {page_title}")

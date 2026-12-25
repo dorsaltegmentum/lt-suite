@@ -11,11 +11,14 @@ const cp = require('child_process');
 const readline = require('readline');
 const net = require('net');
 const http = require('http');
+const crypto = require('crypto');
 const DEFAULTS = {adapter: 'auto', chromium: 'chrome', chromium_user_data_dir: '', devtools_url: '', devtools_socket: ''};
 // The direct probe meets a refused port at once; the socket probe may wait for a socket-activated proxy.
 const PROBE_MS = {direct: 1000, socket: 3000};
 // The DevTools client opens 1 or 2 connections; the cap bounds what one bridge forwards at once.
 const BRIDGE_MAX = 16;
+const HANDSHAKE_MS = 50000, CALL_MS = 30000, EVALUATE_MS = 180000;
+const SCRIPT_MAX = 8 * 1024 * 1024, MESSAGE_MAX = 256 * 1024 * 1024;
 function SUN_PATH_MAX(platform) { return platform === 'darwin' ? 103 : 107; }
 const QUIET = ['claude-in-chrome', 'playwright-mcp', 'manual-paste'];
 const START = ['auto', 'chrome-devtools-mcp', 'antigravity'];
@@ -244,7 +247,7 @@ function hardenedEnv(env, platform) {
 function neutralFolder(cache, cwd) {
   let folder;
   try {
-    const digest = require('crypto').createHash('sha256').update(fs.readFileSync(process.execPath)).digest('hex');
+    const digest = crypto.createHash('sha256').update(fs.readFileSync(process.execPath)).digest('hex');
     folder = path.join(cache, 'lt-chrome', 'run', digest);
     fs.mkdirSync(folder, {recursive: true, mode: 0o700});
     fs.writeFileSync(path.join(folder, 'package.json'), '{}');
@@ -404,24 +407,268 @@ function writeStatus(plan, tags) {
     fs.writeFileSync(path.join(dir, 'last-start-' + via + '.json'), JSON.stringify(record));
   } catch (_) { /* A read-only host can still run the MCP server. */ }
 }
-function serveNone(reason) {
-  const versions = ['2024-11-05', '2025-03-26', '2025-06-18', '2025-11-25'];
+// A DevTools connection over a WebSocket on node:net (Node 20 has no stable WebSocket).
+// Only the port and path come from the browser; the host is always the loopback address given here.
+function cdpConnect(host, port, wsPath, onEvent, onClose) {
+  return new Promise(function(resolve, reject) {
+    const key = crypto.randomBytes(16).toString('base64');
+    const sock = net.connect({host: host, port: port});
+    const pending = new Map();
+    let chunks = [], total = 0, need = 1, open = false, parts = [], nextId = 1, ended = false;
+    // The browser may hold the handshake until the user allows remote debugging.
+    const timer = setTimeout(function() { end('the browser did not accept the DevTools connection; answer its remote debugging prompt, then retry'); }, HANDSHAKE_MS);
+    function end(why) {
+      if (ended) return;
+      ended = true; clearTimeout(timer); sock.destroy();
+      pending.forEach(function(p) { clearTimeout(p.timer); p.reject(new Error(why)); });
+      if (open) onClose(); else reject(new Error(why));
+    }
+    function frame(opcode, payload) {
+      const n = payload.length, head = Buffer.alloc(n < 126 ? 6 : n < 65536 ? 8 : 14), at = head.length - 4;
+      head[0] = 0x80 | opcode; head[1] = 0x80 | (n < 126 ? n : n < 65536 ? 126 : 127);
+      if (n >= 65536) head.writeBigUInt64BE(BigInt(n), 2); else if (n >= 126) head.writeUInt16BE(n, 2);
+      const mask = crypto.randomBytes(4), body = Buffer.from(payload);
+      mask.copy(head, at);
+      for (let i = 0; i < n; i++) body[i] ^= mask[i & 3];
+      sock.write(Buffer.concat([head, body]));
+    }
+    function send(method, params, sessionId, ms) {
+      return new Promise(function(ok, bad) {
+        if (ended) { bad(new Error('the browser closed the DevTools connection')); return; }
+        const id = nextId++, wait = ms || CALL_MS;
+        const t = setTimeout(function() { pending.delete(id); bad(new Error(method + ' gave no answer in ' + wait / 1000 + ' s')); }, wait);
+        pending.set(id, {resolve: ok, reject: bad, timer: t});
+        frame(1, Buffer.from(JSON.stringify({id: id, method: method, params: params || {}, sessionId: sessionId})));
+      });
+    }
+    function message(text) {
+      const m = JSON.parse(text), p = pending.get(m.id);
+      if (!p) { if (m.method) onEvent(m); return; }
+      pending.delete(m.id); clearTimeout(p.timer);
+      if (m.error) p.reject(new Error(m.error.message)); else p.resolve(m.result);
+    }
+    function handshake(buf) {
+      const at = buf.indexOf('\r\n\r\n');
+      if (at < 0) { if (buf.length > 65536) end('the DevTools port sent no WebSocket answer'); need = buf.length + 1; return buf; }
+      const head = buf.toString('latin1', 0, at);
+      const accept = crypto.createHash('sha1').update(key + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64');
+      const got = /^sec-websocket-accept:[ \t]*(\S+)/im.exec(head);
+      if (!/^HTTP\/1\.1 101 /.test(head) || !got || got[1] !== accept) { end('the browser refused the DevTools connection (' + head.split('\r\n')[0].slice(0, 80) + ')'); return buf; }
+      open = true; clearTimeout(timer);
+      resolve({send: send, close: function() { end('closed'); }});
+      return buf.subarray(at + 4);
+    }
+    function frames(buf) {
+      while (!ended) {
+        need = 2; if (buf.length < need) return buf;
+        let n = buf[1] & 127, at = 2;
+        if (buf[1] & 128) { end('the browser sent a masked WebSocket frame'); return buf; }
+        if (n > 125) {
+          at = n === 126 ? 4 : 10; need = at; if (buf.length < need) return buf;
+          n = at === 4 ? buf.readUInt16BE(2) : Number(buf.readBigUInt64BE(2));
+        }
+        if (n > MESSAGE_MAX) { end('the browser sent a DevTools message over 256 MB'); return buf; }
+        need = at + n; if (buf.length < need) return buf;
+        const body = buf.subarray(at, need), op = buf[0] & 15;
+        if (op === 8) { end('the browser closed the DevTools connection'); return buf; }
+        if (op === 9) frame(10, body);
+        else if (op < 3) {
+          parts.push(body);
+          if (buf[0] & 128) { const text = Buffer.concat(parts).toString('utf8'); parts = []; message(text); }
+        }
+        buf = buf.subarray(need);
+      }
+      return buf;
+    }
+    sock.setNoDelay(true);
+    sock.on('connect', function() {
+      sock.write('GET ' + wsPath + ' HTTP/1.1\r\nHost: ' + hostPort(host, port) +
+        '\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: ' + key + '\r\nSec-WebSocket-Version: 13\r\n\r\n');
+    });
+    sock.on('data', function(chunk) {
+      chunks.push(chunk); total += chunk.length;
+      if (total < need) return;
+      let buf = Buffer.concat(chunks);
+      try { if (!open) buf = handshake(buf); if (open) buf = frames(buf); } catch (_) { end('the browser sent an unreadable DevTools message'); }
+      chunks = [buf]; total = buf.length;
+    });
+    sock.on('error', function(e) { end('cannot reach the browser on ' + hostPort(host, port) + ' (' + (e.code || 'error') + '); start it with remote debugging on'); });
+    sock.on('close', function() { end('the browser closed the DevTools connection'); });
+  });
+}
+function hostPort(host, port) { return (host.indexOf(':') < 0 ? host : '[' + host + ']') + ':' + port; }
+// The loopback port and WebSocket path of the configured browser.
+async function endpoint(plan) {
+  if (plan.browser.devtools_url) {
+    const at = listener(plan), port = plan.bridge_port || at.port;
+    const ws = await devtoolsAnswers(function() { return net.connect(port, at.host); }, hostPort(at.host, port), PROBE_MS.socket);
+    if (!ws) throw new Error('no DevTools answer on browser.devtools_url; start the browser with its DevTools port');
+    return {host: at.host, port: port, path: new URL(ws).pathname};
+  }
+  const file = path.join(plan.profile_dir, 'DevToolsActivePort');
+  let lines;
+  try { lines = fs.readFileSync(file, 'utf8').split('\n'); }
+  catch (e) { throw new Error('cannot read ' + file + ' (' + (e.code || 'error') + '); start the browser and turn on remote debugging at chrome://inspect/#remote-debugging'); }
+  const port = lines[0].trim(), wsPath = (lines[1] || '').trim();
+  if (!/^[0-9]{1,5}$/.test(port) || Number(port) < 1 || Number(port) > 65535 || !/^\/devtools\/browser\/[A-Za-z0-9-]+$/.test(wsPath)) throw new Error(file + ' is not a DevTools port file; restart the browser');
+  return {host: '127.0.0.1', port: Number(port), path: wsPath};
+}
+const TOOLS = [
+  ['list_pages', 'List open tabs.', {}],
+  ['select_page', 'Select the tab later calls use.', {pageId: 'number'}],
+  ['navigate_page', 'Load a URL in the selected tab. Unsaved work cancels it.', {url: 'string'}],
+  ['evaluate_script', 'Run a .js file rendered by ltjs.py --form function.', {sourcePath: 'string'}],
+  ['take_screenshot', 'Save the visible page as an image.', {filePath: 'string'}]
+].map(function(t) {
+  const properties = {};
+  Object.keys(t[2]).forEach(function(k) { properties[k] = {type: t[2][k]}; });
+  const inputSchema = {type: 'object', properties: properties};
+  if (Object.keys(properties).length) inputSchema.required = Object.keys(properties);
+  return {name: t[0], description: t[1], inputSchema: inputSchema};
+});
+// chrome-devtools-mcp callers may still send these; any other argument changes behaviour, so it is refused.
+const HARMLESS = {format: 'function', type: 'url', handleBeforeUnload: 'dismiss'};
+function checkArgs(tool, args) {
+  if (args.function !== undefined) throw new Error('inline script text is refused; render the script with ltjs.py and pass its path as sourcePath');
+  const want = tool.inputSchema.properties;
+  Object.keys(args).forEach(function(k) {
+    if (!Object.prototype.hasOwnProperty.call(want, k) && !(Object.prototype.hasOwnProperty.call(HARMLESS, k) && HARMLESS[k] === args[k])) throw new Error('unsupported argument: ' + k.slice(0, 40));
+  });
+  Object.keys(want).forEach(function(k) { if (typeof args[k] !== want[k].type) throw new Error(k + ' must be a ' + want[k].type); });
+}
+function browserTools(plan) {
+  const ids = new Map(), sessions = new Map(), dialogs = new Map();
+  let conn = null, selected = '', nextPage = 1, watch = null;
+  function onEvent(m) {
+    if (m.method === 'Target.detachedFromTarget') {
+      sessions.forEach(function(s, t) { if (s === m.params.sessionId) sessions.delete(t); });
+      dialogs.delete(m.params.sessionId);
+    } else if (m.method === 'Page.javascriptDialogOpening') dialogs.set(m.sessionId, m.params.type);
+    else if (m.method === 'Page.javascriptDialogClosed') dialogs.delete(m.sessionId);
+    if (watch && m.sessionId === watch.session) watch.on(m);
+  }
+  async function pages() {
+    if (!conn) {
+      const at = await endpoint(plan);
+      conn = await cdpConnect(at.host, at.port, at.path, onEvent, function() { conn = null; sessions.clear(); dialogs.clear(); });
+    }
+    const all = (await conn.send('Target.getTargets')).targetInfos.filter(function(t) { return t.type === 'page' && !/^(devtools|chrome-extension):/.test(t.url); });
+    all.forEach(function(t) { if (!ids.has(t.targetId)) ids.set(t.targetId, nextPage++); });
+    all.sort(function(a, b) { return ids.get(a.targetId) - ids.get(b.targetId); });
+    if (!selected && all.length) selected = all[0].targetId;
+    return all;
+  }
+  async function listing() {
+    return ['## Pages'].concat((await pages()).map(function(t) { 
+      const title = t.title && t.title !== t.url ? t.title.replace(/\s+/g, ' ').slice(0, 80) + ' (' + t.url + ')' : t.url;
+      return ids.get(t.targetId) + ': ' + title + (t.targetId === selected ? ' [selected]' : '');
+    })).join('\n');
+  }
+  async function session() {
+    const closed = 'The selected page has been closed. Call list_pages, then select_page.';
+    if (!(await pages()).some(function(t) { return t.targetId === selected; })) throw new Error(closed);
+    let s = sessions.get(selected);
+    if (!s) {
+      // Chrome can still list a tab that is closing.
+      s = (await conn.send('Target.attachToTarget', {targetId: selected, flatten: true}).catch(function(e) {
+        throw /No target with given id/.test(e.message) ? new Error(closed) : e;
+      })).sessionId;
+      // A background tab must still paint, or the page guard's render wait never ends.
+      await Promise.all([conn.send('Page.enable', {}, s), conn.send('Page.setLifecycleEventsEnabled', {enabled: true}, s), conn.send('Emulation.setFocusEmulationEnabled', {enabled: true}, s)]);
+      sessions.set(selected, s);
+    }
+    if (dialogs.has(s)) throw new Error('a ' + dialogs.get(s) + ' dialog is open in the tab; the user must answer it');
+    return s;
+  }
+  const run = {
+    list_pages: listing,
+    select_page: async function(a) {
+      const page = (await pages()).find(function(t) { return ids.get(t.targetId) === a.pageId; });
+      if (!page) throw new Error('No page ' + a.pageId + '. Call list_pages.');
+      selected = page.targetId;
+      return listing();
+    },
+    navigate_page: async function(a) {
+      let url;
+      try { url = new URL(a.url); } catch (_) { throw new Error('url is not a valid URL'); }
+      if (url.protocol !== 'http:' && url.protocol !== 'https:') throw new Error('url must use http or https');
+      const s = await session(), loaded = new Set();
+      let blocked = false, wake = function() {};
+      watch = {session: s, on: function(m) {
+        if (m.method === 'Page.lifecycleEvent' && m.params.name === 'load') { loaded.add(m.params.loaderId); wake(); }
+        if (m.method === 'Page.javascriptDialogOpening' && m.params.type === 'beforeunload') {
+          blocked = true;
+          conn.send('Page.handleJavaScriptDialog', {accept: false}, s).catch(function() { /* The navigation result reports it. */ });
+        }
+      }};
+      try {
+        const r = await conn.send('Page.navigate', {url: url.href}, s);
+        if (blocked) throw new Error('Navigation cancelled: the page has unsaved work. Dismissed a beforeunload dialog; the user decides what happens next.');
+        if (r.errorText) throw new Error('Unable to navigate in the selected page: ' + r.errorText + '.');
+        if (r.loaderId && !loaded.has(r.loaderId)) {
+          await new Promise(function(ok, bad) {
+            const t = setTimeout(function() { bad(new Error('The page did not finish loading in ' + CALL_MS / 1000 + ' s.')); }, CALL_MS);
+            wake = function() { if (loaded.has(r.loaderId)) { clearTimeout(t); ok(); } };
+          });
+        }
+      } finally { watch = null; }
+      return 'Successfully navigated to ' + a.url + '.\n' + await listing();
+    },
+    evaluate_script: async function(a) {
+      if (!path.isAbsolute(a.sourcePath) || path.extname(a.sourcePath) !== '.js') throw new Error('sourcePath must be the absolute path of a .js file');
+      let stat, source;
+      try { stat = fs.statSync(a.sourcePath); } catch (e) { throw new Error('cannot read sourcePath (' + (e.code || 'error') + ')'); }
+      if (!stat.isFile() || stat.size > SCRIPT_MAX) throw new Error('sourcePath must be a file of at most 8 MB');
+      try { source = fs.readFileSync(a.sourcePath, 'utf8').trimEnd().replace(/;$/, ''); } catch (e) { throw new Error('cannot read sourcePath (' + (e.code || 'error') + ')'); }
+      const s = await session();
+      const r = await conn.send('Runtime.evaluate', {expression: '(\n' + source + '\n)()', awaitPromise: true, returnByValue: true}, s, EVALUATE_MS);
+      if (r.exceptionDetails) {
+        const e = r.exceptionDetails.exception || {};
+        throw new Error(e.description || (e.value === undefined ? r.exceptionDetails.text : JSON.stringify(e.value)));
+      }
+      return 'Script ran on page and returned:\n```json\n' + JSON.stringify(r.result.value) + '\n```';
+    },
+    take_screenshot: async function(a) {
+      const format = {'.png': 'png', '.jpg': 'jpeg', '.jpeg': 'jpeg', '.webp': 'webp'}[path.extname(a.filePath).toLowerCase()];
+      if (!path.isAbsolute(a.filePath) || !format) throw new Error('filePath must be an absolute .png, .jpeg or .webp path');
+      const s = await session(), r = await conn.send('Page.captureScreenshot', {format: format}, s);
+      fs.writeFileSync(a.filePath, Buffer.from(r.data, 'base64'));
+      return "Took a screenshot of the current page's viewport.\nSaved screenshot to " + a.filePath + '.';
+    }
+  };
+  return {
+    call: async function(tool, args) { checkArgs(tool, args); return run[tool.name](args); },
+    close: function() { if (conn) conn.close(); }
+  };
+}
+// Newline-delimited JSON-RPC over stdio. Without a browser it serves zero tools.
+function serve(reason, browser, onEnd) {
+  const versions = ['2024-11-05', '2025-03-26', '2025-06-18', '2025-11-25'], tools = browser ? TOOLS : [];
   const input = readline.createInterface({input: process.stdin});
+  let queue = Promise.resolve();
+  function send(id, body) { process.stdout.write(JSON.stringify(Object.assign({jsonrpc: '2.0', id: id}, body)) + '\n'); }
   input.on('line', function(line) {
     let msg;
-    try { msg = JSON.parse(line); } catch (_) { process.stdout.write(JSON.stringify({jsonrpc: '2.0', id: null, error: {code: -32700, message: 'Parse error'}}) + '\n'); return; }
+    try { msg = JSON.parse(line); } catch (_) { send(null, {error: {code: -32700, message: 'Parse error'}}); return; }
     if (!msg || typeof msg !== 'object' || !Object.prototype.hasOwnProperty.call(msg, 'id')) return;
-    let result;
+    const params = msg.params || {};
     if (msg.method === 'initialize') {
-      const version = msg.params && msg.params.protocolVersion;
-      result = {protocolVersion: versions.indexOf(version) !== -1 ? version : versions[versions.length - 1],
+      const result = {protocolVersion: versions.indexOf(params.protocolVersion) !== -1 ? params.protocolVersion : versions[versions.length - 1],
         capabilities: {tools: {listChanged: false}}, serverInfo: {name: 'lt-chrome', version: PINS.lt_suite_version}};
       if (reason) result.instructions = reason;
-    } else if (msg.method === 'tools/list') result = {tools: []};
-    else if (msg.method === 'ping') result = {};
-    const reply = result ? {jsonrpc: '2.0', id: msg.id, result: result} : {jsonrpc: '2.0', id: msg.id, error: {code: -32601, message: 'Method not found'}};
-    process.stdout.write(JSON.stringify(reply) + '\n');
+      send(msg.id, {result: result});
+    } else if (msg.method === 'tools/list') send(msg.id, {result: {tools: tools}});
+    else if (msg.method === 'ping') send(msg.id, {result: {}});
+    else if (msg.method === 'tools/call' && browser) {
+      const tool = tools.find(function(t) { return t.name === params.name; });
+      if (!tool) { send(msg.id, {error: {code: -32602, message: 'Unknown tool'}}); return; }
+      // One call at a time: a navigation must end before the guard runs.
+      queue = queue.then(function() { return browser.call(tool, params.arguments || {}); }).then(
+        function(text) { send(msg.id, {result: {content: [{type: 'text', text: text}]}}); },
+        function(e) { send(msg.id, {result: {content: [{type: 'text', text: e.message}], isError: true}}); });
+    } else send(msg.id, {error: {code: -32601, message: 'Method not found'}});
   });
+  input.on('close', function() { queue.then(function() { if (browser) browser.close(); if (onEnd) onEnd(); }); });
 }
 function refusePlan(plan, reason) { plan.action = 'refuse'; plan.reason = reason; plan.argv = []; return plan; }
 function listener(plan) {
@@ -430,7 +677,7 @@ function listener(plan) {
   return {host: u.hostname.replace(/^\[|\]$/g, ''), port: Number(u.port) || 80, header: u.host};
 }
 // GET /json/version over a caller-made connection, so no HTTP proxy setting can apply.
-// Resolves true only for a DevTools answer: status 200 and a webSocketDebuggerUrl string.
+// Resolves webSocketDebuggerUrl for a DevTools answer with status 200, otherwise false.
 function devtoolsAnswers(connect, header, ms) {
   return new Promise(function(resolve) {
     let done = false, req = null;
@@ -450,7 +697,7 @@ function devtoolsAnswers(connect, header, ms) {
         res.on('end', function() {
           let data = null;
           try { data = JSON.parse(body); } catch (_) { /* Not DevTools. */ }
-          finish(res.statusCode === 200 && !!data && typeof data.webSocketDebuggerUrl === 'string');
+          finish(res.statusCode === 200 && !!data && typeof data.webSocketDebuggerUrl === 'string' && data.webSocketDebuggerUrl);
         });
         res.on('error', function() { finish(false); });
       });
@@ -538,8 +785,8 @@ function join(conn, up, onDone) {
   conn.on('close', closed(up)); up.on('close', closed(conn));
   conn.pipe(up); up.pipe(conn);
 }
-// Listen on a free port of the devtools_url address and give chrome-devtools-mcp that
-// port. The browser builds webSocketDebuggerUrl from the request's Host header, so the
+// Listen on a free port of the devtools_url address and connect to the browser through
+// that port. The browser builds webSocketDebuggerUrl from the request's Host header, so the
 // client comes back to this bridge. The configured port stays free: a second launcher
 // in the same sandbox opens its own bridge, and a bridge on the host never holds the
 // browser's port, which the host proxy would loop back to lt-chrome.
@@ -580,6 +827,7 @@ function openBridge(plan, ports) {
             return;
           }
           plan.argv = plan.argv.map(function(a) { return a.indexOf('--browserUrl=') === 0 ? '--browserUrl=http://' + header : a; });
+          plan.bridge_port = port;
           resolve(server);
         });
       });
@@ -595,19 +843,9 @@ function prepare(plan, planOnly) {
     return openBridge(plan).catch(function(e) { refusePlan(plan, e.message); return null; });
   });
 }
-function runChild(plan, bridge, deps) {
-  deps = deps || {};
-  const host = deps.process || process, exit = deps.exit || function(code) { process.exit(code); };
-  const child = (deps.spawn || cp.spawn)(plan.argv[0], plan.argv.slice(1), {stdio: 'inherit', cwd: plan.cwd, shell: false, env: hardenedEnv(process.env, process.platform).env});
-  function closeBridge() { if (bridge && bridge.listening) bridge.close(); }
-  ['SIGINT', 'SIGTERM', 'SIGHUP'].forEach(function(s) { host.on(s, function() { closeBridge(); child.kill(s); }); });
-  child.on('error', function() { closeBridge(); process.stderr.write('lt-chrome: npx could not start; check the Node.js installation\n'); process.exitCode = 1; });
-  child.on('exit', function(code) { closeBridge(); exit(code === null ? 1 : code); });
-  return child;
-}
 function finish(o, plan, bridge) {
   if (o.plan) {
-    if (plan.action !== 'refuse') plan.devtools_url_sha256 = require('crypto').createHash('sha256').update(plan.browser.devtools_url, 'utf8').digest('hex');
+    if (plan.action !== 'refuse') plan.devtools_url_sha256 = crypto.createHash('sha256').update(plan.browser.devtools_url, 'utf8').digest('hex');
     if (o.redact) {
       plan.argv = plan.argv.map(function(a) { return a.indexOf('--browserUrl=') === 0 ? '--browserUrl=<hidden>' : a; });
       plan.browser.devtools_url = plan.browser.devtools_url ? '<hidden>' : '';
@@ -621,10 +859,10 @@ function finish(o, plan, bridge) {
   if (plan.action !== 'start') {
     let reason = '';
     if (plan.action === 'refuse') { reason = 'lt-chrome did not start: ' + plan.reason + '. Run the lt-suite doctor.'; process.stderr.write(reason + '\n'); }
-    serveNone(reason); return;
+    serve(reason); return;
   }
   if (plan.reason) process.stderr.write('lt-chrome: ' + plan.reason + '\n');
-  runChild(plan, bridge);
+  serve('', browserTools(plan), function() { if (bridge) bridge.close(); });
 }
 function main(args) {
   args = args || process.argv.slice(2);
@@ -636,5 +874,5 @@ function main(args) {
     .then(function(bridge) { finish(o, plan, bridge); });
 }
 module.exports = {main: main, readBrowser: readBrowser, validUrl: validUrl, makePlan: makePlan, directories: directories, profileFolder: profileFolder, hardenedEnv: hardenedEnv, nodeSupported: nodeSupported,
-  listener: listener, chooseRoute: chooseRoute, socketUnsafe: socketUnsafe, join: join, BRIDGE_MAX: BRIDGE_MAX, openBridge: openBridge, prepare: prepare, runChild: runChild};
+  listener: listener, chooseRoute: chooseRoute, socketUnsafe: socketUnsafe, join: join, BRIDGE_MAX: BRIDGE_MAX, openBridge: openBridge, prepare: prepare, cdpConnect: cdpConnect, browserTools: browserTools, TOOLS: TOOLS};
 if (require.main === module) main();

@@ -69,3 +69,15 @@ def test_drawio_digest_ignores_agent_and_fonts():
     c = b'<mxfile host="other" agent="lt-suite mechanistic-diagram engine 2"><x s="data:font/ttf;base64,BBBB"/></mxfile>'
     assert regress.drawio_digest(a) == regress.drawio_digest(b)
     assert regress.drawio_digest(a) != regress.drawio_digest(c)
+
+
+def test_figure_tokens_agree_with_the_shared_geometry():
+    import core
+    import render
+    import themes
+    assert (themes.STROKE["node"], themes.STROKE["node_bold"]) == (core.NODE_SW, core.NODE_SW_BOLD)
+    assert themes.TYPE["body"] == core.CL_FS == render.KEY_FS
+    box = core.Box(id="a", x=50, y=50, w=80, h=40, role="mech", lines=["a"], bold=False, cluster="c", foot=0)
+    assert f'rx="{themes.RADIUS["node"]}"' in core.node_svg(box, ("#ffffff", "#000000", "#000000"))[0]
+    panel = core.cluster_svg("c", (0, 0, 90, 90), "C")[0]
+    assert f'rx="{themes.RADIUS["panel"]}"' in panel and f'stroke-width="{themes.STROKE["panel"]}"' in panel

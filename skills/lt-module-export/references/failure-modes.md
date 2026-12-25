@@ -5,13 +5,15 @@
 
 | Symptom | Cause and fix |
 |---|---|
-| `answers.json answers different questions than this capture asks` | A prompt, type, option or authored constraint changed after the draft. Re-draft; do not re-point the draft. `python3 -m ltcore.digest <old> --diff <new>` names the items. |
+| `answers.json answers different questions than this capture asks` | A prompt, type, option or authored constraint changed after the draft. Re-draft; do not re-point the draft. `python3 "$SKILL_DIR/scripts/_shared/ltcore/digest.py" <old.json> --diff <new.json>` names the items. |
 | `answers.json is bound to a different capture` | The draft has no question digest, so only the file hash binds, and the capture moved. Re-draft against the current capture. |
 | `ltcore.validate is not available` | The skill folder lacks its `_shared` copy. Reinstall the skill or run the sync tool. Exit 3, nothing exported. |
 | `cannot read a week number out of lesson.title` | The title has no match for `curriculum.week_number_pattern`. Ask the user for the week and pass `--week`. |
 | The ILO map says no section matched | The outcomes file has no unique section for this week and title. A person picks; the script never guesses. Check `curriculum.patterns.ilo_heading`. |
 | `--install` exits 3 | `export.outputs.notes_graph` is off or `notes.graph_path` is empty. |
 | `--install` exits 5 | `LT_SUITE_NO_INSTALL=1` is set. Unset it, or do not install. |
+| `staging target exists; pass --overwrite` | An earlier run staged files in this `--out-dir`. Add `--overwrite`, or use a new `--out-dir` to keep them. |
+| `stale source_answers pin` or `stale source_fill_report pin` | The reconciled file predates the answers or fill report. Re-run reconcile, or the deterministic rebind after RAT entry. |
 | Exit 4, `carries this module's stamp` | The user edited the installed page. Read the `.diff`, ask, and replace only on an explicit yes. |
 | Exit 4, `cannot prove it is its own output` | A different file sits at the path. Choose a different page title. `--replace` never overwrites it. |
 | Every re-export blocks on the page | Something edits the page between runs. Read the kept diff first. |
@@ -21,6 +23,3 @@
 | `no installed font has these characters` | The page uses characters no font covers. Set `fonts.pdf.sans` to a font that has them. |
 | The final pass fails | `pdf.strip_metadata` is on and no strip tool is installed, a cleaner failed, or cleaning changed a page. Read `.final.json`. Rebuild before handing any PDF over. |
 | QC lists defects | Read each `DEFECT` line. Render the page with `--render` and look at it. |
-
-Page PDF body and symbol fonts must permit editable or installable embedding.
-Restricted fsType, preview-and-print, no-subsetting and bitmap-only files are refused.

@@ -26,7 +26,7 @@ Exit codes:
     0  valid
     1  rail violation (well-formed, but breaks a rail)
     2  schema violation
-    3  usage, file, config or schema-load error, or python-jsonschema missing
+    3  usage, file, config or schema-load error, or a schema keyword ltcore.schema lacks
 """
 from __future__ import annotations
 
@@ -44,13 +44,16 @@ import html  # noqa: E402
 import json  # noqa: E402
 import os  # noqa: E402
 import re  # noqa: E402
+import unicodedata  # noqa: E402
 from dataclasses import dataclass, field  # noqa: E402
+from urllib.parse import unquote  # noqa: E402
 
 from ltcore import approvals as approvals_mod  # noqa: E402
 from ltcore.boundaries import (  # noqa: E402,F401
     ONE_WAY_DOORS, PLACEMENT_TYPES, first_stop_boundary, inferred_locks, lock_cause,
     lock_evidence, lock_reach, single_pass_pages, submitted_single)
 from ltcore import rat, page_kinds
+from ltcore import schema as json_schema  # noqa: E402
 from ltcore.digest import question_digest  # noqa: E402
 
 NEEDS = [
@@ -108,12 +111,38 @@ def meta_text_errors(text, patterns=DEFAULT_META_TEXT_PATTERNS, label="segment")
 DOI_RE = re.compile(r"^10\.\d{4,9}/\S+$")
 PMID_RE = re.compile(r"^PMID:\d+$", re.IGNORECASE)
 
-# reference-*.json holds the student's own submitted work, kept as eval ground truth and
+# reference.json and reference-*.json hold the student's own submitted work, kept as eval ground truth and
 # marked never_load_into_drafting_context. A draft that cites it measures nothing.
-QUARANTINED_SOURCE_RE = re.compile(r"(^|/)reference-[^/]*\.json$")
+# The name counts in any case or encoding, and before a fragment, query or note.
+# Another run's answers are quarantined for the same reason.
+QUARANTINED_SOURCE_RE = re.compile(r"(?<![\w.-])(reference|answers)(-[^/]*)?\.json(?!\w)")
 
-# jsonschema's optional date-time format checkers need extra packages, so the format
-# keyword alone would check nothing. Timestamps are checked here instead.
+
+def quarantined_source(value, base_dir, roots=()) -> bool:
+    """True when ``value`` names a reference or answers file under any spelling, or points
+    to a JSON file marked never_load_into_drafting_context. Files under ``roots`` (RAT
+    folders) are never opened; rat-root-quarantine refuses those."""
+    if not isinstance(value, str):
+        return False
+    for _ in range(3):
+        value = unquote(value)
+    value = unicodedata.normalize("NFKC", value).replace("\\", "/").strip()
+    if QUARANTINED_SOURCE_RE.search(value.casefold()):
+        return True
+    m = re.match(r"(?:file://)?(.+?\.json)(?!\w)", value, re.IGNORECASE)
+    if not m:
+        return False
+    try:
+        path = Path(base_dir) / Path(m.group(1)).expanduser()
+        if any(rat.within(path, r) for r in roots) or not path.is_file():
+            return False
+        marked = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, RuntimeError):
+        return False
+    return isinstance(marked, dict) and marked.get("never_load_into_drafting_context") is True
+
+# ltcore.schema accepts the date-time format without asserting it. Timestamps are checked
+# here instead.
 DATETIME_KEYS = {"captured_at", "checked_at", "drafted_at", "started_at", "ended_at",
                  "submitted_at", "recorded_at", "run_ts", "at", "created_at", "observed_at"}
 DATE_KEYS = {"accessed", "death_date"}
@@ -675,17 +704,18 @@ def rails_answers(doc, ctx: _Ctx):
     for i, c in enumerate(doc.get("tier1_corpus", [])):
         for fld in ("path", "source_id"):
             v = c.get(fld, "")
-            if QUARANTINED_SOURCE_RE.search(v):
-                errs.append(f"tier1_corpus[{i}].{fld} is {v!r}; reference-*.json is quarantined "
-                            f"eval ground truth, and a drafting run that read it measures nothing")
+            if quarantined_source(v, ctx.base_dir, ctx.rat_roots):
+                errs.append(f"tier1_corpus[{i}].{fld} is {v!r}; reference and answers files are "
+                            f"quarantined eval ground truth, and a drafting run that read one "
+                            f"measures nothing; remove it and redraft from course material")
     for a in doc.get("items", []):
         for p in a.get("provenance", []):
             for fld in ("source_id", "locator"):
                 v = p.get(fld, "")
-                if QUARANTINED_SOURCE_RE.search(v):
-                    errs.append(f"{a['item_id']}: provenance {p['ref']!r} cites {v!r}; "
-                                f"reference-*.json is quarantined eval ground truth, never a "
-                                f"drafting source")
+                if quarantined_source(v, ctx.base_dir, ctx.rat_roots):
+                    errs.append(f"{a['item_id']}: provenance {p['ref']!r} cites {v!r}; reference "
+                                f"and answers files are quarantined eval ground truth, never a "
+                                f"drafting source; cite course material instead")
     # Rail model-answer-policy.
     if not ctx.model_answer_read:
         for i, c in enumerate(doc.get("tier1_corpus", [])):
@@ -1049,7 +1079,7 @@ def rails_fill(doc, ctx: _Ctx):
         iid = it["item_id"]
         captured = mod_items.get(iid) or {}
         attempts = captured.get("attempts") or it.get("attempts")
-        if (attempts == "single" and it.get("result") in WRITTEN
+        if (attempts == "single" and (it.get("result") in WRITTEN or it.get("attempted"))
                 and it.get("method") != "manual-todo"):
             typ = captured.get("type") or it.get("item_type")
             failed = "; a failed write still reached the panel" if it["result"] == "failed" else ""
@@ -1073,8 +1103,21 @@ def rails_fill(doc, ctx: _Ctx):
                 elif module is None or rec.get("question_digest") != question_digest(module):
                     errs.append(f"{iid}: approval {it['approval_id']} question_digest cannot "
                                 "be verified against the supplied capture")
+                else:
+                    given = _aware(rec.get("recorded_at"))
+                    ends = [t for t in (_aware((it.get("receipt") or {}).get("observed_at")),
+                                        _aware(doc.get("ended_at"))) if t]
+                    if given and ends and given > min(ends):
+                        errs.append(f"{iid}: approval {it['approval_id']} was recorded after the "
+                                    f"write it approves; ask the user before the write")
         if it.get("attempted") and it.get("method") == "not-attempted":
             errs.append(f"{iid}: attempted=true with method=not-attempted")
+        if it.get("result") in WRITTEN and not it.get("attempted") and it.get("method") != "manual-todo":
+            errs.append(f"{iid}: result={it['result']!r} with attempted=false; a save that was "
+                        f"never attempted is not a save")
+        if it.get("verified") and it.get("result") != "filled":
+            errs.append(f"{iid}: verified=true with result={it.get('result')!r}; only a filled "
+                        f"item is verified")
         if it.get("result") == "filled" and not it.get("verified"):
             errs.append(f"{iid}: result=filled without verified=true; use filled-unverified "
                         f"(every item is verified before the run moves on)")
@@ -1344,17 +1387,10 @@ def _load_schema(schemas_dir: Path, schema_name: str) -> dict:
 
 def _schema_errors(schema: dict, doc) -> list[str]:
     try:
-        from jsonschema import Draft202012Validator, FormatChecker
-    except ImportError as e:
-        from ltcore import missing_hint
-        raise ValidationSetupError(missing_hint(["jsonschema"])) from e
-    errors = sorted(Draft202012Validator(schema, format_checker=FormatChecker()).iter_errors(doc),
-                    key=lambda e: [str(p) for p in e.absolute_path])
-    out = []
-    for e in errors:
-        loc = "/".join(str(p) for p in e.absolute_path) or "<root>"
-        out.append(f"[{loc}] {e.message}")
-    return out
+        errors = json_schema.iter_errors(schema, doc)
+    except json_schema.SchemaError as e:
+        raise ValidationSetupError(f"cannot use schema: {e}") from e
+    return [f"[{'/'.join(map(str, e.absolute_path)) or '<root>'}] {e.message}" for e in errors]
 
 
 def _model_answer_setting(model_answer_read, config_path) -> tuple[bool, str]:

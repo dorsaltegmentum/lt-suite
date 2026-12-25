@@ -147,7 +147,6 @@ def transfer(src: Path, dst: Path, mode: str, dry: bool) -> None:
     private_dir(dst.parent)
     fd, tmp = tempfile.mkstemp(prefix=".collect-", dir=dst.parent)
     try:
-        os.fchmod(fd, 0o600)
         with os.fdopen(fd, "wb") as fout, open(src, "rb") as fin:
             shutil.copyfileobj(fin, fout)
         try:
@@ -157,9 +156,13 @@ def transfer(src: Path, dst: Path, mode: str, dry: bool) -> None:
         except OSError:
             flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
             out = os.open(dst, flags, 0o600)
-            with os.fdopen(out, "wb") as fout, open(tmp, "rb") as fin:
-                os.fchmod(fout.fileno(), 0o600)
-                shutil.copyfileobj(fin, fout)
+            try:
+                with os.fdopen(out, "wb") as fout, open(tmp, "rb") as fin:
+                    shutil.copyfileobj(fin, fout)
+                os.chmod(dst, 0o600)
+            except BaseException:
+                dst.unlink()             # a partial reference would block the real one
+                raise
     finally:
         os.unlink(tmp)
     if mode == "move":

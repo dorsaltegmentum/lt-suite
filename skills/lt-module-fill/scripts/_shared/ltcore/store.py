@@ -31,7 +31,6 @@ from pathlib import Path
 if __name__ == "__main__" and not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-import argparse  # noqa: E402
 import json  # noqa: E402
 import os  # noqa: E402
 import re  # noqa: E402
@@ -254,7 +253,7 @@ class Store:
         for p in sorted(d.glob("*/run.json")):
             try:
                 yield p, json.loads(p.read_text(encoding="utf-8"))
-            except (OSError, json.JSONDecodeError) as exc:
+            except (OSError, ValueError) as exc:
                 print(f"warning: unreadable run record {p}: {exc}", file=sys.stderr)
 
     def as_dict(self) -> dict:
@@ -287,6 +286,8 @@ class Store:
 
 
 def main(argv: list[str] | None = None) -> int:
+    import argparse
+
     from ltcore.streams import configure_utf8
     configure_utf8()
 

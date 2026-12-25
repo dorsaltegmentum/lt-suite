@@ -43,9 +43,12 @@ def test_npm_integrity_and_update_metadata_match_manifest_pins():
     metadata = json.loads((ROOT / 'packaging/package.json').read_text(encoding="utf-8"))
     lock = json.loads((ROOT / 'packaging/package-lock.json').read_text(encoding="utf-8"))
     source = tomllib.loads((ROOT / 'packaging/plugin.toml').read_text(encoding="utf-8"))
-    assert metadata['dependencies'] == {'chrome-devtools-mcp': '1.12.0', '@playwright/mcp': '0.0.83'}
+    pins = [source['lt_chrome']['package'],
+            next(a for a in source['playwright']['args'] if a.startswith('@playwright/mcp@'))]
+    assert all(re.search(r'@\d+\.\d+\.\d+$', pin) for pin in pins)
+    assert metadata['dependencies'] == dict(pin.rsplit('@', 1) for pin in pins)
     package = lock['packages']['node_modules/chrome-devtools-mcp']
-    assert package['version'] == '1.12.0'
+    assert package['version'] == metadata['dependencies']['chrome-devtools-mcp']
     assert package['integrity'] == source['package_integrity']['chrome_devtools_mcp']
 
 

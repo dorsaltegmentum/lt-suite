@@ -211,7 +211,7 @@
   var saved = recall(KEY);
   var state = {
     mode: 'read', size: 'actual',
-    sizePref: (saved === null ? window.innerWidth < 900 : saved === '1') ? 'fit' : 'actual',
+    sizePref: (saved === null ? paper.clientWidth < VB0[2] : saved === '1') ? 'fit' : 'actual',
     presentSize: 'fit', step: 0, later: 'gone',
     sel: null, depth: 0,
     scope: '', shown: {}
@@ -590,6 +590,29 @@
       clearTrace();
     }
   });
+
+  /* the mechanism as text: every stage in story order, its boxes in reading order, each with the arrows that
+     leave it; the same words a sighted reader gets from the figure */
+  function writeText() {
+    var body = $('fig-text');
+    data.stages.forEach(function (s) {
+      var ids = data.order.filter(function (id) { return data.nodes[id].s === s.id; }).sort(reading);
+      if (!ids.length) return;
+      body.appendChild(el('h3', null, s.title));
+      var ol = el('ol');
+      ids.forEach(function (id) {
+        var li = rich(el('li'), data.nodes[id].t), ul = el('ul');
+        data.edges.forEach(function (e) {
+          if (e.a === id) ul.appendChild(rich(el('li'), L.verb(data, e.k, id, e.b, false) + ': ' + data.nodes[e.b].t));
+        });
+        if (ul.childNodes.length) li.appendChild(ul);
+        ol.appendChild(li);
+      });
+      body.appendChild(ol);
+    });
+    $('fig-alt').hidden = false;
+  }
+  writeText();
 
   /* start in Read mode, at the viewer's remembered size */
   setSize(state.sizePref, false);

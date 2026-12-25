@@ -103,6 +103,7 @@ const ltUpload = async (rawArgs) => {
   const dt = new G.DataTransfer();
   dt.items.add(new G.File([bytes], a.name, { type: a.type }));
   input.files = dt.files;
+  if (!input.files || input.files.length !== 1) return refuse('files-not-set');
   input.dispatchEvent(new G.Event('change', { bubbles: true }));
 
   // 5. The pending upload a confirmation dialog may answer.

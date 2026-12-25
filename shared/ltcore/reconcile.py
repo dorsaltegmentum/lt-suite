@@ -6,9 +6,6 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
-import os
-import tempfile
-from datetime import datetime, timezone
 from pathlib import Path
 
 NEEDS = ['schemas/reconciled.schema.json']
@@ -134,8 +131,8 @@ def rails_reconciled(doc, ctx):
         for ref,p in rp.items():
             if v._schema_errors(schema,p) or ref not in used or p['tier']==4 and not (v.DOI_RE.match(p['source_id']) or v.PMID_RE.match(p['source_id'])):
                 fail('reconciled-provenance',iid+' invalid research source '+ref)
-            if v.QUARANTINED_SOURCE_RE.search(p['source_id']) or v.QUARANTINED_SOURCE_RE.search(p['locator']):
-                fail('reconciled-provenance',iid+' quarantined reference')
+            if any(v.quarantined_source(p[k],ctx.base_dir,ctx.rat_roots) for k in ('source_id','locator')):
+                fail('reconciled-provenance',iid+' '+ref+' cites a quarantined reference or answers file; cite another source')
             if not ctx.model_answer_read and p.get('source_id')==v.MODEL_ANSWER_SOURCE:
                 fail('reconciled-provenance',iid+' model-answer-policy')
             if any(v._rat_source(p.get(k,''),ctx) for k in ('source_id','locator')):
@@ -193,11 +190,5 @@ def rebind_document(doc, previous, final):
 
 
 def atomic_json(path, doc):
-    path=Path(path);path.parent.mkdir(parents=True,exist_ok=True)
-    fd,scratch=tempfile.mkstemp(prefix='.reconcile-',dir=path.parent)
-    try:
-        with os.fdopen(fd,'w',encoding='utf-8', newline="\n") as f:
-            json.dump(doc,f,indent=1,ensure_ascii=False);f.write('\n');f.flush();os.fsync(f.fileno())
-        os.replace(scratch,path)
-    finally:
-        if os.path.exists(scratch):os.unlink(scratch)
+    from ltcore.digest import dump_json, write_atomic
+    write_atomic(path, dump_json(doc))

@@ -39,14 +39,9 @@ if __name__ == "__main__" and not __package__:
 
 import argparse  # noqa: E402
 import copy  # noqa: E402
-import difflib  # noqa: E402
-import hashlib  # noqa: E402
 import json  # noqa: E402
 import os  # noqa: E402
 import re  # noqa: E402
-import shutil  # noqa: E402
-import socket  # noqa: E402
-import tempfile  # noqa: E402
 import tomllib  # noqa: E402
 import time  # noqa: E402
 from contextlib import contextmanager  # noqa: E402
@@ -125,6 +120,7 @@ def locate(flag: str | os.PathLike | None = None, *, environ: Mapping[str, str] 
 
 def probe_dir(path: str | os.PathLike) -> tuple[bool, str]:
     """Can a file be created at or under ``path``? Tries a real temp file, then removes it."""
+    import tempfile
     p = Path(path)
     probe = p
     while not probe.exists():
@@ -144,6 +140,7 @@ def probe_dir(path: str | os.PathLike) -> tuple[bool, str]:
 
 def probe_loopback() -> tuple[bool, str]:
     """Can this process bind and listen on 127.0.0.1? The capture sink needs it."""
+    import socket
     try:
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
             s.bind(("127.0.0.1", 0))
@@ -203,8 +200,10 @@ def locate_report(flag: str | os.PathLike | None = None, *,
 
 def read_toml(path: Path) -> dict:
     try:
-        with open(path, "rb") as fh:
-            return tomllib.load(fh)
+        # utf-8-sig: Windows PowerShell 5 and Notepad can write a byte order mark.
+        return tomllib.loads(Path(path).read_bytes().decode("utf-8-sig"))
+    except UnicodeDecodeError:
+        raise ConfigError(f"{path}: not UTF-8 text; save the file as UTF-8") from None
     except tomllib.TOMLDecodeError as exc:
         raise ConfigError(f"{path}: not valid TOML: {exc}") from None
     except OSError as exc:
@@ -343,6 +342,7 @@ def _validate(v: Any, sch: dict, where: str, errors: list[str]) -> None:
             if k in props:
                 _validate(x, props[k], sub, errors)
             elif extra is False:
+                import difflib
                 near = difflib.get_close_matches(k, list(props), n=1)
                 hint = f" (did you mean {near[0]!r}?)" if near else ""
                 errors.append(f"{sub}: unknown key{hint}")
@@ -505,6 +505,7 @@ class Config:
 
     def digest(self) -> str:
         """sha256 of the effective config, for run.json config_digest."""
+        import hashlib
         blob = json.dumps(self.values, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
         return hashlib.sha256(blob.encode("utf-8")).hexdigest()
 
@@ -619,6 +620,8 @@ def write(doc: dict, path: str | os.PathLike | None = None, *, force: bool = Fal
           environ: Mapping[str, str] | None = None, cwd: str | os.PathLike | None = None) -> Path:
     """Validate ``doc`` and write it atomically. Refuses to replace a file unless
     ``force``; a replaced file is kept as ``<name>.bak``. Returns the path written."""
+    import shutil
+    import tempfile
     loc = locate(path, environ=environ, cwd=cwd)
     target = loc.target
     build(doc, Location(target, loc.source, target, loc.target_source), cwd=cwd)
@@ -633,7 +636,15 @@ def write(doc: dict, path: str | os.PathLike | None = None, *, force: bool = Fal
                 os.fsync(fh.fileno())
             try:
                 # Publish a complete file exclusively; a late creator always wins.
-                os.link(tmp, target)
+                try:
+                    os.link(tmp, target)
+                except FileExistsError:
+                    raise
+                except OSError:
+                    # exFAT and some network mounts have no hard links: claim the name instead.
+                    with open(target, "x"):
+                        pass
+                    os.replace(tmp, target)
             except FileExistsError:
                 if not force:
                     raise ConfigError(f"{target} exists ({loc.target_source}); pass --force "
@@ -653,7 +664,9 @@ def _read_answers(src: str) -> dict:
         text = sys.stdin.read()
     else:
         try:
-            text = Path(src).read_text(encoding="utf-8")
+            text = Path(src).read_text(encoding="utf-8-sig")
+        except UnicodeDecodeError:
+            raise ConfigError(f"{src}: not UTF-8 text; save the file as UTF-8") from None
         except OSError as exc:
             raise ConfigError(f"{src}: cannot read: {exc.strerror or exc}") from None
     try:

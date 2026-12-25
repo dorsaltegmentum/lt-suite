@@ -109,8 +109,8 @@ if sys.version_info < (3, 11):
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent / "_shared"))
 import ltcore  # noqa: E402
-ltcore.bootstrap(["jsonschema"])
-from ltcore import config, store  # noqa: E402
+ltcore.bootstrap([])
+from ltcore import config, schema as js, store  # noqa: E402
 
 from ltcore import page_kinds, rat
 
@@ -268,9 +268,7 @@ def notes_problems(notes) -> list[str]:
                    "manual, auto or skip-all")
     schema = notes_schema()
     if schema is not None:
-        from jsonschema import Draft202012Validator  # noqa: PLC0415
-        for e in sorted(Draft202012Validator(schema).iter_errors(notes),
-                        key=lambda e: [str(x) for x in e.absolute_path]):
+        for e in js.iter_errors(schema, notes):
             path = [str(x) for x in e.absolute_path]
             # The three rules above say these in the operator's terms.
             if (path[:1] == ["approval_mode"] or e.validator == "additionalProperties" and not path

@@ -37,10 +37,10 @@ Inspect changed generated files. A later source edit requires regeneration and a
 ## Test
 
 ```bash
-uv run --python 3.11 --group ci python -m pytest -q
-uv run --python 3.13 --group ci python -m pytest -q
-uv run --python 3.14 --group ci python -m pytest -q
-python3 tools/node_tests.py tests --expect-files 12 --expect-min 300
+uv run --frozen --python 3.11 --group ci python packaging/ci.py area-tests
+uv run --frozen --python 3.13 --group ci python packaging/ci.py area-tests
+uv run --frozen --python 3.14 --group ci python packaging/ci.py area-tests
+python3 tools/node_tests.py tests --expect-files 13 --expect-min 312
 python3 tools/check_isolation.py
 uvx reuse@6.2.0 lint
 PYTHONPATH=shared uv run --python 3.11 --group ci python -m ltcore.lexicon --check --expired fail --anchors fail

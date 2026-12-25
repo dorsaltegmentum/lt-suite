@@ -28,7 +28,7 @@ DISABLED = {
 }
 ENABLED = {
     "list_pages", "select_page", "navigate_page", "evaluate_script",
-    "take_screenshot", "wait_for",
+    "take_screenshot",
 }
 ARGS = [
     "-y", "chrome-devtools-mcp@1.12.0", "--autoConnect",

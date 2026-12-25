@@ -244,6 +244,13 @@ def role_css():
     return "\n".join(out)
 
 
+def compact(text):
+    """CSS or script without its line-start block comments, indentation and blank lines. The engine's files hold
+    no template literals, so leading space is never content; the SPDX line comments stay."""
+    text = re.sub(r"^[ \t]*/\*.*?\*/[ \t]*\n", "", text, flags=re.M | re.S)
+    return re.sub(r"^\s+", "", text, flags=re.M)
+
+
 def b64(path):
     return base64.b64encode(path.read_bytes()).decode()
 
@@ -379,8 +386,12 @@ def make(case, out=None):
     T0 = themes.THEMES[pp]
     sans_css = fonts.css_stack("sans", style.cfg(), output="diagram", first=T0["sans"])
     mono_css = fonts.css_stack("mono", style.cfg(), output="diagram", first=T0["mono"])
-    pal_buttons = "\n".join(f'          <button type="button" id="pal-{fl}" data-pal="{fl}" aria-pressed="false">'
-                            f'{esc(themes.label(fl))}</button>' for fl in pals)
+    names = {fl: themes.label(fl) for fl in pals}
+    short = {fl: re.split(r" on ", n, maxsplit=1, flags=re.I)[0] for fl, n in names.items()}
+    if len(set(short.values())) < len(short):
+        short = names
+    pal_buttons = "\n".join(f'          <button type="button" id="pal-{fl}" data-pal="{fl}" aria-pressed="false" '
+                            f'title="{esc(names[fl])}">{esc(short[fl])}</button>' for fl in pals)
     file_cards = "\n".join(
         f'''      <div class="file">
         <h3>PDF, {esc(themes.label(fl))}</h3>
@@ -406,7 +417,11 @@ def make(case, out=None):
    own colours from the configured palettes (style.palettes). */
 :root {{
   --bg: #EEF0F3; --surface: #FFFFFF; --ink: #1F2430; --muted: #5A6070; --rule: #D5D9E1;
-  --accent: #3A8791; --accent-ink: #FFFFFF; --chip: #E4F1F3;
+  --accent: #2F747D; --accent-ink: #FFFFFF; --chip: #E4F1F3; --control: #747C8C;
+  --t-s: .8125rem; --t-m: .9375rem; --t-l: 1.1875rem; --t-xl: clamp(1.625rem, 4.2vw, 2.625rem);
+  --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s5: 24px; --s6: 48px;
+  --r-s: 6px; --r-m: 10px; --tap: 44px; --focus: 3px; --move: .25s;
+  --past: .5; --dim: .16; --fade: .12;
   --paper: {themes.THEMES[lp]['canvas']}; {show_vars(pals, lp)}
   --sans: {sans_css}; --mono: {mono_css};
   {light}
@@ -415,146 +430,160 @@ def make(case, out=None):
 @media (prefers-color-scheme: dark) {{
   :root:not([data-theme="light"]) {{
     --bg: #151A21; --surface: #1D232C; --ink: #E7EAF0; --muted: #A2AABA; --rule: #333B48;
-    --accent: #6FC0C9; --accent-ink: #0E2226; --chip: #22343A; color-scheme: dark;
+    --accent: #6FC0C9; --accent-ink: #0E2226; --chip: #22343A; --control: #808A9C; color-scheme: dark;
     --paper: {themes.THEMES[dp]['canvas']}; {show_vars(pals, dp)}
     {dark_mq}
   }}
 }}
 :root[data-theme="dark"] {{
   --bg: #151A21; --surface: #1D232C; --ink: #E7EAF0; --muted: #A2AABA; --rule: #333B48;
-  --accent: #6FC0C9; --accent-ink: #0E2226; --chip: #22343A; color-scheme: dark;
+  --accent: #6FC0C9; --accent-ink: #0E2226; --chip: #22343A; --control: #808A9C; color-scheme: dark;
   --paper: {themes.THEMES[dp]['canvas']}; {show_vars(pals, dp)}
   {dark}
 }}
 * {{ box-sizing: border-box; }}
-body {{ margin: 0; background: var(--bg); color: var(--ink);
-  font: 15px/1.55 var(--sans); padding: 0 16px; }}
-.wrap {{ max-width: 1240px; margin: 0 auto; padding-block: 28px 48px; display: grid; gap: 22px; }}
-header {{ display: grid; gap: 6px; }}
-.eyebrow {{ font-size: 12px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); font-weight: 600; }}
-h1 {{ margin: 0; font: 600 clamp(28px, 4.2vw, 42px)/1.12 var(--sans); text-wrap: balance; }}
-.lede {{ margin: 0; max-width: 68ch; color: var(--muted); }}
-.team {{ margin: 0; font-size: 13.5px; color: var(--muted); }}
-.team b {{ color: var(--ink); font-weight: 600; }}
-.bar {{ display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; }}
-.hint {{ color: var(--muted); font-size: 13px; }}
-.seg {{ display: inline-flex; flex-wrap: wrap; border: 1px solid var(--rule); border-radius: 999px; overflow: hidden; background: var(--surface); }}
-.seg button {{ font: 600 13px var(--sans); border: 0; background: transparent; color: var(--ink);
-  padding: 7px 14px; cursor: pointer; }}
-.seg button[aria-pressed="true"] {{ background: var(--accent); color: var(--accent-ink); }}
-.seg button:focus-visible, .files .dl:focus-visible, .btn:focus-visible, .fig-ctl select:focus-visible,
-.ci:focus-visible, .paper:focus-visible, .tp-sel:focus-visible {{ outline: 2px solid var(--accent); outline-offset: 2px; }}
-.seg button:focus-visible {{ outline-offset: -3px; }}
-.paper {{ background: var(--paper); border: 1px solid var(--rule); border-radius: 14px; overflow: auto; max-height: 82vh;
-  box-shadow: 0 1px 2px rgba(0,0,0,.05); }}
+body {{ margin: 0; background: var(--bg); color: var(--ink); font: var(--t-m)/1.55 var(--sans); padding: 0 var(--s4); }}
+.wrap {{ max-width: 1240px; margin: 0 auto; padding-block: var(--s5) var(--s6); display: grid; gap: var(--s5); grid-template-columns: minmax(0, 1fr); }}
+.wrap > *, figure > * {{ min-width: 0; overflow-wrap: anywhere; }}
+.skip {{ position: absolute; left: var(--s4); top: -100px; z-index: 2; background: var(--surface); padding: var(--s3) var(--s4); }}
+.skip:focus {{ top: var(--s2); }}
+:focus-visible {{ outline: var(--focus) solid var(--accent); outline-offset: 2px; }}
+header {{ display: grid; gap: var(--s2); }}
+.eyebrow, .team, .hint, .grp, figcaption, .file p, .tp-empty, .tp-meta, .tp-dist, .cv, .step-count, th, td.k {{ color: var(--muted); font-size: var(--t-s); }}
+h1, h2, h3, h4, p {{ margin: 0; }}
+h1 {{ font: 600 var(--t-xl)/1.15 var(--sans); text-wrap: balance; }}
+h2 {{ font: 600 var(--t-l)/1.3 var(--sans); margin-bottom: var(--s3); }}
+h3 {{ font: 600 var(--t-m)/1.3 var(--sans); }}
+h4 {{ font: 600 var(--t-s)/1.3 var(--sans); }}
+.lede {{ max-width: 68ch; color: var(--muted); }}
+.team b, .count {{ color: var(--ink); font-weight: 600; }}
+figure {{ margin: 0; display: grid; gap: var(--s3); grid-template-columns: minmax(0, 1fr); }}
+figcaption, .step-note, .alt {{ max-width: 80ch; }}
+section, .tp, .alt {{ background: var(--surface); border: 1px solid var(--rule); border-radius: var(--r-m); padding: var(--s4); }}
+
+/* controls: one size, one radius, one border */
+.bar, .fig-ctl {{ display: flex; flex-wrap: wrap; gap: var(--s2) var(--s4); align-items: center; min-width: 0; }}
+.bar {{ justify-content: space-between; }}
+.fig-ctl {{ min-height: var(--tap); }}
+.grp {{ display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--s2); max-width: 100%; }}
+.seg {{ display: inline-flex; flex-wrap: wrap; max-width: 100%; border: 1px solid var(--control); border-radius: var(--r-m); overflow: hidden; background: var(--surface); }}
+.seg button, .btn, .dl, .fig-ctl select {{ font: 600 var(--t-s)/1.3 var(--sans); color: var(--ink); min-height: var(--tap); min-width: var(--tap); padding: var(--s2) var(--s3); cursor: pointer; }}
+.seg button {{ border: 0; background: transparent; flex: 1 0 auto; }}
+.seg button[aria-pressed="true"], .btn.primary, .dl {{ background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }}
+.seg button:focus-visible {{ outline-offset: -5px; }}
+.seg button[aria-pressed="true"]:focus-visible {{ outline-color: var(--accent-ink); }}
+.btn, .dl, .fig-ctl select {{ border: 1px solid var(--control); border-radius: var(--r-m); }}
+.btn, .fig-ctl select {{ background: var(--surface); }}
+.btn.primary {{ background: var(--accent); }}
+.btn:hover:not(:disabled) {{ border-color: var(--accent); }}
+.btn:disabled {{ opacity: .6; cursor: default; }}
+.fig-ctl select {{ font-size: 1rem; max-width: 100%; min-width: 0; text-overflow: ellipsis; }}
+.dl {{ display: inline-flex; align-items: center; justify-self: start; text-decoration: none; }}
+
+/* the figure */
+.shell {{ display: grid; gap: var(--s3); min-width: 0; grid-template-columns: minmax(0, 1fr); }}
+.paper {{ background: var(--paper); border: 1px solid var(--rule); border-radius: var(--r-m); overflow: auto; max-height: 82vh; }}
 .paper svg.fig {{ display: block; width: {FIG_W}px; max-width: none; height: auto; }}
 {palette_css(pals)}
 .paper.fit svg.fig {{ width: 100%; }}
 .paper.zoom {{ overflow: hidden; }}
 .paper.zoom svg.fig {{ width: 100%; height: auto; aspect-ratio: 16 / 9; max-height: 76vh; }}
-figure {{ margin: 0; display: grid; gap: 10px; }}
-figcaption {{ color: var(--muted); font-size: 13.5px; max-width: 90ch; }}
-section {{ background: var(--surface); border: 1px solid var(--rule); border-radius: 14px; padding: 18px 20px; }}
-h2 {{ margin: 0 0 10px; font: 600 19px/1.3 var(--sans); }}
-.files {{ display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); }}
-.file {{ display: grid; gap: 6px; align-content: start; border: 1px solid var(--rule); border-radius: 12px; padding: 14px 16px; }}
-.file h3 {{ margin: 0; font: 600 15px/1.3 var(--sans); }}
-.file p {{ margin: 0; color: var(--muted); font-size: 13.5px; }}
-.file code {{ font-size: 12.5px; background: var(--chip); padding: 1px 5px; border-radius: 5px; }}
-.files .dl {{ justify-self: start; font: 600 13.5px var(--sans); border: 1px solid var(--accent); text-decoration: none;
-  background: var(--accent); color: var(--accent-ink); border-radius: 999px; padding: 7px 16px; cursor: pointer; }}
+.files {{ display: grid; gap: var(--s3); grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); }}
+.file {{ display: grid; gap: var(--s2); align-content: start; }}
+.file code {{ background: var(--chip); padding: 1px var(--s1); border-radius: var(--r-s); }}
 .tablewrap {{ overflow-x: auto; }}
-table {{ border-collapse: collapse; width: 100%; font-size: 14px; }}
-th, td {{ text-align: left; vertical-align: top; padding: 8px 10px; border-bottom: 1px solid var(--rule); }}
-th {{ font-size: 12px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }}
-td.k {{ white-space: nowrap; color: var(--muted); font-size: 13px; }}
-ol {{ margin: 0; padding-left: 20px; display: grid; gap: 6px; font-size: 14px; }}
+table {{ border-collapse: collapse; width: 100%; }}
+th, td {{ text-align: left; vertical-align: top; padding: var(--s2) var(--s3) var(--s2) 0; border-bottom: 1px solid var(--rule); }}
+ol {{ margin: 0; padding-left: var(--s5); display: grid; gap: var(--s2); }}
+.alt summary {{ cursor: pointer; font-weight: 600; min-height: var(--tap); display: list-item; line-height: var(--tap); }}
+.alt {{ padding-block: 0; }}
+.alt h3 {{ margin: var(--s4) 0 var(--s2); }}
+.alt ul {{ color: var(--muted); padding-left: var(--s4); }}
+.alt ol:last-child {{ margin-bottom: var(--s4); }}
 
-/* the interactive figure: mode bars, trace panel, overlays */
-.sr-only {{ position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden;
-  clip: rect(0 0 0 0); white-space: nowrap; border: 0; }}
-.shell {{ display: grid; gap: 10px; min-width: 0; }}
-.fig-ctl {{ display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; min-height: 36px; min-width: 0; }}
-.fig-ctl[hidden], .tp[hidden] {{ display: none; }}
-.grp {{ display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; color: var(--muted); font-size: 13px; }}
-.btn {{ font: 600 13px var(--sans); border: 1px solid var(--rule); background: var(--surface);
-  color: var(--ink); border-radius: 999px; padding: 7px 14px; cursor: pointer; }}
-.btn:hover:not(:disabled) {{ border-color: var(--accent); }}
-.btn:disabled {{ color: var(--muted); cursor: default; opacity: .6; }}
-.btn.primary {{ background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }}
-.fig-ctl select {{ font: 500 13.5px var(--sans); color: var(--ink); background: var(--surface);
-  border: 1px solid var(--rule); border-radius: 8px; padding: 6px 8px; max-width: min(100%, 420px); min-width: 0; }}
+/* mode bars, trace panel, overlays */
+.sr-only {{ position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }}
+[hidden] {{ display: none !important; }}
 .step {{ display: grid; gap: 2px; min-width: 0; }}
-.step-count {{ font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; letter-spacing: .04em; }}
-.step-title {{ font: 700 13.5px/1.3 var(--mono); color: var(--ink); }}
-.step-note {{ margin: 0; flex-basis: 100%; color: var(--muted); font-size: 14px; max-width: 90ch; }}
-.count {{ font-variant-numeric: tabular-nums; color: var(--ink); font-weight: 600; }}
-.area {{ display: grid; gap: 14px; grid-template-columns: minmax(0, 1fr); min-width: 0; }}
+.step-count, .count {{ font-variant-numeric: tabular-nums; }}
+.step-title {{ font: 700 var(--t-m)/1.3 var(--mono); }}
+.step-note {{ flex-basis: 100%; color: var(--muted); }}
+.area {{ display: grid; gap: var(--s3); grid-template-columns: minmax(0, 1fr); min-width: 0; }}
 @media (min-width: 1100px) {{ .area.with-panel {{ grid-template-columns: minmax(0, 1fr) 300px; }} #tr-status {{ display: none; }} }}
-.tp {{ background: var(--surface); border: 1px solid var(--rule); border-radius: 14px; padding: 14px 16px;
-  max-height: 82vh; overflow: auto; min-width: 0; align-self: start; }}
-.tp h3 {{ margin: 0 0 8px; font: 600 15px/1.3 var(--sans); }}
-.tp-empty {{ margin: 0; color: var(--muted); font-size: 13.5px; }}
-.tp-sel {{ display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px; align-items: start; font-weight: 600;
-  font-size: 14px; border-radius: 8px; }}
-.tp-meta {{ margin: 4px 0 0; color: var(--muted); font-size: 12.5px; }}
-.tp h4 {{ margin: 16px 0 2px; font-size: 12px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }}
-.tp-dist {{ margin: 8px 0 2px; font-size: 12px; color: var(--muted); }}
+.tp {{ max-height: 82vh; overflow: auto; min-width: 0; align-self: start; }}
+.tp h3 {{ margin-bottom: var(--s2); }}
+.tp h4 {{ margin-top: var(--s4); }}
+.tp-dist {{ margin-top: var(--s2); }}
+.tp-sel, .ci {{ display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px var(--s2); align-items: start; border-radius: var(--r-s); }}
+.tp-sel {{ font-weight: 600; }}
 .tp ul {{ list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }}
-.ci {{ display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px 8px; width: 100%; text-align: left;
-  font: 500 13.5px/1.4 var(--sans); color: var(--ink); background: transparent;
-  border: 0; border-radius: 8px; padding: 6px 6px; cursor: pointer; }}
+.ci {{ width: 100%; min-height: var(--tap); text-align: left; font: 500 var(--t-s)/1.4 var(--sans); color: var(--ink); background: transparent; border: 0; padding: var(--s2); cursor: pointer; }}
+.ci:focus-visible {{ outline-offset: -3px; }}
 .ci:hover {{ background: var(--chip); }}
-.cv {{ grid-column: 2; color: var(--muted); font-size: 12.5px; }}
-.sw {{ display: inline-block; width: 20px; height: 13px; margin-top: 3px; border-radius: 4px;
-  background: var(--sw-fill); border: 1.5px solid var(--sw-line); }}
+.cv {{ grid-column: 2; }}
+.sw {{ display: inline-block; width: 20px; height: 13px; margin-top: 3px; border-radius: var(--s1); background: var(--sw-fill); border: 1.5px solid var(--sw-line); }}
 .sw.r-anat {{ border-style: dashed; }}
-.kg {{ display: inline-block; vertical-align: -1px; margin-right: 5px; overflow: visible; }}
+.kg {{ display: inline-block; vertical-align: -1px; margin-right: var(--s1); overflow: visible; }}
 .kg line, .kg polygon {{ stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }}
 {role_css()}
-.paper svg.fig .node, .paper svg.fig .edge, .paper svg.fig .stage, .paper svg.fig [data-v] {{
-  transition: opacity .3s ease, visibility .3s; }}
-.paper svg.fig [data-v="past"] {{ opacity: .5; }}
-.paper svg.fig [data-v="fade"] {{ opacity: .12; }}
+.paper svg.fig .node, .paper svg.fig .edge, .paper svg.fig .stage, .paper svg.fig [data-v] {{ transition: opacity var(--move) ease, visibility var(--move); }}
+.paper svg.fig [data-v="past"] {{ opacity: var(--past); }}
+.paper svg.fig [data-v="fade"] {{ opacity: var(--fade); }}
 .paper svg.fig [data-v="gone"] {{ opacity: 0; visibility: hidden; }}
-.paper svg.fig [data-v="dim"] {{ opacity: .16; }}
+.paper svg.fig [data-v="dim"] {{ opacity: var(--dim); }}
 .paper[data-mode="trace"] svg.fig .node {{ cursor: pointer; }}
 .paper svg.fig .node:focus, .paper svg.fig .qcard:focus {{ outline: none; }}
 .paper svg.fig .ov {{ pointer-events: none; }}
-.paper svg.fig .qcard {{ display: none; }}
+.paper svg.fig .qcard {{ display: none; cursor: pointer; transition: opacity var(--move) ease; }}
 .paper[data-mode="quiz"] svg.fig .qcard {{ display: inline; }}
 .paper[data-mode="quiz"] svg.fig .qcard.out {{ display: none; }}
 .paper svg.fig .ov rect {{ fill: none; vector-effect: non-scaling-stroke; }}
-.paper svg.fig .ov .ring {{ stroke: var(--ring); stroke-width: 3px; }}
+.paper svg.fig .ov .ring {{ stroke: var(--ring); stroke-width: var(--focus); }}
 .paper svg.fig .ov .ring-next {{ stroke: var(--ring); stroke-width: 2px; stroke-dasharray: 4 6; stroke-linecap: round; }}
-.paper svg.fig .ov .ring-focus {{ stroke: var(--accent); stroke-width: 3px; }}
-.paper svg.fig .qcard {{ cursor: pointer; transition: opacity .25s ease; }}
+.paper svg.fig .ov .ring-focus {{ stroke: var(--accent); stroke-width: var(--focus); }}
 .paper svg.fig .qcard.shown {{ opacity: 0; pointer-events: none; }}
 .paper svg.fig .qcard rect {{ fill: var(--sw-fill); stroke: var(--sw-line); stroke-width: 1.5; }}
 .paper svg.fig .qcard.bold rect {{ stroke-width: 2.2; }}
 .paper svg.fig .qcard.r-anat rect {{ stroke-dasharray: 4.5 5; stroke-linecap: round; }}
 .paper svg.fig .qcard text {{ fill: var(--q-mark); font: 700 17px var(--sans); }}
 .paper[data-mode="present"].fit, .paper[data-mode="present"].zoom {{ touch-action: pan-y pinch-zoom; }}
-.shell:fullscreen {{ background: var(--bg); padding: 16px; display: flex; flex-direction: column; gap: 10px; overflow: auto; }}
+.shell:fullscreen {{ background: var(--bg); padding: var(--s4); display: flex; flex-direction: column; overflow: auto; }}
 .shell:fullscreen .area {{ flex: 1 1 auto; min-height: 0; grid-template-rows: minmax(0, 1fr); }}
 .shell:fullscreen .paper {{ max-height: none; height: 100%; }}
-.shell:fullscreen .paper.fit svg.fig, .shell:fullscreen .paper.zoom svg.fig {{ width: 100%; height: 100%;
-  aspect-ratio: auto; max-height: none; }}
-@media (pointer: coarse) {{ .seg button, .btn {{ min-height: 40px; }} }}
-@media (prefers-reduced-motion: reduce) {{
-  * {{ scroll-behavior: auto; }}
-  .paper svg.fig .node, .paper svg.fig .edge, .paper svg.fig .stage, .paper svg.fig [data-v], .paper svg.fig .qcard {{ transition: none; }}
+.shell:fullscreen .paper.fit svg.fig, .shell:fullscreen .paper.zoom svg.fig {{ width: 100%; height: 100%; aspect-ratio: auto; max-height: none; }}
+
+@media (max-width: 480px) {{ .seg {{ width: 100%; }} .seg button {{ padding-inline: var(--s2); }} }}
+@media (prefers-reduced-motion: reduce) {{ :root {{ --move: 0s !important; }} }}
+@media (prefers-contrast: more) {{
+  :root:root:root {{ --muted: var(--ink); --rule: var(--ink); --control: var(--ink); --focus: 4px; --past: .75; --dim: .35; --fade: .3; }}
+}}
+@media (forced-colors: active) {{
+  .seg button[aria-pressed="true"] {{ forced-color-adjust: none; background: Highlight; color: HighlightText; }}
+}}
+@media print {{
+  :root:root:root {{ --bg: #FFFFFF; --surface: #FFFFFF; --ink: #1F2430; --muted: #444B5A; --rule: #9AA1AF; color-scheme: light; }}
+  body {{ padding: 0; }}
+  .skip, .bar, .fig-ctl, .tp, .no-print, .ov, .paper svg.fig .qcard, .alt:not([open]) {{ display: none !important; }}
+  .area.with-panel {{ grid-template-columns: minmax(0, 1fr); }}
+  .paper {{ background: {themes.THEMES[pp]['canvas']}; max-height: none; overflow: visible; border: 0; }}
+  .paper svg.fig {{ display: none !important; width: 100% !important; }}
+  .paper svg.fig-{pp} {{ display: block !important; }}
+  .paper svg.fig [data-v] {{ opacity: 1 !important; visibility: visible !important; }}
+  section {{ border: 0; padding: 0; }}
+  tr, li, .paper {{ break-inside: avoid; }}
 }}
 </style>
 </head>
 <body>
-<div class="wrap">
+<a class="skip" href="#paper">Skip to the diagram</a>
+<main class="wrap">
   <header>
     <div class="eyebrow">{esc(A.EYEBROW)}</div>
     <h1>{esc(A.HEADING)}</h1>
     <p class="lede">{A.LEDE}</p>
     {team}
   </header>
+  <h2 class="sr-only">Diagram</h2>
   <figure>
     <div class="shell" id="fig-shell" data-mode="read">
       <div class="bar">
@@ -627,8 +656,13 @@ ol {{ margin: 0; padding-left: 20px; display: grid; gap: 6px; font-size: 14px; }
       <p class="sr-only" id="fig-live" aria-live="polite"></p>
     </div>
     <figcaption>{A.FIGCAPTION}</figcaption>
+    <noscript><p class="hint">The view controls need JavaScript. The diagram and the files below work without it.</p></noscript>
+    <details class="alt" id="fig-alt" hidden>
+      <summary>Read the mechanism as text</summary>
+      <div id="fig-text"></div>
+    </details>
   </figure>
-  <section aria-labelledby="files-h">
+  <section class="no-print" aria-labelledby="files-h">
     <h2 id="files-h">Files</h2>
     <div class="files">
 {file_cards}
@@ -641,8 +675,8 @@ ol {{ margin: 0; padding-left: 20px; display: grid; gap: 6px; font-size: 14px; }
   </section>
   <section>
     <h2>Findings checklist</h2>
-    <div class="tablewrap"><table>
-      <thead><tr><th>From</th><th>Finding</th><th>Explained by</th></tr></thead>
+    <div class="tablewrap" tabindex="0" role="region" aria-label="Findings checklist"><table>
+      <thead><tr><th scope="col">From</th><th scope="col">Finding</th><th scope="col">Explained by</th></tr></thead>
       <tbody>
 {rows}
       </tbody>
@@ -654,11 +688,11 @@ ol {{ margin: 0; padding-left: 20px; display: grid; gap: 6px; font-size: 14px; }
 {srcs}
     </ol>
   </section>
-</div>
+</main>
 <script type="application/json" id="fig-data">{json_script(data)}</script>
 <script>
-{logic_js}
-{ui_js}
+{compact(logic_js)}
+{compact(ui_js)}
 </script>
 <script>
 (function () {{
@@ -685,6 +719,7 @@ ol {{ margin: 0; padding-left: 20px; display: grid; gap: 6px; font-size: 14px; }
 </body>
 </html>
 '''
+    page = re.sub(r"(<style>)(.*?)(</style>)", lambda m: m.group(1) + compact(m.group(2)) + m.group(3), page, flags=re.S)
     out.write_text(page, encoding='utf-8', newline="\n")
     print("wrote", out, len(page), "bytes")
     return out

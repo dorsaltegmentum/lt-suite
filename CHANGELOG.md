@@ -10,14 +10,45 @@ Versions follow [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Added
+
+- Add `lt-module-answer/scripts/draft.py`: `brief` prints a module's questions, options and limits, and `build` writes a validated `answers.json`.
+- Add `mechanistic-diagram/engine/draft.py`, which expands a short text spec into a diagram case, with three starting patterns (cascade, comparison, timeline).
+- Add a layout score to the diagram engine: crossings, bends, length, label overlaps, alignment and balance.
+- Add label warnings to a diagram build: vague verbs, filler words, repeated labels and crowded stages.
+
 ### Changed
 
+- Serve the lt-chrome tools in process instead of through npx, with 5 tools.
+- Validate handoff files with a standard-library JSON Schema checker.
+- Annotate micrographs with Pillow alone, and report an image without tissue.
+- Cache diagram font subsets, and skip PDF packages when an export has no PDFs.
+- Shorten the skill instructions and `AGENTS.md`; the 9 safety rules are unchanged.
+- Shorten output: doctor prints a summary plus WARN and FAIL lines (`--verbose` adds PASS), and a diagram build prints only floor rows that need attention.
 - Update fonttools to 4.68.0 in `uv.lock` and the skill requirements.
 - Update pytest to 9.2.0 in `uv.lock`.
 
+### Removed
+
+- Remove `jsonschema` from the core dependencies; CI still uses it for a parity test.
+
 ### Fixed
 
+- Keep a capture when it holds a lone surrogate, and leave no stub after a failed copy.
+- Refuse diagram routes that miss or cross their own box.
+- Accept config files with a UTF-8 BOM, and write config on filesystems without hard links.
+- List only the PDFs built in the current export run.
+- Correct the export guide's rerun commands and the bootstrap hints.
 - Accept Dependabot's sign-off in the pull-request DCO check, only on pull requests that Dependabot opened.
+
+### Security
+
+- Bind an approval to the drafted answer: an edited draft needs a new approval, and approvals from earlier versions must be asked for again.
+- Require approval, recorded before the write, for every attempted single-attempt item.
+- Block more commit wordings in the page guard, and refuse non-ASCII digits in run URLs.
+- Refuse every spelling of `reference.json` as a source.
+- Refuse a payload whose answers fail the safety checks, and a fill plan whose checkpoint list was not measured.
+- Hide URL logins in `check-url` output and student answers in refused-reference messages.
 
 ## [0.2.4] - 2026-11-02
 

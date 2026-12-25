@@ -366,11 +366,6 @@ ci = [
     { name = "pytest" },
     { name = "pyyaml" },
     { name = "reportlab" },
-    { name = "scipy", version = "1.17.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
-    { name = "scipy", version = "1.18.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
-]
-core = [
-    { name = "jsonschema" },
 ]
 dev = [
     { name = "fonttools" },
@@ -383,8 +378,6 @@ dev = [
     { name = "pyyaml" },
     { name = "reportlab" },
     { name = "reuse" },
-    { name = "scipy", version = "1.17.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
-    { name = "scipy", version = "1.18.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
     { name = "skills-ref" },
 ]
 diagram = [
@@ -400,11 +393,7 @@ export = [
     { name = "reportlab" },
 ]
 fill = [
-    { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
-    { name = "numpy", version = "2.5.4", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
     { name = "pillow" },
-    { name = "scipy", version = "1.17.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
-    { name = "scipy", version = "1.18.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
 ]
 optional = [
     { name = "opencv-python-headless" },
@@ -425,9 +414,8 @@ ci = [
     { name = "pytest", specifier = ">=8.3" },
     { name = "pyyaml", specifier = ">=6.0.2" },
     { name = "reportlab", specifier = ">=4.2" },
-    { name = "scipy", specifier = ">=1.14" },
 ]
-core = [{ name = "jsonschema", specifier = ">=4.23" }]
+core = []
 dev = [
     { name = "fonttools", specifier = ">=4.55" },
     { name = "jsonschema", specifier = ">=4.23" },
@@ -438,7 +426,6 @@ dev = [
     { name = "pyyaml", specifier = ">=6.0.2" },
     { name = "reportlab", specifier = ">=4.2" },
     { name = "reuse", specifier = "==6.2.0" },
-    { name = "scipy", specifier = ">=1.14" },
     { name = "skills-ref", specifier = "==0.1.1" },
 ]
 diagram = [
@@ -453,9 +440,7 @@ export = [
     { name = "reportlab", specifier = ">=4.2" },
 ]
 fill = [
-    { name = "numpy", specifier = ">=2.1" },
     { name = "pillow", specifier = ">=11.0" },
-    { name = "scipy", specifier = ">=1.14" },
 ]
 optional = [
     { name = "opencv-python-headless", specifier = ">=4.10" },
