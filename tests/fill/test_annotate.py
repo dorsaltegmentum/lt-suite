@@ -19,7 +19,6 @@ def image_modules():
     """Skip render tests when an image dependency is unavailable."""
     image = pytest.importorskip("PIL.Image")
     numpy = pytest.importorskip("numpy")
-    pytest.importorskip("scipy.ndimage")
     return image, numpy
 
 
@@ -476,3 +475,30 @@ def test_missing_labels_path_warns(tmp_path, synthetic_image, run_script):
     assert_success(result)
     assert 'WARNING: using pillow-default' in result.stderr
     assert 'fonts.labels.sans' in result.stderr and 'does not exist' in result.stderr
+
+
+def test_probe_measures_anchors_without_numpy_or_scipy(tmp_path, synthetic_image, config_path, run_script):
+    """Distances match the 0.2.4 Euclidean transform: 200 - 180 columns to the disc edge."""
+    result = run_script("annotate_micrograph.py", config_path(), synthetic_image, "--probe", tmp_path / "probe",
+                        "--point", "inside:400,300", "--point", "outside:170,300")
+    assert_success(result)
+    probes = json.loads(result.stdout[result.stdout.index("\n{"):])["probes"]
+    assert [p["on_tissue"] for p in probes] == [True, False]
+    assert probes[0]["px_to_tissue"] == 0 and probes[0]["local_tissue_pct"] == 100.0
+    assert probes[1]["px_to_tissue"] == pytest.approx(20, abs=1) and probes[1]["local_tissue_pct"] < 10
+
+
+def test_image_without_tissue_reports_no_distance(tmp_path, config_path, run_script, image_modules):
+    """A pale tint has no tissue, so a pixel distance would be invented."""
+    image, _ = image_modules
+    source = tmp_path / "pale.png"
+    image.new("RGB", (200, 150), (250, 225, 235)).save(source)
+    result = run_script("annotate_micrograph.py", config_path(), source, tmp_path / "out.png", "--point", "a:100,70")
+    assert_success(result)
+    assert "no tissue found" in result.stderr
+
+
+def test_annotation_scripts_import_only_pillow(repo_root):
+    for name in ("annotate_micrograph.py", "gridref.py"):
+        text = (repo_root / SCRIPT_DIR / name).read_text(encoding="utf-8")
+        assert "numpy" not in text and "scipy" not in text

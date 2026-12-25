@@ -31,14 +31,12 @@ VERSION_MESSAGE = (
 
 # Distribution name (as written in requirements.txt) -> import name.
 DIST_TO_IMPORT = {
-    "jsonschema": "jsonschema",
     "rpds-py": "rpds",
     "pillow": "PIL",
     "numpy": "numpy",
     "fonttools": "fontTools",
     "reportlab": "reportlab",
     "pypdfium2": "pypdfium2",
-    "scipy": "scipy",
     "pikepdf": "pikepdf",
     "pymupdf": "fitz",
     "opencv-python-headless": "cv2",

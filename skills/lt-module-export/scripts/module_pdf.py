@@ -1081,10 +1081,9 @@ def finalise(report: dict, out: Path, cfg) -> bool:
     for p in paths:
         after = _pages_and_renders(p.read_bytes())
         same = _same_render(drafts[p], after)
-        print(f"final check {p.name}: {len(after)} page(s), "
-              + ("renders as the draft did" if same
-                 else f"DIFFERS from the draft ({len(drafts[p])} page(s) before)"))
         if not same:
+            print(f"final check {p.name}: {len(after)} page(s), "
+                  f"DIFFERS from the draft ({len(drafts[p])} page(s) before)")
             bad.append({"file": str(p), "step": "verify", "status": "verify",
                         "detail": "cleaning changed what the file shows"})
     (out / ".final.json").write_text(json.dumps(rows + [b for b in bad if b["step"] == "verify"],
@@ -1183,6 +1182,8 @@ def build_pdfs(page, out, cfg, *, assets=(), render=None, qc=True, final=True) -
         print(f"FATAL: {e}", file=sys.stderr)
         return 3
     for palette_id, r in report.items():
+        if qc and r["converged"]:
+            continue                     # QC prints the one line for this PDF
         sp = [f"{k}@p{p}" for k, p in r["splits"]]
         print(f"{palette_id:10} {r['pages']:3} pages  {r['passes']} pass(es)"
               f"{'' if r['converged'] else ' NOT CONVERGED'}  breaks {sp or 'none'}  "

@@ -63,7 +63,7 @@ MIN_PYTHON = (3, 11)
 GUARD_ENV = "LT_SUITE_BOOTSTRAPPED"
 MCP_PACKAGE = "chrome-devtools-mcp@1.12.0"
 # BEGIN generated lt-chrome host data from packaging/plugin.toml and shared/schemas/config.schema.json
-CHROME_HOST_DATA = {'browser_keys': ['adapter', 'body_server', 'chromium', 'chromium_user_data_dir', 'devtools_socket', 'devtools_url', 'js_tmp_dir', 'lib_mode', 'lib_port', 'sink_port', 'transport'], 'enabled': ['list_pages', 'select_page', 'navigate_page', 'evaluate_script', 'take_screenshot', 'wait_for'], 'disabled': ['new_page', 'click', 'click_at', 'drag', 'fill', 'fill_form', 'hover', 'press_key', 'type_text', 'upload_file', 'handle_dialog'], 'integrity': 'sha512-lAGpH0zXT1ZdaPefP1KK/MvxwihOlu7VGQ7p4wbhD9OhN17vUC4KWk/ImUYR9DE4s+7r4r0ySV4xr2OkTa7ZMA==', 'node_gate': {'min_major': 20, '20': 19, '22': 12}, 'version': '0.2.4', 'fixed_args': ['--no-usage-statistics', '--no-performance-crux', '--no-category-input', '--no-category-network', '--no-category-memory', '--no-category-performance', '--no-category-emulation', '--redact-network-headers']}
+CHROME_HOST_DATA = {'browser_keys': ['adapter', 'body_server', 'chromium', 'chromium_user_data_dir', 'devtools_socket', 'devtools_url', 'js_tmp_dir', 'lib_mode', 'lib_port', 'sink_port', 'transport'], 'enabled': ['list_pages', 'select_page', 'navigate_page', 'evaluate_script', 'take_screenshot'], 'disabled': ['new_page', 'click', 'click_at', 'drag', 'fill', 'fill_form', 'hover', 'press_key', 'type_text', 'upload_file', 'handle_dialog'], 'integrity': 'sha512-lAGpH0zXT1ZdaPefP1KK/MvxwihOlu7VGQ7p4wbhD9OhN17vUC4KWk/ImUYR9DE4s+7r4r0ySV4xr2OkTa7ZMA==', 'node_gate': {'min_major': 20, '20': 19, '22': 12}, 'version': '0.2.4', 'fixed_args': ['--no-usage-statistics', '--no-performance-crux', '--no-category-input', '--no-category-network', '--no-category-memory', '--no-category-performance', '--no-category-emulation', '--redact-network-headers']}
 # END generated lt-chrome host data
 KNOWN_SKILLS = ("lt-suite-setup", "lt-module-capture", "lt-module-answer",
                 "lt-module-fill", "lt-module-export", "mechanistic-diagram")
@@ -72,19 +72,21 @@ KNOWN_SKILLS = ("lt-suite-setup", "lt-module-capture", "lt-module-answer",
 # ltcore.DIST_TO_IMPORT; tests/setup/test_setup_bootstrap.py keeps them equal. It is
 # repeated here because ltcore cannot be imported on Python older than 3.11.
 DIST_TO_IMPORT = {
-    "jsonschema": "jsonschema",
     "rpds-py": "rpds",
     "pillow": "PIL",
     "numpy": "numpy",
     "fonttools": "fontTools",
     "reportlab": "reportlab",
     "pypdfium2": "pypdfium2",
-    "scipy": "scipy",
     "pikepdf": "pikepdf",
     "pymupdf": "fitz",
     "opencv-python-headless": "cv2",
     "scikit-learn": "sklearn",
 }
+
+# This exact line marks a requirements.txt that is empty on purpose. Any other empty
+# manifest counts as damaged.
+NO_PACKAGES = "# No required packages."
 
 # (program, needed for, install hint). "export" programs are needed by
 # lt-module-export and mechanistic-diagram; "optional" ones add features.
@@ -138,6 +140,18 @@ def run(argv, timeout=60, env=None, cwd=None):
         return 124, "", "timed out after %s s" % timeout
     except OSError as exc:
         return 126, "", str(exc)
+
+
+def bootstrap_command(data=None, config=None, skills_dir=None, python=None, with_optional=False):
+    """The bootstrap command line that repeats the caller's own selections."""
+    argv = [sys.executable, Path(__file__).resolve(), "bootstrap"]
+    for flag, value in (("--data-dir", data), ("--config", config), ("--skills-dir", skills_dir),
+                        ("--python", python)):
+        if value:
+            argv += [flag, Path(value).absolute() if flag != "--python" else value]
+    if with_optional:
+        argv.append("--with-optional")
+    return quote_command(argv)
 
 
 def tail(text, lines=8):
@@ -436,7 +450,7 @@ def parse_requirements(path):
                 optional.append(s.lstrip("# ").strip())
             continue
         required.append(s.split("#", 1)[0].strip())
-    if not required:
+    if not required and NO_PACKAGES not in (row.strip() for row in rows):
         raise ValueError("requirements manifest %s has no required dependencies" % path)
     return required, optional
 
@@ -579,8 +593,9 @@ def cmd_bootstrap(a):
     if a.dry_run:
         _emit(plan, a.json)
         return 0
+    progress = err if a.json else say
     if note:
-        say(note)
+        progress(note)
     venv_py = venv_python_path(data)
     existing = python_info([venv_py]) if venv_py.is_file() else None
     if existing is None or existing[0] < MIN_PYTHON:
@@ -597,12 +612,10 @@ def cmd_bootstrap(a):
             err("error: could not create the environment with: " + quote_command(cmd))
             err(tail(e or out))
             return 1
-        say("created %s with Python %d.%d.%d" % (venv, ver[0], ver[1], ver[2]))
-    else:
-        say("reusing %s (Python %d.%d.%d)" % (venv, existing[0][0], existing[0][1], existing[0][2]))
+        progress("created %s with Python %d.%d.%d" % (venv, ver[0], ver[1], ver[2]))
     plan["venv_python"] = str(venv_py)
     for c in conflicts:
-        say("note: conflicting pins: " + c)
+        progress("note: conflicting pins: " + c)
     reqfile = venv / "lt-suite-requirements.txt"
     with reqfile.open("w", encoding="utf-8", newline="\n") as stream:
         stream.write("\n".join(required) + ("\n" if required else ""))
@@ -611,7 +624,7 @@ def cmd_bootstrap(a):
     missing = _modules_missing(str(venv_py), sorted(set(want.values())))
     plan["missing_before"] = missing
     if not missing:
-        say("all %d packages are already installed in the environment." % len(want))
+        progress("ready: %s has all %d required packages" % (venv, len(want)))
         plan["installed"] = []
         _emit(plan, a.json, quiet=True)
         return 0
@@ -619,8 +632,8 @@ def cmd_bootstrap(a):
     if want_net == "auto":
         want_net = "yes" if have_network(env) else "no"
     if want_net == "no":
-        rerun = quote_command([sys.executable, Path(__file__).resolve(), "bootstrap",
-                               "--data-dir", data])
+        rerun = bootstrap_command(data, skills_dir=a.skills_dir, python=py_flag,
+                                  with_optional=a.with_optional)
         err("No network is reachable from this shell, so the packages (%s) were not installed."
             % ", ".join(missing))
         err("Run this one command in a normal terminal, then continue here:")
@@ -632,10 +645,9 @@ def cmd_bootstrap(a):
     else:
         cmd = [str(venv_py), "-m", "pip", "install", "--disable-pip-version-check",
                "--require-hashes", "--only-binary", ":all:", "-r", str(reqfile)]
-    say("installing: " + quote_command(cmd))
     rc, out, e = run(cmd, timeout=1800)
     if rc != 0:
-        err("error: the install failed (exit %d)." % rc)
+        err("error: the install failed (exit %d): %s" % (rc, quote_command(cmd)))
         err(tail(e or out, 14))
         return 1
     still = _modules_missing(str(venv_py), sorted(set(want.values())))
@@ -643,8 +655,7 @@ def cmd_bootstrap(a):
     if still:
         err("error: still missing after the install: " + ", ".join(still))
         return 1
-    say("installed %d package group(s) into %s" % (len(plan["installed"]), venv))
-    say("Entry scripts now re-run themselves inside this environment when a package is missing.")
+    progress("installed %d packages into %s" % (len(plan["installed"]), venv))
     _emit(plan, a.json, quiet=True)
     return 0
 
@@ -1008,7 +1019,7 @@ def check_python(ctx):
         "setup environment built" if venv_py.is_file() else "no setup environment")
     if v < MIN_PYTHON:
         return [Result("python", "FAIL", "%s is older than 3.11. Run: %s" % (
-            where, quote_command([sys.executable, Path(__file__).resolve(), "bootstrap"])))]
+            where, bootstrap_command(ctx["data"])))]
     return [Result("python", "PASS", "%s (%s)" % (where, state))]
 
 
@@ -1021,7 +1032,7 @@ def check_packages(ctx):
     out = []
     miss_own = [n for n in sorted(set(own)) if importlib.util.find_spec(import_name(n)) is None]
     miss_other = [n for n in sorted(set(other)) if importlib.util.find_spec(import_name(n)) is None]
-    hint = "run: " + quote_command([sys.executable, Path(__file__).resolve(), "bootstrap"])
+    hint = "run: " + bootstrap_command(ctx["data"])
     if miss_own:
         out.append(Result("packages", "FAIL", "setup needs %s; %s" % (", ".join(miss_own), hint)))
     elif own:
@@ -1489,9 +1500,10 @@ def _report(results, a):
     if a.json:
         say(json.dumps({"results": [r.as_dict() for r in results], "counts": counts}, indent=1))
     else:
-        for r in results:
-            say("%-4s %-9s %s" % (r.status, r.part, r.text))
         say("doctor: %d PASS, %d WARN, %d FAIL" % (counts["PASS"], counts["WARN"], counts["FAIL"]))
+        for r in results:
+            if a.verbose or r.status != "PASS":
+                say("%-4s %-9s %s" % (r.status, r.part, r.text))
     return 1 if counts["FAIL"] else 0
 
 
@@ -1568,7 +1580,8 @@ def build_parser():
     p.add_argument("--probe-devtools", action="store_true", help="probe the configured loopback /json/version endpoint")
     p.add_argument("--prefetch-mcp", action="store_true",
                    help="run npx -y %s --version now" % MCP_PACKAGE)
-    p.add_argument("--json", action="store_true")
+    p.add_argument("--verbose", action="store_true", help="also print the PASS lines")
+    p.add_argument("--json", action="store_true", help="print every result as JSON")
     return ap
 
 

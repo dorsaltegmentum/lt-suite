@@ -610,7 +610,7 @@ def key_svg_rows(rows, T, case):
         if k == "role":
             fill, border, _ = T["roles"][kid]
             dash = E.anat_dash_attr() if kid == "anat" else ""
-            out.append(f'<rect x="{rx:.1f}" y="{ry:.1f}" width="34" height="20" rx="6" fill="{fill}" stroke="{border}" stroke-width="1.5"{dash}/>')
+            out.append(f'<rect x="{rx:.1f}" y="{ry:.1f}" width="34" height="20" rx="{themes.RADIUS["swatch"]}" fill="{fill}" stroke="{border}" stroke-width="{themes.STROKE["node"]}"{dash}/>')
             ic = role_icon(case, kid)
             if ic and roles_on(case):
                 out += badge_svg(dict(kind="role", icon=ic, cx=rx + 3, cy=ry + 1, r=ROLE_R), T, kid, T["key_fill"])
@@ -626,7 +626,7 @@ def key_svg_rows(rows, T, case):
                        f'font-weight="{wt}" fill="{T["ink"]}">{key_sample_mark(T)}</text>')
         elif k == "bar":
             fill, border, _ = T["roles"]["inv"]
-            out.append(f'<rect x="{rx - 2:.1f}" y="{ry:.1f}" width="56" height="20" rx="6" fill="{fill}" stroke="{border}" stroke-width="1.5"/>')
+            out.append(f'<rect x="{rx - 2:.1f}" y="{ry:.1f}" width="56" height="20" rx="{themes.RADIUS["swatch"]}" fill="{fill}" stroke="{border}" stroke-width="{themes.STROKE["node"]}"/>')
             out += bar_svg(dict(x0=rx + 6, x1=rx + 38, y=cy, band=[rx + 12, rx + 24], vx=rx + 38, clamp="high", dir="high"), T, "inv")
         out.append(f'<text x="{lx:.1f}" y="{ry + 15:.1f}" font-family="{T["sans"]}" font-size="{E.FS}" font-weight="{wt}" '
                    f'fill="{T["ink"]}">{html.escape(lab)}</text>')

@@ -460,3 +460,15 @@ test('fetch-media: key selection separates author images and student uploads',as
   assert.equal(r.requests.filter(r=>r.url.startsWith(IMG_HOST)).length,1);
   assert.deepEqual(r.receipt.pending_keys,[]);
 });
+
+test('fetch-media: a keyed call reports only the keys it was asked for',async()=>{
+  const panels=['100','101'].map(k=>({vm:vmPanel(k,{imageResourceKey:k}),imgs:[{src:IMG_HOST+k}]}));
+  const r=await runMedia({panels,args:{keys:'101'}});
+  assert.deepEqual(r.receipt.summary.keys_not_fetched,[]);
+});
+
+test('fetch-media: a saved image costs the agent under 130 bytes',async()=>{
+  const panels=Array.from({length:12},(_,i)=>({vm:vmPanel(String(i+1),{imageResourceKey:String(i+100)}),imgs:[{src:IMG_HOST+(i+100)}]}));
+  const r=await runMedia({panels});
+  assert.ok(JSON.stringify(r.receipt.images).length/12<130,String(JSON.stringify(r.receipt.images).length/12));
+});

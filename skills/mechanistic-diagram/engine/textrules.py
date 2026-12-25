@@ -35,8 +35,11 @@ widows(geometry)
     narrower than 40 % of the box's widest line (measured in the geometry's face when the fonts are
     installed, else by characters). No-break spaces count as word breaks here, because "(normal 6)"
     reads as two words even though it cannot break.
+label_problems(nodes, edges)
+    Wording warnings: filler and hedge words, vague arrow verbs ("affects", "leads to"), a label that
+    repeats its neighbour, and more than MAX_STAGE_BOXES boxes in one stage.
 
-Tests: tests/diagram/test_textrules.py in the lt-suite repository.
+Tests: tests/diagram/test_textrules.py and test_label_rules.py in the lt-suite repository.
 """
 from _legacy import read_legacy_text
 import json
@@ -233,6 +236,58 @@ def widows(geometry):
             share = len(last) / max(len(l) for l in lines)
         if share < SHORT_SHARE:
             out.append((nid, last, f"one word, {share:.0%} of the widest line"))
+    return out
+
+
+# ------------------------------------------------------------------------------------------ labels
+MAX_STAGE_BOXES = 7
+# "may", "possible", "probable" and "likely" are left out: in a clinical label they state real uncertainty.
+_FILLER = re.compile(
+    r"\b(?:basically|actually|really|simply|essentially|obviously|clearly|quite|various|crucial(?:ly)?|importantly"
+    r"|in order to|due to the fact that|plays? an? (?:\w+ )?role in|very(?! (?:low|long|high)[- ](?:density|chain))"
+    r"|might|could|perhaps|maybe|possibly|potentially|arguably|somewhat|seemingly)\b", re.I)
+_VAGUE = re.compile(
+    r"\b(?:(?:affect|impact|influence|involve)(?:s|d|ed)?|(?:leads?|led|contributes?|relates?|related|linked) to"
+    r"|results? in|associated with)\b", re.I)
+
+
+def _words(text):
+    """Lower-case words and signs, in order: 'K+ ↑' and 'K+ ↓' differ, case and punctuation do not."""
+    return re.findall(r"\w+|[+−↑↓<>≤≥%]", text.lower())
+
+
+def _within(part, whole):
+    return any(whole[i:i + len(part)] == part for i in range(len(whole) - len(part) + 1))
+
+
+def label_problems(nodes, edges):
+    """One line per wording problem, naming the box, arrow or stage and the fix."""
+    out, stages = [], {}
+
+    def filler(where, text):
+        for m in _FILLER.finditer(re.sub(_SP, " ", text)):
+            out.append(f"{where}: {m.group(0)!r} is a filler or hedge word; delete it or state the fact")
+    for nid, nd in nodes.items():
+        filler(nid, nd["text"])
+        stages.setdefault(nd["cluster"], []).append(nid)
+    for ed in edges:
+        a, b, label = ed["a"], ed["b"], re.sub(_SP, " ", ed.get("label") or "")
+        where, wa, wb, wl = f"{a} -> {b}", _words(nodes[a]["text"]), _words(nodes[b]["text"]), _words(label)
+        if wa and wa == wb:
+            out.append(f"{b}: repeats {a}; merge the two boxes or say what changed")
+        filler(where, label)
+        m = _VAGUE.search(label)
+        if m:
+            out.append(f"{where}: {m.group(0)!r} is vague; use a mechanism verb (inhibits, activates, converts, "
+                       "blocks) or drop the label")
+        for nid, w in ((a, wa), (b, wb)):
+            if wl and _within(wl, w):
+                out.append(f"{where}: label {label!r} repeats {nid}; drop it or name the mechanism")
+                break
+    for stage, ids in stages.items():
+        if len(ids) > MAX_STAGE_BOXES:
+            out.append(f"stage {stage}: {len(ids)} boxes (more than {MAX_STAGE_BOXES}); split the stage or merge "
+                       f"boxes: {', '.join(ids)}")
     return out
 
 

@@ -36,7 +36,7 @@ function dom() {
     e.click = () => { clicks++; };
     e.dispatchEvent = ev => { events.push({ el: e, type: ev.type }); if (ev.type === 'click') clicks++; return true; };
     Object.defineProperty(e, 'value', { get: () => e._value, set: v => { e._value = v; e.valueCleared = v === ''; } });
-    Object.defineProperty(e, 'files', { get: () => e._files, set: v => { e._files = v; } });
+    Object.defineProperty(e, 'files', { configurable: true, get: () => e._files, set: v => { e._files = v; } });
     return e;
   };
   const body = el('body');
@@ -175,4 +175,13 @@ test('upload: a second upload of one panel supersedes its first pending record',
   await d.run({ panel: '14', file: fileArg() });
   assert.deepEqual(JSON.parse(JSON.stringify(d.ctx.__ltPendingUploads.map(p => [p.panel, p.state]))),
     [['15', 'superseded'], ['15', 'pending'], ['14', 'pending']]);
+});
+
+test('upload: an input that ignores the file assignment refuses, with no change event', async () => {
+  const d = uploadEnv(build);
+  Object.defineProperty(inputOf(d, '15'), 'files', { get: () => [], set: () => {} });
+  const r = await d.run({ panel: '15', file: fileArg() });
+  assert.equal(r.ok, false);
+  assert.equal(r.fatal, 'files-not-set');
+  assert.deepEqual(d.events, []);
 });

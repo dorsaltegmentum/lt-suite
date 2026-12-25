@@ -31,10 +31,13 @@ CLI:
     python3 ltjs.py render <name|file> [--form expression|function] [--stub|--no-stub]
             [--arg k=v ...] [--arg-json k=<json> ...] [--args-file F.json] [--file PATH]
             [--plan plan.json] [--net|--no-net] [--out-dir D] [--config F] [--data-dir D]
+            [--with-guard] [--brief]
+    python3 ltjs.py adapter <host>
     python3 ltjs.py check-url [--plan plan.json] [--from <current tab URL>] [--config F] <url>
     python3 ltjs.py check-upload [--config F] [--data-dir D] <path>
 
-render prints {"path", "sha256", "form", "bytes", ...}. Exit codes: render 0 written,
+render prints {"path", "sha256", "form", "bytes", ...}; --with-guard adds the guard's own
+metadata as "guard_script", and --brief prints one short line per file instead. Exit codes: render 0 written,
 1 refused (upload check), 2 usage, missing script, bad plan or unsafe output folder, 4
 model_answer.js while model_answer.read is false. check-url 0 allowed, 1 forbidden, 2 error
 (also forbids). check-upload 0 allowed, 1 refused, 2 error.
@@ -61,21 +64,19 @@ if __name__ == "__main__" and not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import argparse  # noqa: E402
-import base64  # noqa: E402
-import gzip  # noqa: E402
 import hashlib  # noqa: E402
 import json  # noqa: E402
 import os  # noqa: E402
 import re  # noqa: E402
-import secrets  # noqa: E402
 import stat  # noqa: E402
-import tempfile  # noqa: E402
-from typing import Any, Mapping  # noqa: E402
+from functools import lru_cache  # noqa: E402
+from typing import TYPE_CHECKING, Any, Mapping  # noqa: E402
 from urllib.parse import parse_qs, urlsplit  # noqa: E402
 
-from ltcore import config as config_mod  # noqa: E402
-from ltcore import store as store_mod  # noqa: E402
 from ltcore import __version__  # noqa: E402
+
+if TYPE_CHECKING:  # config, store, gzip and the like load on first use, so start-up stays short
+    from ltcore import config as config_mod
 
 NEEDS = ["browser/lt_guard.js", "browser/lt_net.js", "browser/guard.js", "browser/cache_status.js"]
 
@@ -89,8 +90,8 @@ MAX_UPLOAD = 8 * 1024 * 1024
 MAGIC = {b"\x89PNG\r\n\x1a\n": "image/png", b"\xff\xd8\xff": "image/jpeg"}
 NAME_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_-]{0,63}$")
 ARG_KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,63}$")
-RUN_RE = re.compile(r"^/i/([^/]+)/student/courses/(\d+)/runs/(\d+)/run/(.*)$")
-PAGE_RE = re.compile(r"^page/([1-9]\d*)$")
+RUN_RE = re.compile(r"^/i/([^/]+)/student/courses/(\d+)/runs/(\d+)/run/(.*)$", re.ASCII)
+PAGE_RE = re.compile(r"^page/([1-9]\d*)$", re.ASCII)
 PREVIEW_RE = re.compile(r"/preview(/|$)", re.I)
 FILL_NAMES = {"fill_lib", "confirm_dialog", "upload", "check_answer"}
 FILL_PREFIXES = ("_fill-", "_verify-", "_check-", "_replace-", "_calibrate-")
@@ -139,6 +140,54 @@ LEGACY_CAPTURE = (
 LEGACY_PLAN = (
     "this plan has no route_source key, so it was built before measured routes and its "
     "/run/page/<n> URLs may point one page late, past a Checkpoint. " + RECAPTURE)
+
+
+# One host's verb mapping, printed by ``adapter <host>`` so an agent reads only its own.
+_LT_CHROME = """lt-chrome (chrome-devtools-mcp 1.12.0)
+tab: list_pages, then select_page on the existing Lt tab. Never new_page for Lt.
+navigate: navigate_page type="url" handleBeforeUnload="dismiss". Never pass initScript. Tab did not move: a save is pending; stop and run the fresh-load verify.
+eval_file: evaluate_script with sourcePath=<path>, format="function". Render with --form function --no-stub.
+upload: page JavaScript through eval_file.
+screenshot: take_screenshot filePath=<file>.
+Local files must sit in the server's roots or its os.tmpdir(). Never add --experimentalVision or an input tool."""
+_INLINE = """Inline protocol (render --cache sends a loader; the page cache or body server holds the code):
+1. Render with --cache, run the file's exact text, read the receipt.
+2. On need:"payload", render again with --stub instead of --cache; keep form, arguments, plan and net flags. For a large payload add --chunk-bytes 20000, run each chunk in order, and compare its {i,len,sha16} receipt with the printed one. Stop on any mismatch and render a fresh set.
+3. Run the stub at the top-level path. Its receipt is the target's receipt.
+4. Start every later call at step 1. A miss ran nothing.
+Fill, verify, check and probe: the loader is calls[].rendered in scripts.json. On a miss, run that call's runner_payload.chunks in order, then runner_payload.path once. check and check-verify print the same under payload.
+reason: not-cached, storage-blocked, cache-corrupt (entry removed), not-cacheable (generated code), server-unreachable, server-timeout, server-http-<status>, server-mismatch, server-too-large; policy-<reason> names the plan policy. All continue at step 2.
+fatal stub-no-decompression: render --stub --no-compress. Never drop the SHA-256 check or type page code by hand."""
+ADAPTER_TEXT = {
+    "claude-in-chrome": """Claude in Chrome
+tab: tabs_context_mcp; pick the existing Lt tab.
+navigate: navigate.
+eval_file: javascript_tool with the rendered text. Render with --form expression --cache.
+upload: page JavaScript through eval_file.
+screenshot: computer, action screenshot only. Never computer clicks or typing, form_input or find in the Lt tab.
+Strings truncate near 950 characters and objects past 4 levels. An un-awaited promise returns {}; keep the top-level await.
+""" + _INLINE,
+    "lt-chrome": _LT_CHROME,
+    "antigravity": _LT_CHROME + "\nAntigravity: each tool call stops after 180 s.",
+    "playwright-mcp": """Playwright MCP 0.0.83 with --extension
+tab: browser_tabs list, then select.
+navigate: browser_navigate.
+eval_file: browser_evaluate with the rendered function text (its filename parameter is an output file). Render with --form function --cache.
+upload: page JavaScript through eval_file.
+screenshot: browser_take_screenshot.
+Use no other tool except browser_wait_for.
+""" + _INLINE,
+    "manual-paste": """Manual paste
+tab, navigate, screenshot: the user does them; navigate only after check-url exits 0.
+eval_file: the user pastes the rendered text into the DevTools console and returns the JSON. Render with --form expression --cache.
+upload: check-upload first; then the user uploads the image.
+Wait for each receipt.
+""" + _INLINE,
+}
+for _host in ("chrome-devtools-mcp", "codex", "gemini", "copilot", "vscode", "cursor"):
+    ADAPTER_TEXT[_host] = _LT_CHROME
+ADAPTER_TEXT["auto"] = ("Use the first your host offers: claude-in-chrome, lt-chrome, playwright-mcp, manual-paste.\n"
+                        "Then run: ltjs.py adapter <that name>")
 
 
 class RenderRefused(Exception):
@@ -201,6 +250,7 @@ def default_form(cfg: "config_mod.Config | None") -> tuple[str, bool]:
 
 def default_js_dir() -> Path:
     """``<OS temp>/lt-suite-js-<uid>``; ``lt-suite-js`` on systems without uids."""
+    import tempfile
     uid = os.getuid() if hasattr(os, "getuid") else None
     return Path(tempfile.gettempdir()) / ("lt-suite-js" if uid is None else f"lt-suite-js-{uid}")
 
@@ -256,6 +306,12 @@ def _no(reason: str, idx: int | None = None) -> dict:
     return {"allowed": False, "reason": reason, "page_index": idx}
 
 
+def hide_login(text: str) -> str:
+    """``text`` with everything between a URL scheme and its last ``@`` hidden. Printed results
+    reach the host's logs, and credentials never do."""
+    return re.sub(r"(\w+://|https?:).*@", r"\1***@", text, flags=re.I | re.S)
+
+
 def make_origin(scheme: str, host: str, port: int | None) -> str:
     host = host.lower()
     if ":" in host:
@@ -272,11 +328,11 @@ def normalize_origin(value: str) -> str:
         u = urlsplit(value.strip())
         port = u.port
     except ValueError as exc:
-        raise PlanError(f"origin {value!r} is not a URL: {exc}") from None
+        raise PlanError(hide_login(f"origin {value!r} is not a URL: {exc}")) from None
     scheme = u.scheme.lower()
     if scheme not in ("http", "https") or not u.hostname or u.username or u.password \
             or u.path not in ("", "/") or u.query or u.fragment:
-        raise PlanError(f"origin {value!r} must look like https://host[:port] with no path")
+        raise PlanError(hide_login(f"origin {value!r} must look like https://host[:port] with no path"))
     return make_origin(scheme, u.hostname, port)
 
 
@@ -455,7 +511,7 @@ def load_plan(path: str | os.PathLike) -> dict:
 def _int(v: Any, what: str, *, minimum: int = 0) -> int:
     if isinstance(v, bool):
         raise PlanError(f"{what} must be an integer, got {v!r}")
-    if isinstance(v, str) and v.isdigit():
+    if isinstance(v, str) and v.isascii() and v.isdigit():
         v = int(v)
     if not isinstance(v, int) or v < minimum:
         raise PlanError(f"{what} must be an integer >= {minimum}, got {v!r}")
@@ -469,7 +525,7 @@ def _route(v: str, what: str) -> str:
     r = r.rstrip("/")
     if not r or any(c.isspace() for c in r):
         raise PlanError(f"{what}: {v!r} is not a route")
-    m = re.match(r"^(page|checkpoint)/0*(\d+)$", r)
+    m = re.match(r"^(page|checkpoint)/0*(\d+)$", r, re.ASCII)
     return f"{m.group(1)}/{int(m.group(2))}" if m else r
 
 
@@ -662,6 +718,19 @@ def policy_from_plan(plan: Mapping[str, Any] | None, origin: str | None = None,
     return pol
 
 
+def _shown(url: Any) -> str:
+    """``url`` as scheme, host and path: user info, query and fragment can hold credentials."""
+    try:
+        u = urlsplit(url)
+        if u.scheme.lower() in ("http", "https") and u.hostname:
+            if "@" in u.path + u.query + u.fragment:  # a raw / ? or # in a password ends the host early
+                return f"{u.scheme}://***"
+            return f"{u.scheme}://{u.netloc.rpartition('@')[2]}{u.path}"
+    except (ValueError, TypeError, AttributeError):
+        pass
+    return "<not an http(s) URL>"
+
+
 def check_url(url: str, plan: Mapping[str, Any] | None, *, origin: str | None = None,
               instance: str | None = None, from_url: str | None = None) -> tuple[int, dict]:
     """(exit code, result). 0 allowed, 1 forbidden, 2 error (bad plan, bad --from URL or no
@@ -672,12 +741,12 @@ def check_url(url: str, plan: Mapping[str, Any] | None, *, origin: str | None = 
     except PlanError as exc:
         return EXIT_USAGE, {"allowed": False, "reason": "bad-plan", "error": str(exc), "page_index": None}
     r = decide(url, pol, from_url)
-    r["url"] = url
+    r["url"] = _shown(url)
     if r["reason"] == "no-origin":
         r["error"] = "lt.origin is not set and the plan has no origin"
         return EXIT_USAGE, r
     if r["reason"] == "bad-from-url":
-        r["error"] = f"--from {from_url!r} is not a URL"
+        r["error"] = f"--from {_shown(from_url)} is not a URL; pass the tab's current URL"
         return EXIT_USAGE, r
     if r["reason"] == "recapture-needed":
         r["error"] = pol["route_refusal"]
@@ -835,8 +904,11 @@ def policy_by_hash(policy: Mapping[str, Any] | None) -> bool:
     return len(policy_text(policy)) > POLICY_INLINE_MAX
 
 
+@lru_cache(maxsize=4)
 def _payload(inner: str, compress: bool = True) -> tuple[str, str]:
     """Encode rendered bytes without changing their contents before the integrity check."""
+    import base64
+    import gzip
     raw = inner.encode("utf-8")
     packed = gzip.compress(raw, compresslevel=9, mtime=0) if compress else raw
     return base64.b64encode(packed).decode("ascii"), hashlib.sha256(raw).hexdigest()
@@ -1097,6 +1169,7 @@ def render_fill_call(target: str, *, args: Mapping[str, Any], **options) -> dict
 
 def _write(out_dir: Path, name: str, text: str) -> tuple[Path, str]:
     """Write a new file ``<name>-<sha8>-<random8>.js`` with mode 0600; never follow or reuse."""
+    import secrets
     data = text.encode("utf-8")
     digest = hashlib.sha256(data).hexdigest()
     private_dir(out_dir)
@@ -1135,7 +1208,7 @@ def body_server(cfg: "config_mod.Config | None") -> str:
 
 def bodies_dir(cfg: "config_mod.Config | None", data_dir: str | os.PathLike | None = None) -> Path:
     """``<data>/js-bodies``: the folder the body server reads."""
-    root = Path(data_dir) if data_dir is not None else store_mod.Store(cfg).data_dir
+    root = Path(data_dir) if data_dir is not None else _store(cfg).data_dir
     return Path(os.path.abspath(os.path.expanduser(str(root)))) / BODY_DIR
 
 
@@ -1234,10 +1307,11 @@ def render(target: str, *, form: str | None = None, stub: bool | None = None,
             raise RenderRefused(EXIT_USAGE, f"argument name {k!r} must be letters, digits and _")
     if file is not None:
         if data_dir is None:
-            data_dir = store_mod.Store(cfg).data_dir
+            data_dir = _store(cfg).data_dir
         code, res, data = check_upload(file, data_dir, cwd=cwd)
         if code != EXIT_OK or data is None:
             raise RenderRefused(EXIT_REFUSED, f"upload refused: {res.get('reason')} ({res.get('path')})")
+        import base64
         a["file"] = {"name": Path(res["path"]).name, "type": res["type"], "bytes": res["bytes"],
                      "sha256": res["sha256"], "b64": base64.b64encode(data).decode("ascii")}
     if isinstance(plan, (str, os.PathLike)):
@@ -1329,7 +1403,13 @@ def _parse_args(a: argparse.Namespace) -> dict:
     return out
 
 
+def _store(cfg: "config_mod.Config | None", **options):
+    from ltcore import store
+    return store.Store(cfg, **options)
+
+
 def _load_cfg(path: str | None, *, required: bool = True) -> "config_mod.Config | None":
+    from ltcore import config as config_mod
     try:
         return config_mod.load(path)
     except config_mod.ConfigError as exc:
@@ -1340,6 +1420,15 @@ def _load_cfg(path: str | None, *, required: bool = True) -> "config_mod.Config 
 
 def _emit(obj: dict) -> None:
     print(json.dumps(obj, ensure_ascii=False))
+
+
+def _brief(info: dict, verb: str = "eval_file") -> None:
+    """One line per file to run, in run order: ``<name> <path> <sha256, 12 hex> <next verb>``."""
+    for c in info["chunks"]:
+        print(f"chunk {c['i']} {c['path']} len={c['len']} sha16={c['sha16']} {verb}")
+    print(f"{info['name']} {info['path']} {info['sha256'][:12]} {verb}")
+    if info.get("body_server_error"):
+        print(f"ltjs render: body server off: {info['body_server_error']}", file=sys.stderr)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -1369,6 +1458,10 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--no-net", dest="net", action="store_false")
     r.add_argument("--out-dir", help="default browser.js_tmp_dir, else <OS temp>/lt-suite-js")
     r.add_argument("--config", help="config file")
+    r.add_argument("--with-guard", action="store_true",
+                   help="also write the guard, with the same plan, form and flags, to run first")
+    r.add_argument("--brief", action="store_true",
+                   help="print '<name> <path> <sha12> <next verb>' per file instead of JSON")
     r.add_argument("--data-dir", help="data folder (for --file, and js-bodies/ with browser.body_server)")
 
     c = sub.add_parser("check-url", help="may the agent navigate to this URL?")
@@ -1383,16 +1476,27 @@ def main(argv: list[str] | None = None) -> int:
     u.add_argument("--config", help="config file")
     u.add_argument("--data-dir", help="data folder")
 
+    d = sub.add_parser("adapter", help="print one browser host's verb mapping")
+    d.add_argument("host", choices=sorted(ADAPTER_TEXT))
+
     a = ap.parse_args(argv)
+
+    if a.cmd == "adapter":
+        print(ADAPTER_TEXT[a.host])
+        return EXIT_OK
 
     if a.cmd == "render":
         try:
+            if a.with_guard and resolve_target(a.target)[1] == "guard":
+                raise RenderRefused(EXIT_USAGE, "--with-guard needs a page script other than guard")
             cfg = _load_cfg(a.config)
-            data_dir = (store_mod.Store(cfg, data_dir=a.data_dir).data_dir
+            data_dir = (_store(cfg, data_dir=a.data_dir).data_dir
                         if a.file or a.data_dir else None)
-            info = render(a.target, form=a.form, stub=a.stub, args=_parse_args(a), net=a.net,
-                          plan=a.plan, cfg=cfg, out_dir=a.out_dir, file=a.file, data_dir=data_dir,
-                          compress=a.compress, cache=a.cache, chunk_bytes=a.chunk_bytes)
+            same = dict(form=a.form, stub=a.stub, plan=a.plan, cfg=cfg, out_dir=a.out_dir,
+                        data_dir=data_dir, compress=a.compress, cache=a.cache, chunk_bytes=a.chunk_bytes)
+            info = render(a.target, args=_parse_args(a), net=a.net, file=a.file, **same)
+            if a.with_guard:
+                info["guard_script"] = render("guard", **same)
         except RenderRefused as exc:
             print(f"ltjs render: {exc}", file=sys.stderr)
             return exc.code
@@ -1402,7 +1506,13 @@ def main(argv: list[str] | None = None) -> int:
         except OSError as exc:
             print(f"ltjs render: {exc}", file=sys.stderr)
             return EXIT_USAGE
-        _emit(info)
+        if not a.brief:
+            _emit(info)
+        elif a.with_guard:
+            _brief(info["guard_script"])
+            _brief(info, "eval_file-if-guard-ok")
+        else:
+            _brief(info)
         return EXIT_OK
 
     if a.cmd == "check-url":
@@ -1411,13 +1521,13 @@ def main(argv: list[str] | None = None) -> int:
             try:
                 plan = load_plan(a.plan)
             except PlanError as exc:
-                _emit({"allowed": False, "reason": "bad-plan", "error": str(exc), "url": a.url})
+                _emit({"allowed": False, "reason": "bad-plan", "error": str(exc), "url": _shown(a.url)})
                 print(f"ltjs check-url: {exc}", file=sys.stderr)
                 return EXIT_USAGE
         try:
             cfg = _load_cfg(a.config)
         except RenderRefused as exc:
-            _emit({"allowed": False, "reason": "bad-config", "error": str(exc), "url": a.url})
+            _emit({"allowed": False, "reason": "bad-config", "error": str(exc), "url": _shown(a.url)})
             print(f"ltjs check-url: {exc}", file=sys.stderr)
             return EXIT_USAGE
         origin = cfg.get("lt.origin", "") if cfg is not None else ""
@@ -1435,7 +1545,7 @@ def main(argv: list[str] | None = None) -> int:
         except RenderRefused as exc:
             print(f"ltjs check-upload: {exc}", file=sys.stderr)
             return EXIT_USAGE
-        data_dir = store_mod.Store(cfg, data_dir=a.data_dir).data_dir
+        data_dir = _store(cfg, data_dir=a.data_dir).data_dir
         code, res, _ = check_upload(a.path, data_dir)
         res["data_dir"] = str(data_dir)
         _emit(res)

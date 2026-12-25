@@ -1712,6 +1712,19 @@ def page_size(R):
     return max(xs) + min(xs), max(r[3] for r in R.allrects.values()) + 40
 
 
+def fit_key(base, data):
+    """Open the column gaps, then the row gaps, until the measured key fits its panel: in a small case the
+    panel spans rows and columns with few or no boxes, which are smaller than Metrics' estimate."""
+    for name, top in (("GAP_X", 120), ("ROW_GAP", 90)):
+        for gap in range(D[name], top + 1, 4):
+            trial = dict(data, **{name: gap}) if gap > D[name] else data
+            x0, y0, x1, y1 = Real(base, trial).allrects["key"]
+            if key_fits(base, x1 - x0, 2000 if name == "GAP_X" else y1 - y0):
+                break
+        data = trial
+    return data
+
+
 def fit_width(base, data, quiet=True, min_aspect=2.0):
     """While the page is wider than PAGE_W_MAX, narrow the column that gives the most: every box at its
     widest gets one more line (a lower W_MAX), as long as no box turns squarer than min_aspect : 1."""
@@ -2011,6 +2024,7 @@ def write_draft(path, case_dir, A, data, verdict, plan, variant, seed, effort, e
     lines.append(f"KEY_SPAN = {tuple(data['KEY_SPAN'])!r}")
     if data.get("INSET_SPAN"):
         lines.append(f"INSET_SPAN = {tuple(data['INSET_SPAN'])!r}   # the illustration panel (case.json \"inset\")")
+    lines += [f"{k} = {data[k]!r}   # opened so that the key fits its panel" for k in ("ROW_GAP", "GAP_X") if k in data]
     lines.append(f"GROUPS = {data['GROUPS']!r}")
     lines.append(f"GROUPS_ABOVE_ROW = {data['GROUPS_ABOVE_ROW']!r}")
     lines.append("")
@@ -2147,6 +2161,7 @@ def _autoplace(case, base, case_dir, variant, out, seed, effort, workers, quiet,
                 data = fit_width(base, data)
                 if page_size(Real(base, data))[0] > PAGE_W_MAX:
                     data = fit_width(base, data, min_aspect=1.9)
+                data = fit_key(base, data)
                 R = Real(base, data)
             except (LE.LayoutError, IndexError, KeyError) as ex:
                 log(f"candidate {rank + 1}: grid error {ex!r}", quiet=quiet)

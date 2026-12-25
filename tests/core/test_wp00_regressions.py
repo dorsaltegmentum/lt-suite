@@ -4,7 +4,9 @@
 from __future__ import annotations
 
 import os
+import shutil
 import sys
+import tempfile
 import threading
 import tomllib
 from concurrent.futures import ThreadPoolExecutor
@@ -56,13 +58,13 @@ def test_config_creation_race_preserves_existing_file(tmp_path, monkeypatch, for
     """A target appearing after discovery must survive or become the backup."""
     target = tmp_path / "config.toml"
     original = 'schema_version = 1\n[institution]\nname = "Concurrent"\n'
-    mkstemp = config.tempfile.mkstemp
+    mkstemp = tempfile.mkstemp
 
     def competing_create(*args, **kwargs):
         target.write_text(original, encoding="utf-8", newline="\n")
         return mkstemp(*args, **kwargs)
 
-    monkeypatch.setattr(config.tempfile, "mkstemp", competing_create)
+    monkeypatch.setattr(tempfile, "mkstemp", competing_create)
     if force:
         config.write({"schema_version": 1}, target, force=True)
         assert target.with_suffix(".toml.bak").read_text(encoding="utf-8") == original
@@ -83,7 +85,7 @@ def test_config_forced_replacements_serialize_backup(tmp_path, monkeypatch):
     release_first = threading.Event()
     second_rendered = threading.Event()
     second_copy = threading.Event()
-    replace, copy2, render = config.os.replace, config.shutil.copy2, config.render
+    replace, copy2, render = config.os.replace, shutil.copy2, config.render
 
     def paused_replace(src, dst):
         if threading.current_thread().name == "first":
@@ -107,7 +109,7 @@ def test_config_forced_replacements_serialize_backup(tmp_path, monkeypatch):
         return config.write({"institution": {"name": name}}, target, force=True)
 
     monkeypatch.setattr(config.os, "replace", paused_replace)
-    monkeypatch.setattr(config.shutil, "copy2", observe_copy)
+    monkeypatch.setattr(shutil, "copy2", observe_copy)
     monkeypatch.setattr(config, "render", observe_render)
     with ThreadPoolExecutor(max_workers=2) as pool:
         first = pool.submit(write_named, "first")

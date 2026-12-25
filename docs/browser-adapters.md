@@ -133,8 +133,9 @@ Windows does not support `browser.devtools_socket`.
 
 ### `lt-chrome` (chrome-devtools-mcp 1.12.0)
 
-The `lt-chrome` server pins chrome-devtools-mcp 1.12.0.
-Its arguments remove whole tool categories inside the server, so every client sees the same reduced set.
+The `lt-chrome` server serves 5 tools itself: `list_pages`, `select_page`, `navigate_page`, `evaluate_script` and `take_screenshot`.
+When the agent passes no plugin folder, the start command runs chrome-devtools-mcp 1.12.0 through npx instead.
+The arguments below remove whole tool categories from that fallback.
 Claude Code's `.mcp.json` cannot filter tools; these arguments are what removes the input tools there.
 
 | Argument | Removes |
@@ -147,8 +148,8 @@ Claude Code's `.mcp.json` cannot filter tools; these arguments are what removes 
 | `--redact-network-headers` | Sensitive headers in any network output that remains |
 
 A `tools/list` call against the pinned 1.12.0 package returned 32 tools with the default arguments and 15 with the arguments above.
-The exposed set is `close_page`, `evaluate_script`, `get_console_message`, `get_css_styles`, `lighthouse_audit`, `list_console_messages`, `list_pages`, `navigate_page`, `new_page`, `screencast_start`, `screencast_stop`, `select_page`, `take_screenshot`, `take_snapshot` and `wait_for`.
-The 15 keep every tool the 5 verbs use: `list_pages`, `select_page`, `navigate_page`, `evaluate_script`, `take_screenshot`, `wait_for`.
+The fallback set is `close_page`, `evaluate_script`, `get_console_message`, `get_css_styles`, `lighthouse_audit`, `list_console_messages`, `list_pages`, `navigate_page`, `new_page`, `screencast_start`, `screencast_stop`, `select_page`, `take_screenshot`, `take_snapshot` and `wait_for`.
+The 15 include the 5 tools that lt-chrome serves itself.
 `click_at` appears only with `--experimentalVision`; never pass that flag.
 
 The per-client lists stay as a second layer.
@@ -227,7 +228,7 @@ The renderer uses the page's existing execution realm throughout these operation
 
 Only a matching SHA-256 permits execution of the decoded script through `new Function`.
 With intact page globals, a mismatch returns `fatal: "stub-hash-mismatch"` and executes none of the embedded script.
-The agent protocol appears once in [the shared browser adapter reference](../shared/references/browser-adapters.md#inline-protocol).
+The agent's short form is `ltjs.py adapter <host>`; the [inline protocol](#inline-protocol) below explains it in full.
 Every inline tool follows that protocol; file tools keep direct `sourcePath` scripts with `--no-stub`.
 The `auto` and `claude-in-chrome` adapters default to compressed stubs for ordinary page targets.
 Inline fill, verify, check and probe calls start with a cached runner loader containing current call data.
@@ -251,7 +252,7 @@ With `browser.body_server` set, `render` also writes each cacheable body to `<da
 A loader then fetches a body missing from the page cache from that loopback server and checks it with the same SHA-256 steps.
 Loaders name a plan policy longer than 256 characters by its SHA-256 instead of carrying it.
 The server runs on the host from the copy `tools/install_body_server.py` checked, never inside an agent jail.
-The shared reference's Body server section and [speed](speed.md#script-transfer-page-cache-and-body-server) give the rules and measurements.
+The [body server](#body-server) section and [speed](speed.md#script-transfer-page-cache-and-body-server) give the rules and measurements.
 
 Only fixed shipped code enters `localStorage`; jobs, expected hashes, tickets and policies remain call arguments.
 With a body server, a policy named by SHA-256 also enters `localStorage`; arguments and tokens never do.
@@ -266,6 +267,109 @@ The renderer avoids concatenating user values into executable JavaScript source 
 Page scripts contain asynchronous function bodies and return small JSON receipt objects.
 The renderer adds `lt_guard.js`, plus `lt_net.js` for fill-related scripts.
 The `render` result reports `path`, `sha256`, `form`, and the rendered file's `bytes`.
+`--brief` prints one line per file instead: `<name> <path> <first 12 sha256 digits> <next verb>`.
+`--with-guard` also writes the guard with the same plan, form and flags; run it first and require `ok: true` before the script.
+`check-url` stays a separate command that must exit 0 before the navigation.
+
+### Inline protocol
+
+1. Render the target with `--cache`, the adapter's form, and every current argument and plan.
+   Execute the file's text inline and inspect the awaited JSON receipt.
+2. On `{ok:false, need:'payload', want:<12 hex>, reason}`, render the same target with `--stub` instead of `--cache`.
+   Keep the same form, arguments, plan and network flags so `body_sha256` matches.
+3. For large payloads, add `--chunk-bytes 20000` to that stub render command.
+   Its JSON lists `chunks` with numbered snippet `path`, `payload_path`, `len` and `sha16` values.
+   Execute each snippet in order and compare its `{i,len,sha16}` receipt with the printed metadata.
+   Expressions await at top level; function tools receive the rendered function form.
+   Stop on any mismatch and render a fresh set before retrying.
+4. Execute the stub file named by the top-level `path` and inspect its normal target receipt.
+   The stub consumes assembled chunks and clears that body's temporary global payload.
+5. Start later calls with step 1, including after navigation within the same Lt origin.
+   Blocked storage can require another stub on every call; a cache miss executes nothing.
+
+With intact page globals, only verified compressed code enters `localStorage` under `lt-suite:js:<full SHA-256>`.
+The `lt-suite:js:index` key orders entries from least to most recently used.
+Every cache hit moves its entry to the end.
+Entries past 524,288 characters in total are pruned, least recently used first; the entry in use always stays.
+All shipped bodies together measure about 270,000 characters, far below Lt's own `localStorage` quota.
+Each body excludes arguments and policy; every call supplies deeply frozen current inputs.
+Bodies carry no version string, so a release that leaves a script unchanged keeps its cached entry.
+The wrapper clears input bindings after completion so published closures cannot reuse a completed run's token.
+Only allowlisted shipped script names inside bundled browser directories qualify; `cacheable` reports that decision in render metadata.
+Generated filename prefixes remain excluded even when their files appear inside a bundled browser directory.
+Generated fill files keep their original contents for `--no-stub` and served adapters.
+Inline fill emission renders the shipped `fill_runner` with each call's data as separate JSON arguments.
+The runner combines `fill_lib.js`, `probe_panels.js`, `check_answer.js` and a fixed method dispatcher.
+Fill, probe and check functions stay inside each call's lexical scope throughout execution.
+Served loaders verify both library sources and create private instances for each call.
+Generated answer files remain ineligible for caching, including when placed inside bundled browser directories.
+With intact page globals, cache writes contain code and exclude tokens, Lt content and receipts.
+Unreadable, corrupt or mismatched entries return `need:'payload'`; cleanup preserves replacements written after the failed read.
+Successful insertion precedes pruning; failed writes preserve existing bodies and leave later calls to repair the index.
+The verified body itself does this upkeep before its guard installs, so loaders carry no pruning code.
+Index repair places unindexed entries first, keeps the current body and records entries before pruning.
+Browsers without `DecompressionStream` return `fatal:'stub-no-decompression'` and execute no body.
+Use `--stub --no-compress` for legacy browsers; that form bypasses the page cache.
+Never remove the SHA-256 check or replace refused payloads with handwritten page code.
+
+Every `need:'payload'` reply names its `reason`, a comma-separated list:
+
+| Reason | Meaning |
+|---|---|
+| `not-cached` | This origin's page cache holds no entry for the body. |
+| `storage-blocked` | Reading `localStorage` threw. |
+| `cache-corrupt` | The stored entry failed the SHA-256 check and was removed. |
+| `not-cacheable` | The target is generated code, which never enters the cache. |
+| `server-unreachable` | The body server refused the connection, or the page's CSP blocked it. |
+| `server-timeout` | No answer within 8 s, for example while the local-network prompt waits. |
+| `server-http-<status>` | The server answered `404` (unknown body), `409` (stored file fails its hash) or another refusal. A status other than 400, 403, 404, 405, 409, 413, 421 or 500 reads `server-http-other`. |
+| `server-mismatch`, `server-too-large` | The served text failed the SHA-256 check or exceeded 1 MiB; nothing ran. |
+| `policy-<reason>` | The body loaded, but the policy it names did not. |
+
+A reason comes only from this fixed set. The loader never copies reply text into it, so a process that answers on the server's port cannot put text in a receipt.
+
+Run `ltjs.py render cache_status` with the adapter's form to see the cache without spending a loader per script.
+It reports each of this skill's scripts as `present`, `missing` or `corrupt`, with index position and length.
+It also reports the entry count, total characters and whether storage accepts writes.
+It returns 12-hex prefixes only and never returns stored code.
+
+### Body server
+
+With `browser.body_server = "http://127.0.0.1:<port>"`, a cache miss no longer means retyping the body.
+`render` writes each cacheable body to `<data>/js-bodies/<sha256>.gz.b64`, the gzip base64 text the stub carries.
+The loader then asks `GET /b/<sha256>` once, with no cookies, no referrer, no redirects and an 8 s deadline.
+It checks the answer with the same SHA-256 steps as a cached entry, stores it, and runs it.
+A policy longer than 256 characters is named by its SHA-256 and fetched the same way, so the plan is not retyped per call.
+A missing or changed policy returns `need:'payload'`; the loader never falls back to a weaker policy.
+Any failure returns `need:'payload'` with a reason, and the chunk fallback above still applies.
+That fallback stub also stores the named policy, so later loaders work while the server is down.
+Render metadata lists `body_server` and the `published` files; an unwritable folder gives `body_server_error` and an inline loader.
+
+The server runs on the host, outside every agent jail, because the Lt page in the user's browser fetches from the host's loopback.
+Install it with `tools/install_body_server.py`; never start it from the repository or another folder an agent can write.
+See `docs/speed.md` and the transport reference of the capture skill for the security checks and the local-network prompt.
+
+Rendered files go to `browser.js_tmp_dir`, else `<OS temp>/lt-suite-js-<uid>`.
+`render` exits 2 with `unsafe js_tmp_dir` when that folder is a symlink, belongs to another account, or has group or other permissions.
+Then stop and tell the user; never loosen the folder's permissions to get past it.
+
+### Fill call protocol
+
+`emit_fill.py scripts` lists each loader in `scripts.json` under `calls[].rendered`.
+Each call also lists `runner_payload.path` and its numbered `runner_payload.chunks` metadata.
+`check` and `check-verify` print render metadata with the same fallback under `payload`.
+Inline `probe_panels --cache` returns a loader for the same runner.
+Use the generic inline protocol to render `--stub` and execute its top-level `path`.
+
+1. Execute the loader with that call's data, current plan and adapter form.
+2. On `need:'payload'`, execute that call's runner chunks in order and compare every transfer receipt.
+3. Execute the listed fallback stub once; its receipt belongs to the fill, verify, check or probe call.
+4. Start every later call with its own loader, including after a fresh page load.
+
+Each cache hit verifies the decompressed runner against WANT before installing this call's guard and executing.
+Arguments include jobs, expected hashes, calibration tickets, save waits and check plans.
+Only shipped code enters storage or chunk assembly; the wrapper clears argument bindings after completion.
+A blocked cache repeats the chunk fallback, while a miss executes no page code.
 
 ### Where rendered files go
 
@@ -420,8 +524,15 @@ A receipt with `guard_degraded` names a guard part that could not install, such 
 | `fatal: "stub-hash-mismatch"` | The integrity check failed before the embedded script ran. |
 | `fatal: "script-threw"` | The script threw; `error` contains its first 200 characters. |
 | `guard_trips > 0` | The guard blocked an action in the current document. |
+| `fatal: "stub-no-decompression"` | The browser lacks gzip decompression; use the legacy uncompressed stub. |
+| `fatal: "stub-chunk-mismatch"` | A chunk failed verification or arrived out of order; execute no stub. |
+| `need: "payload"` | The loader executed nothing; `reason` says why. Continue with the inline protocol's stub step. |
+| `guard_rebinds_blocked > 0` | Lt assigned a locked commit mutator again; the guard dropped the assignment. |
+| `guard_late_define_blocked` | These commit mutators were undefined when the guard installed and got a non-configurable placeholder. Lt's own `Object.defineProperty` on them throws inside Lt; a start-up that stops there shows as `lt-not-painted`. |
+| `fatal: "lt-not-painted"` | Lt painted no flow page within `fill.save_wait.render_wait_ms`; nothing was written or fetched. |
 
-For any listed refusal or positive `guard_trips`, stop and tell the user.
+`need: "payload"` continues with the inline protocol, and the two `guard_*_blocked` counts are information only.
+For any fatal refusal or positive `guard_trips`, stop and tell the user.
 Ask the user and wait for the answer.
 
 The fresh-load verification workflow reloads the tab before the user's own review.
@@ -444,7 +555,7 @@ python3 "$SKILL_DIR/scripts/_shared/ltcore/ltjs.py" check-upload "<data>/figure.
 python3 "$SKILL_DIR/scripts/_shared/ltcore/ltjs.py" render upload --form function --arg panel=<key> --file "<data>/figure.png"
 ```
 
-Use the adapter's render form and the shared inline protocol for inline tools.
+Use the adapter's render form and the [inline protocol](#inline-protocol) for inline tools.
 
 | Check | Required result |
 |---|---|

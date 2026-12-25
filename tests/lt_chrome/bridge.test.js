@@ -5,7 +5,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const cp = require('node:child_process');
-const EventEmitter = require('node:events');
 const fs = require('node:fs');
 const http = require('node:http');
 const net = require('node:net');
@@ -221,32 +220,17 @@ test('lt-chrome socket: a non-DevTools program on the configured port leaves the
   assert.notEqual(bridge.address().port, holder.address().port);
   assert.ok(holder.listening);
 });
-test('lt-chrome socket: the bridge closes when the child exits', {skip: !unix}, async (t) => {
+test('lt-chrome socket: the server and its bridge exit when the host closes stdin', {skip: !unix}, async (t) => {
   const s = await bridgeSetup(t);
-  const plan = planFor(s.dir, await freePort(), s.file);
-  const bridge = await chrome.prepare(plan, false);
-  t.after(() => close(bridge));
-  assert.ok(bridge.listening);
-  const code = await new Promise((resolve) => {
-    chrome.runChild({argv: [process.execPath, '-e', 'process.exitCode = 3'], cwd: s.dir}, bridge,
-      {process: new EventEmitter(), exit: resolve});
-  });
-  assert.equal(code, 3);
-  assert.equal(bridge.listening, false);
-});
-test('lt-chrome socket: a signal closes the bridge and stops the child', {skip: !unix}, async (t) => {
-  const s = await bridgeSetup(t);
-  const plan = planFor(s.dir, await freePort(), s.file);
-  const bridge = await chrome.prepare(plan, false);
-  t.after(() => close(bridge));
-  const host = new EventEmitter();
-  const code = await new Promise((resolve) => {
-    const child = chrome.runChild({argv: [process.execPath, '-e', 'setInterval(() => {}, 1000)'], cwd: s.dir}, bridge,
-      {process: host, exit: resolve});
-    child.on('spawn', () => host.emit('SIGTERM'));
-  });
-  assert.equal(code, 1);
-  assert.equal(bridge.listening, false);
+  planFor(s.dir, await freePort(), s.file);
+  const child = cp.spawn(process.execPath, [LAUNCHER], {cwd: s.dir, env: env(s.dir), stdio: ['pipe', 'pipe', 'inherit']});
+  t.after(() => child.kill('SIGKILL'));
+  const exited = new Promise((resolve) => child.on('exit', resolve));
+  const ready = new Promise((resolve) => child.stdout.once('data', resolve));
+  child.stdin.write('{"jsonrpc":"2.0","id":1,"method":"ping"}\n');
+  await ready;
+  child.stdin.end();
+  assert.equal(await exited, 0);
 });
 test('lt-chrome socket: --plan reports the route and hides the URL', {skip: !unix}, async (t) => {
   const s = await bridgeSetup(t), port = await freePort();

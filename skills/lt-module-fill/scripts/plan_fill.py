@@ -195,8 +195,15 @@ def _skip_entries(it: dict, p: dict, idx: int, entry: dict, state: str, lock: di
         entry["occupancy"] = "not-applicable"
 
 
+class InventoryRefusal(ValueError):
+    """The capture did not measure the checkpoint list, so no write can be planned."""
+
+
 def plan(mod: dict, answers: dict | None, include_rat: bool, cfg=None, *, record=None, data_dir=None, page_kinds_path=None, answers_sha256=None) -> dict:
     bm = boundaries.boundary_map(mod)
+    if not bm["checkpoints_inventory_measured"]:
+        raise InventoryRefusal("the capture did not measure the checkpoint list "
+                               "(checkpoints_container_present is not true); capture the module again")
     refusal = ltjs.route_refusal(mod)
 
     def route(p: dict) -> dict:
@@ -503,9 +510,6 @@ def render(pl: dict) -> None:
             print(f"  {'':<20} For page {s['page_index']} and subsequent pages, require manual "
                   f"approval, fresh read_only evidence, and a not-attempted entry. "
                   f"Keep the submitted panel untouched.")
-    if not passed and not pl["boundary_map"].get("checkpoints_inventory_measured"):
-        print("\ncheckpoint inventory NOT measured in this capture: an empty door list is not")
-        print("  evidence of absence here; capture again with the current capture skill")
 
     manual = pl.get("manual_mode_pages") or []
     if not manual:
@@ -624,7 +628,10 @@ def main(argv: list[str] | None = None) -> int:
             return fatal(f"answers.json is for module {answers.get('module_id')!r}, "
                          f"module.json is {mod.get('module_id')!r}")
 
-    pl = plan(mod, answers, args.include_rat, cfg, data_dir=args.data_dir, page_kinds_path=args.page_kinds, answers_sha256=hashlib.sha256(Path(args.answers).read_bytes()).hexdigest() if args.answers else None)
+    try:
+        pl = plan(mod, answers, args.include_rat, cfg, data_dir=args.data_dir, page_kinds_path=args.page_kinds, answers_sha256=hashlib.sha256(Path(args.answers).read_bytes()).hexdigest() if args.answers else None)
+    except InventoryRefusal as e:
+        return fatal(str(e))
     if args.out:
         out = Path(args.out)
         out.parent.mkdir(parents=True, exist_ok=True)

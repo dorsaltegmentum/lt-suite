@@ -177,8 +177,13 @@ def publish_bytes(path: Path, data: bytes) -> None:
         except FileExistsError:
             raise
         except OSError:                  # no hard links on this file system
-            with open(path, "xb") as fh:
-                fh.write(data)
+            fh = open(path, "xb")
+            try:
+                with fh:
+                    fh.write(data)
+            except BaseException:
+                path.unlink()            # a partial reference would block the real one
+                raise
     finally:
         try:
             os.unlink(tmp)
@@ -355,10 +360,8 @@ class Sink(BaseHTTPRequestHandler):
                 if (st.captures / name).exists() or (st.incoming / name).exists():
                     print(f"REFUSED {name}: exists; a reference is written once", flush=True)
                     return self._reply(409, (
-                        f"refused: {name} already exists and a reference file is written once. "
-                        f"This refusal does not affect the module upload. Capture again with "
-                        f"module_only, or move the existing reference away yourself when a new "
-                        f"one is really wanted."),
+                        f"refused: {name} exists and is written once; the module upload is "
+                        f"unaffected. Re-capture with module_only=true."),
                         origin=origin)
                 path = st.incoming / name
             else:
@@ -368,7 +371,7 @@ class Sink(BaseHTTPRequestHandler):
             except FileExistsError:
                 return self._reply(409, f"refused: {path.name} appeared while writing", origin=origin)
             st.received += 1
-        print(f"received {len(raw)} bytes -> {path}", flush=True)
+        print(f"received {path.name} ({len(raw)} bytes)", flush=True)
         self._json(200, {"ok": True, "file": path.name}, origin)
         if st.once:
             threading.Thread(target=self.server.shutdown, daemon=True).start()
@@ -404,7 +407,7 @@ class Sink(BaseHTTPRequestHandler):
             except FileExistsError:
                 return self._reply(409, f"refused: {name} appeared while writing", origin=origin)
             st.media_count += 1
-        print(f"media {len(raw)} bytes -> {path}", flush=True)
+        print(f"received {name} ({len(raw)} bytes)", flush=True)
         self._json(200, {"ok": True, "file": name}, origin)
 
     def log_message(self, *a):  # quiet: one line per write is printed above
@@ -432,12 +435,6 @@ def render_args(port: int, token: str, module_only: bool = False, extra: list[st
     if module_only:
         out += ["--arg", "module_only=true"]
     return out + list(extra or [])
-
-
-def render_command(port: int, token: str, module_only: bool = False, extra: list[str] | None = None) -> str:
-    """The ltjs.py command that renders capture.js for this sink (form chosen per adapter)."""
-    return (f'python3 "{LTJS}" render capture --form <expression|function> '
-            + shlex.join(render_args(port, token, module_only, extra)))
 
 
 def write_token(path: Path, token: str) -> None:
@@ -533,13 +530,8 @@ def main(argv: list[str] | None = None) -> int:
         raise KeyboardInterrupt
     signal.signal(signal.SIGTERM, _stop)
 
-    print(f"sink up: listening on http://127.0.0.1:{port}, saving to {st.incoming_dir} [{st.data_source}]", flush=True)
-    print(f"allowed origins: {', '.join(sorted(origins))}", flush=True)
-    print(f"token file: {token_file}", flush=True)
-    print(f"token: {token}", flush=True)
-    extra = config_args(cfg)
-    print("render args: " + shlex.join(render_args(port, token, extra=extra)), flush=True)
-    print("render: " + render_command(port, token, extra=extra), flush=True)
+    print(f"sink up: listening on http://127.0.0.1:{port}; token file: {token_file}; "
+          f"render args: {shlex.join(render_args(port, token, extra=config_args(cfg)))}", flush=True)
     try:
         srv.serve_forever()
     except KeyboardInterrupt:

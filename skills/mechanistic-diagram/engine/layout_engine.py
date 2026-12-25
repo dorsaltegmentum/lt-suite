@@ -353,6 +353,29 @@ def check_layout(P, boxes, grid, rects, edges, labels=None, badges=(), titles=()
     return probs, warns, crossings
 
 
+def layout_score(geo):
+    """How a geometry.json reads, lower is better: crossings, bends, px of connector, labels over a box, box centres
+    off a shared row or column line, and the distance of the boxes' centre of mass from the page's centre (0..1)."""
+    nodes, edges = geo["nodes"], geo["edges"]
+    segs = [E.segs(e["pts"]) for e in edges]
+    crossings = sum(1 for i, a in enumerate(segs) for b in segs[i + 1:] for s in a for t in b if E._inter(s, t))
+    bends = sum(max(0, len(s) - 1) for s in segs)
+    length = sum(E.route_len(e["pts"]) for e in edges)
+    labels = [e["label_at"] for e in edges if e.get("label_at")]
+    over = sum(1 for lb in labels for n in nodes.values()
+               if abs(lb["x"] - n["x"]) < (lb["w"] + n["w"]) / 2 and abs(lb["y"] - n["y"]) < (lb["h"] + n["h"]) / 2)
+    off = sum(1 for k, n in nodes.items() if not any(
+        k != j and (abs(n["x"] - m["x"]) < 1 or abs(n["y"] - m["y"]) < 1) for j, m in nodes.items()))
+    rects = [*geo["clusters"].values(), geo["key"]]
+    x0, y0, x1, y1 = (f(r[i] for r in rects) for i, f in enumerate((min, min, max, max)))
+    area = sum(n["w"] * n["h"] for n in nodes.values())
+    mx, my = (sum(n[k] * n["w"] * n["h"] for n in nodes.values()) / area for k in "xy")
+    balance = max(abs(2 * mx - x0 - x1) / (x1 - x0), abs(2 * my - y0 - y1) / (y1 - y0))
+    total = 10 * crossings + bends + length / 200 + 10 * over + off + 5 * balance
+    return dict(crossings=crossings, bends=bends, length=round(length), label_overlaps=over, off_grid=off,
+                balance=round(balance, 3), total=round(total, 2))
+
+
 def header_room(P, boxes, rects):
     """{row: px}: how much more header band each first row of a panel needs so that no box's first-choice badge
     comes within decor.HEADER_CLEAR of its stage's number or glyph (decor.header_room)."""

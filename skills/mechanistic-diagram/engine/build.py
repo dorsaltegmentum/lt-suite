@@ -30,6 +30,7 @@ Steps:
        floor.py         the quality minimums in floor.json and the page limits (diagram.page)
                                                                               stops the build on a breach
        textrules.py     widows (a last line of one short word or a lone number)          warning
+                        label wording and more than 7 boxes in a stage            warning
        guideline.py     treatment boxes against the case's guideline ledger              warning
        consistency.py   the diagram's facts against case.json "sources"                  warning
        diffviz.py       what changed since <case_dir>/accepted/ (when it exists)         summary
@@ -186,14 +187,22 @@ def checks(case, res):
         print(f"    known: {k}")
     for f in acc["fails"]:
         print(f"    FAIL: {f}")
-    print(f"    full report: python3 {ENGINE / 'access.py'} {case.dir}  (images in checks/cvd/)")
+    if acc["fails"] or acc["known"]:
+        print(f"    full report: python3 {ENGINE / 'access.py'} {case.dir}  (images in checks/cvd/)")
     F = json.loads(floor.floor_path().read_text(encoding="utf-8"))
     rows, floor_ok = floor.check(case.dir, layout=res, access_result=acc, floor=F, quiet=True)
-    print("  " + floor.table(rows, F, floor.Build(case.dir)).replace("\n", "\n  "))
+    shown = [r for r in rows if r[3] != "ok"]          # floor.py <case_dir> prints every row
+    if shown:
+        print("  " + floor.table(shown, F, floor.Build(case.dir)).replace("\n", "\n  "))
+    print(f"  floor: {len(rows) - len(shown)} of {len(rows)} minimums ok")
     w = textrules.widows(case.dir / "geometry.json")
     print(f"  widows: {len(w)}" + ("" if not w else " (warning)"))
     for nid, last, why in w:
         print(f"    {nid}: last line {last!r} ({why})")
+    labels = textrules.label_problems(case.content.NODES, case.content.EDGES)
+    print(f"  labels: {len(labels)}" + (" (warning)" if labels else ""))
+    for line in labels:
+        print(f"    {line}")
     lines, _ = guideline.check(case.dir, case.content.NODES)
     print("  " + "\n  ".join(l for l in lines if not l.lstrip().startswith("notes:")))
     if case.meta.get("sources"):
@@ -211,7 +220,7 @@ def checks(case, res):
         problems.append("below the floor in floor.json: " + ", ".join(f"{r[0]} ({r[2]})" for r in rows if r[3] == "FAIL"))
     if problems:
         fail("the outputs were written but must not be handed over:\n  - " + "\n  - ".join(problems))
-    print("checks passed" + (" (with warnings above)" if any(r[3] == "WARN" for r in rows) or w else ""))
+    print("checks passed" + (" (with warnings above)" if any(r[3] == "WARN" for r in rows) or w or labels else ""))
 
 
 # ------------------------------------------------------------------------------------------ --final

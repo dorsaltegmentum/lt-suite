@@ -733,7 +733,8 @@ def test_combined_feature_config_roundtrip_and_doctor(setup, tmp_path, capsys):
 
 def test_first_setup_feature_question_order():
     """RAT questions precede the opt-in, then the browser route and font choices."""
-    skill = (SCRIPTS.parent / 'SKILL.md').read_text(encoding="utf-8")
+    assert 'references/setup-questions.md' in (SCRIPTS.parent / 'SKILL.md').read_text(encoding="utf-8")
+    skill = (SCRIPTS.parent / 'references/setup-questions.md').read_text(encoding="utf-8")
     prompts = [
         'Do you keep RAT answer sheets',
         'Team RAT: From my sheets',
@@ -756,7 +757,7 @@ def test_first_setup_feature_question_order():
 def test_check_answer_setup_question_and_default():
     from ltcore import config
     assert config.load().get('fill.check_answer.enabled') is False
-    text=(Path(__file__).resolve().parents[2]/'skills/lt-suite-setup/SKILL.md').read_text(encoding="utf-8")
+    text=(Path(__file__).resolve().parents[2]/'skills/lt-suite-setup/references/setup-questions.md').read_text(encoding="utf-8")
     assert 'no press limit' in text and 'individual' in text and 'tests' in text
 
 
@@ -764,3 +765,58 @@ def test_check_answer_doctor_prints_opt_in(setup,tmp_path):
     p=tmp_path/'lt-suite.toml';p.write_text('[fill.check_answer]\nenabled=true\n', encoding="utf-8", newline="\n")
     rows=setup.check_config({'config':p})
     assert any('fill.check_answer.enabled = true' in row.text for row in rows)
+
+
+def _doctor_args(setup, **over):
+    return setup.build_parser().parse_args(["doctor"] + [k for k, v in over.items() if v])
+
+
+def test_doctor_prints_summary_and_problems_only(setup, capsys):
+    rows = [setup.Result("python", "PASS", "fine"), setup.Result("binaries", "WARN", "qpdf missing"),
+            setup.Result("data", "FAIL", "not writable")]
+    assert setup._report(rows, _doctor_args(setup)) == 1
+    assert capsys.readouterr().out.splitlines() == [
+        "doctor: 1 PASS, 1 WARN, 1 FAIL", "WARN binaries  qpdf missing", "FAIL data      not writable"]
+    assert setup._report(rows, _doctor_args(setup, **{"--verbose": True})) == 1
+    assert "PASS python    fine" in capsys.readouterr().out
+    assert setup._report(rows, _doctor_args(setup, **{"--json": True})) == 1
+    assert len(json.loads(capsys.readouterr().out)["results"]) == 3
+
+
+def test_doctor_package_hint_names_the_checked_data_folder(setup, tmp_path, monkeypatch):
+    monkeypatch.setattr(setup, "required_distributions", lambda d: (["absent-example"], [], []))
+    row, = setup.check_packages({"skills_dir": tmp_path, "data": tmp_path / "custom"})
+    assert row.status == "FAIL"
+    assert "--data-dir" in row.text and str(tmp_path / "custom") in row.text
+
+
+@pytest.fixture
+def built_environment(setup, tmp_path, monkeypatch):
+    py = setup.venv_python_path(tmp_path / "data")
+    py.parent.mkdir(parents=True)
+    py.touch()
+    monkeypatch.setattr(setup, "find_python", lambda flag: (sys.executable, (3, 11, 9), "PATH"))
+    monkeypatch.setattr(setup, "python_info", lambda cmd: ((3, 11, 9), str(py)))
+    return py
+
+
+def test_bootstrap_json_stdout_is_one_document(setup, monkeypatch, capsys, built_environment):
+    monkeypatch.setattr(setup, "_modules_missing", lambda *args: [])
+    assert setup.main(["bootstrap", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["installed"] == []
+
+
+def test_bootstrap_offline_command_keeps_selected_flags(setup, monkeypatch, tmp_path, capsys, built_environment):
+    monkeypatch.setattr(setup, "_modules_missing", lambda *args: ["PIL"])
+    skills = str(setup.SKILL_DIR.parent)
+    assert setup.main(["bootstrap", "--network", "no", "--with-optional", "--python", sys.executable,
+                       "--skills-dir", skills]) == 3
+    command = capsys.readouterr().err.strip().splitlines()[-1]
+    assert "--with-optional" in command and "--python" in command and "--skills-dir" in command
+
+
+def test_manifest_may_state_that_no_package_is_needed(setup, tmp_path):
+    manifest = tmp_path / "requirements.txt"
+    manifest.write_text("# Generated\n# No required packages.\n# Optional\n# scipy>=1\n",
+                        encoding="utf-8", newline="\n")
+    assert setup.parse_requirements(manifest) == ([], ["scipy>=1"])

@@ -440,6 +440,16 @@ const LtFillLib = (function () {
     return live.h != null && live.n > 0 && live.h === job.h;
   };
 
+  /* What the panel holds after the save wait, copied into the job's record. */
+  const readBack = (rec, job, raw) => {
+    const live = liveHash(job, raw);
+    rec.h = live.h; rec.n = live.n;
+    if (job.kind === 'labels' || job.kind === 'categories') {
+      rec.pool_h = labelPool(contentOf(raw)).map(t => djb2(pageText(t)));
+      rec.index_state = liveIndexState(job, raw);
+    }
+    return live;
+  };
   const SKIPS = new Set(['occupied-skipped', 'occupancy-unknown-skipped', 'changed-since-fill-skipped']);
   const FAILS = new Set(['write-mismatch', 'partial', 'write-not-visible', 'write-threw', 'save-error']);
   /* Job kinds written with model.set alone; only these may sit on a batch page that is not
@@ -631,12 +641,7 @@ const LtFillLib = (function () {
       if (job.want.length > 1 && U(c.multiselect) !== true) { rec.result = 'single-select-mismatch'; return rec; }
       if (!write(inp, () => inp.set('selectedAnswers', job.want.slice()))) { rec.result = 'write-threw'; return rec; }
       w.pending.push(() => {
-        const live2 = liveHash(job, raw);
-        rec.h = live2.h; rec.n = live2.n;
-        if (job.kind === 'labels' || job.kind === 'categories') {
-          rec.pool_h = labelPool(c).map(t => djb2(pageText(t)));
-          rec.index_state = liveIndexState(job, raw);
-        }
+        const live2 = readBack(rec, job, raw);
         rec.result = live2.h === job.h ? 'written' : 'write-mismatch';
       });
     } else if (job.kind === 'labels') {
@@ -673,12 +678,7 @@ const LtFillLib = (function () {
       let threw = 0;
       for (const [li, lo] of calls) { if (!write(inp, () => tg.t.addAnswer(li, lo))) threw++; }
       w.pending.push(() => {
-        const live2 = liveHash(job, raw);
-        rec.h = live2.h; rec.n = live2.n;
-        if (job.kind === 'labels' || job.kind === 'categories') {
-          rec.pool_h = labelPool(c).map(t => djb2(pageText(t)));
-          rec.index_state = liveIndexState(job, raw);
-        }
+        const live2 = readBack(rec, job, raw);
         rec.result = live2.h === job.h ? 'written' : (threw ? 'write-threw' : (live2.n ? 'write-mismatch' : 'write-not-visible'));
         if (threw) rec.threw = threw;
       });
@@ -690,6 +690,9 @@ const LtFillLib = (function () {
       let entries = liveCatEntries(inputOf(raw));
       while (!entries.length && ck.now() - t0 < ctx.sw.render_wait_ms) { await ck.sleep(250); entries = liveCatEntries(inputOf(raw)); }
       if (!entries.length) { rec.result = 'categories-not-rendered'; return rec; }
+      // The wait yields: Lt may have locked the panel meanwhile.
+      if (readOnlyOf(raw) === true) { rec.result = 'read-only-refused'; return rec; }
+      if (lockedOf(raw)) { rec.result = 'locked-refused'; return rec; }
       if (entries.some(e => U(e.labelAnswerItems) === undefined)) { rec.result = 'occupancy-unknown-skipped'; rec.by = 'direct'; return rec; }
       if (livePlacements(inputOf(raw)).length) { rec.result = alreadyNew(job, raw) ? 'already-new' : 'occupied-skipped'; if (rec.result !== 'already-new') rec.by = 'direct'; return rec; }
       const pool = labelPool(c), cats = categoryPool(c);
@@ -714,12 +717,7 @@ const LtFillLib = (function () {
       // The third argument is required: without it addAnswer throws after the write lands.
       for (const [li, ci] of calls) { if (!write(inputOf(raw), () => tg.t.addAnswer(li, ci, {}))) threw++; }
       w.pending.push(() => {
-        const live2 = liveHash(job, raw);
-        rec.h = live2.h; rec.n = live2.n;
-        if (job.kind === 'labels' || job.kind === 'categories') {
-          rec.pool_h = labelPool(c).map(t => djb2(pageText(t)));
-          rec.index_state = liveIndexState(job, raw);
-        }
+        const live2 = readBack(rec, job, raw);
         rec.result = live2.h === job.h ? 'written' : (live2.n ? (threw ? 'write-threw' : 'write-mismatch') : 'write-not-visible');
         if (threw) rec.threw = threw;
       });

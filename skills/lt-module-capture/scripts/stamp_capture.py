@@ -196,8 +196,13 @@ def publish(src: Path, dst: Path, move: bool) -> None:
     except FileExistsError:
         raise
     except OSError:                      # another file system, or no hard links
-        with open(src, "rb") as fin, open(dst, "xb") as fout:
-            shutil.copyfileobj(fin, fout)
+        fout = open(dst, "xb")
+        try:
+            with fout, open(src, "rb") as fin:
+                shutil.copyfileobj(fin, fout)
+        except BaseException:
+            dst.unlink()                 # a partial file would block every later stamp
+            raise
         shutil.copystat(src, dst)
     os.chmod(dst, 0o600)
     if move:
@@ -216,8 +221,13 @@ def publish_bytes(data: bytes, dst: Path) -> None:
         except FileExistsError:
             raise
         except OSError:
-            with open(dst, "xb") as fh:
-                fh.write(data)
+            fh = open(dst, "xb")
+            try:
+                with fh:
+                    fh.write(data)
+            except BaseException:
+                dst.unlink()
+                raise
     finally:
         try:
             os.unlink(tmp)
@@ -248,7 +258,9 @@ def same_json(a: Path, b: Path) -> bool:
         return False
 
 
-def print_result(res, name: str) -> None:
+def print_result(res, name: str, quarantined: bool = False) -> None:
+    """Print a failed validation. Schema messages quote the offending value, so for a
+    quarantined document only their locations are printed."""
     if res.exit_code == 3:
         print(f"FATAL: {res.fatal}", file=sys.stderr)
         return
@@ -257,7 +269,7 @@ def print_result(res, name: str) -> None:
     if res.schema_errors:
         print(f"SCHEMA FAIL: {name} against {res.schema_name}: {len(res.schema_errors)} error(s)")
         for e in res.schema_errors:
-            print(f"  {e}")
+            print(f"  {e.split('] ', 1)[0]}] value withheld (quarantined)" if quarantined else f"  {e}")
     if res.rail_errors:
         print(f"RAIL FAIL: {name}: {len(res.rail_errors)} violation(s)")
         for e in res.rail_errors:
@@ -282,7 +294,7 @@ def main(argv: list[str] | None = None) -> int:
     if _MISSING:
         print(ltcore.missing_hint(_MISSING), file=sys.stderr)
         return 3
-    from ltcore import digest, validate  # needs jsonschema, checked above
+    from ltcore import digest, validate  # loaded on use
 
     try:
         cfg = config.load(a.config)
@@ -320,6 +332,8 @@ def main(argv: list[str] | None = None) -> int:
             return 3
     try:
         doc = json.loads(src.read_text(encoding="utf-8"))
+        # A lone surrogate is legal in a JSON escape but cannot be written as UTF-8.
+        doc = json.loads(json.dumps(doc, ensure_ascii=False).encode("utf-8", "replace"))
     except (OSError, UnicodeDecodeError, json.JSONDecodeError) as e:
         print(f"error: {src}: {e}", file=sys.stderr)
         return 3
@@ -327,7 +341,6 @@ def main(argv: list[str] | None = None) -> int:
         print(f"error: {src.name} holds module_id {doc.get('module_id') if isinstance(doc, dict) else None!r}, "
               f"not {module_id!r}", file=sys.stderr)
         return 3
-    print(f"capture: {src}")
 
     # 2. legacy fields
     dropped = validate.drop_legacy_fields(doc)
@@ -353,16 +366,9 @@ def main(argv: list[str] | None = None) -> int:
         return p.is_file() or (p.parent == media_dir and p.name in pending)
 
     missing = []
-    found, keyed, no_key = backfill_local_paths(doc, dest, media_dir, exists, missing)
-    for message in [*dict.fromkeys(missing), *pending_media_keys(missing)]:
+    found, keyed, _ = backfill_local_paths(doc, dest, media_dir, exists, missing)
+    for message in pending_media_keys(missing):
         print(message)
-    if keyed or no_key:
-        print(f"local_path: {found} of {keyed} keyed media entries resolved against {media_dir}")
-        if found < keyed:
-            print(f"  {keyed - found} keyed entries have no file: fetch_media.js has not run on "
-                  f"their page, or the image was blocked cross-origin. Name them in the run report.")
-        if no_key:
-            print(f"  {no_key} entries carry key null: empty student-upload slots, nothing to fetch.")
 
     res = validate.validate_doc(doc, "module", base_dir=st.captures_dir)
     print_result(res, dest.name)
@@ -388,7 +394,7 @@ def main(argv: list[str] | None = None) -> int:
             return 2
         rres = validate.validate_doc(ref_doc, "reference", base_dir=st.captures_dir,
                                      config_path=a.config)
-        print_result(rres, ref_in.name)
+        print_result(rres, ref_in.name, quarantined=True)
         if rres.exit_code != 0:
             print("REFUSED reference: validation failed; incoming files stay untouched.", file=sys.stderr)
             return rres.exit_code
@@ -402,7 +408,6 @@ def main(argv: list[str] | None = None) -> int:
     except OSError as e:
         print(f"error: {e}; incoming files stay untouched.", file=sys.stderr)
         return 3
-    moved = kept = 0
     if pending:
         for name, p in sorted(pending.items()):
             target_media = st.media_dir / name
@@ -411,18 +416,13 @@ def main(argv: list[str] | None = None) -> int:
                     if not a.keep_incoming:
                         p.unlink()
                     continue
-                kept += 1
                 print(f"KEPT in incoming: {name} differs from captures/media/{name}; "
                       f"compare the two and replace by hand if the new image is wanted")
                 continue
             try:
                 publish(p, target_media, move=not a.keep_incoming)
             except FileExistsError:
-                kept += 1
                 print(f"KEPT in incoming: {name} appeared in captures/media while stamping")
-                continue
-            moved += 1
-        print(f"media: {moved} image(s) moved to {st.media_dir}" + (f", {kept} kept in incoming" if kept else ""))
 
     write_json_atomic(dest, doc)
     in_incoming = src.resolve().parent == st.incoming_dir.resolve()
@@ -437,19 +437,15 @@ def main(argv: list[str] | None = None) -> int:
         private_dir(sup)
         for p in older:
             shutil.move(str(p), str(free_name(sup, p.name)))
-        print(f"moved {len(older)} older incoming cop{'y' if len(older) == 1 else 'ies'} to {sup}")
-    print(f"stamped {dest}")
 
     # 6. reference, written once
-    status = 0
-    ref_in = st.incoming_dir / f"reference-{module_id}.json"
-    ref_out = st.reference_path(module_id)
-    if ref_in.is_file():
+    reference = "in captures" if ref_out.is_file() else "none"
+    if reference_raw is not None:
         if ref_out.exists():
             if same_json(ref_in, ref_out):
                 if not a.keep_incoming:
                     ref_in.unlink()
-                print(f"reference: {ref_out.name} already in captures, identical")
+                reference = "in captures, identical"
             else:
                 print(f"REFUSED reference: {ref_out} exists and a reference is written once. "
                       f"The new one stays at {ref_in}; delete it, or move the old one aside by hand "
@@ -463,15 +459,12 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 if not a.keep_incoming:
                     ref_in.unlink()
-                print(f"reference: moved to {ref_out}")
+                reference = "moved"
 
     # 7. digest for the run report
-    print(f"question digest: {digest.question_digest(doc)}\n"
-          f"  -> store it in answers.json as source_module.question_digest. Prompts, types, "
-          f"options and authored constraints feed it; answers do not, so a draft stays valid "
-          f"across a re-capture after a fill.")
-    print(f"OK: {dest.name} passed the module schema and every rail")
-    return status
+    media = f"; {found} of {keyed} keyed media entries resolved" if keyed else ""
+    print(f"OK: {dest}{media}; reference: {reference}; question digest: {digest.question_digest(doc)}")
+    return 0
 
 
 if __name__ == "__main__":

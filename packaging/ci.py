@@ -37,6 +37,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('gate', choices=('install-ci', 'area-tests', 'dco', 'claude', 'checksums', 'release-tag'))
     parser.add_argument('--out', type=Path, default=Path('dist'))
+    parser.add_argument('--shard', default='1/1', help='area-tests: run part I of N, as I/N')
     args = parser.parse_args(argv)
     try:
         if args.gate == 'install-ci':
@@ -53,14 +54,18 @@ def main(argv=None):
                 if result.returncode:
                     print(result.stderr, file=sys.stderr)
                     return result.returncode
-                return subprocess.run([sys.executable, '-m', 'pip', 'install', '--require-hashes',
-                                       '-r', str(requirements)], cwd=ROOT).returncode
+                return subprocess.run(['uv', 'pip', 'install', '--python', sys.executable,
+                                       '--require-hashes', '-r', str(requirements)], cwd=ROOT).returncode
         if args.gate == 'area-tests':
             # Skills alter import search paths. Each test area needs a fresh interpreter.
             areas = sorted(p for p in (ROOT / 'tests').iterdir()
                            if p.is_dir() and any(p.glob('test_*.py')))
             if not areas:
                 raise ValueError('No test areas found')
+            part, count = map(int, args.shard.split('/'))
+            if not 1 <= part <= count <= len(areas):
+                raise ValueError('--shard I/N needs 1 <= I <= N <= the number of test areas')
+            areas = areas[part - 1::count]
             failures = []
             for area in areas:
                 result = subprocess.run([sys.executable, '-m', 'pytest', str(area), '-q'], cwd=ROOT)

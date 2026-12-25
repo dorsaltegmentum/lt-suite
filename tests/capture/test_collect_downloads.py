@@ -271,3 +271,16 @@ def test_collection_reports_pending_keys_for_resumable_downloads(tmp_path, dl):
     result = run(tmp_path, MID, '--downloads-dir', str(dl))
     assert result.returncode == 0, result.stdout + result.stderr
     assert 'page 3: pending_keys=u31' in result.stdout
+
+
+def test_transfer_works_without_fchmod(tmp_path, monkeypatch):
+    # Python 3.11 and 3.12 on Windows have no os.fchmod.
+    import importlib.util
+    path = Path(__file__).resolve().parents[2] / "skills/lt-module-capture/scripts/collect_downloads.py"
+    spec = importlib.util.spec_from_file_location("collect_under_test", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    monkeypatch.delattr(mod.os, "fchmod", raising=False)
+    (tmp_path / "a").write_bytes(b"x")
+    mod.transfer(tmp_path / "a", tmp_path / "in" / "a", "move", False)
+    assert (tmp_path / "in" / "a").read_bytes() == b"x"

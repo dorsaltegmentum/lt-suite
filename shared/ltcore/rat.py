@@ -14,7 +14,6 @@ import os
 import re
 import stat
 import unicodedata
-from difflib import SequenceMatcher
 from pathlib import Path
 
 from ltcore.digest import canonical_bytes
@@ -246,6 +245,7 @@ def normalise(text, position=None) -> str:
 
 
 def _ratio(a, b):
+    from difflib import SequenceMatcher
     return SequenceMatcher(None, a, b).ratio()
 
 

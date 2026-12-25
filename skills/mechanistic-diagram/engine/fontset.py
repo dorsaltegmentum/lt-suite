@@ -17,6 +17,7 @@ from _legacy import read_legacy_text
 import base64
 import hashlib
 import io
+import tempfile
 from functools import lru_cache
 from xml.sax.saxutils import escape
 from pathlib import Path
@@ -139,6 +140,21 @@ def _subset(path, text, weight, italic):
         raise fonts.FontError(f"{path}: licence refuses HTML or draw.io embedding")
     if permission == "whole":
         return Path(path).read_bytes(), "truetype"
+    import fontTools
+    src = Path(path).read_bytes()
+    key = hashlib.sha256(src)
+    key.update(repr((fontTools.version, text, weight, italic, E.OPSZ or E.FS)).encode())
+    cached = style.cache_dir("font-cache", "subsets") / f"{key.hexdigest()}.ttf"
+    if cached.exists():
+        return cached.read_bytes(), "truetype"
+    data = _make_subset(path, text, weight, italic)
+    with tempfile.NamedTemporaryFile(dir=cached.parent, suffix=".tmp", delete=False) as tmp:
+        tmp.write(data)
+    Path(tmp.name).replace(cached)
+    return data, "truetype"
+
+
+def _make_subset(path, text, weight, italic):
     from fontTools import subset
     from fontTools.ttLib import TTFont
     f = TTFont(str(path))
@@ -161,7 +177,7 @@ def _subset(path, text, weight, italic):
     buf = io.BytesIO()
     f.recalcTimestamp = False
     f.save(buf)
-    return buf.getvalue(), "truetype"
+    return buf.getvalue()
 
 
 def page_css(text):

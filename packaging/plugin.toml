@@ -51,5 +51,5 @@ tags = ["via=gemini-extension.json", "root=${extensionPath}", "workspace=${works
 env = { LT_SUITE_CONFIG = "${LT_SUITE_CONFIG}", XDG_CONFIG_HOME = "${XDG_CONFIG_HOME}", XDG_CACHE_HOME = "${XDG_CACHE_HOME}", APPDATA = "${APPDATA}", LOCALAPPDATA = "${LOCALAPPDATA}" }
 
 [tool_filters]
-codex_enabled = ["list_pages", "select_page", "navigate_page", "evaluate_script", "take_screenshot", "wait_for"]
+codex_enabled = ["list_pages", "select_page", "navigate_page", "evaluate_script", "take_screenshot"]
 input_disabled = ["new_page", "click", "click_at", "drag", "fill", "fill_form", "hover", "press_key", "type_text", "upload_file", "handle_dialog"]

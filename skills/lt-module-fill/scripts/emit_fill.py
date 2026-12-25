@@ -7,7 +7,7 @@
                            [--anchors F] [--approvals F] [--replace --against F] [--include-rat]
     emit_fill.py scripts   [--out DIR] [--payload F] [--pages-per-call N] [--form expression|function]
                            [--stub | --no-stub] [--lib-mode inline|served] [--lib-url URL] [--no-render]
-    emit_fill.py approve   --module M --item ITEM --quote "<the user's words>"
+    emit_fill.py approve   --module M --answers A --item ITEM --quote "<the user's words>"
     emit_fill.py record    --module M --fill RECEIPT [RECEIPT ...] --verify RECEIPT [--payload F ...]
     emit_fill.py check     --module M [--answers A] [--fill RECEIPT ...] [--resume RECEIPT ...]
     emit_fill.py check-verify --module M --check RECEIPT [...]
@@ -389,7 +389,14 @@ def check_binding(mod: dict, ans: dict) -> list[str]:
 def check_approvals(mod: dict, ans: dict, path: Path | None) -> dict[str, dict]:
     """item_id -> approval record, each checked against the capture and approvals.json."""
     try:
-        return approvals.check(mod, ans, path)
+        got = approvals.check(mod, ans, path)
+        old = [iid for iid, rec in got.items() if not rec.get("draft_digest")]
+        if old:
+            raise approvals.ApprovalError([
+                f"{iid}: approval {got[iid]['approval_id']} has no draft_digest, so it names no draft; "
+                "show the user the draft, ask for approval again and record it with `approve`"
+                for iid in old])
+        return got
     except approvals.ApprovalError as e:
         raise Refusal("; ".join(e.problems))
 
@@ -927,6 +934,14 @@ def cmd_payload(args, cfg) -> int:
             errors += validate.meta_text_errors(segment.get("text", ""), cfg.get("answers.meta_text_patterns"))
     if errors:
         raise Refusal("; ".join(errors))
+    # build_jobs checks the approvals file, so validate_doc runs without it.
+    res = validate.validate_doc(ans, "answers", module=mod, config_path=args.config,
+                                base_dir=Path(args.answers).resolve().parent,
+                                document_sha256=sha256(Path(args.answers)),
+                                module_path=Path(args.module).resolve())
+    if res.exit_code:
+        raise Refusal("answers.json fails validation: "
+                      + "; ".join([res.fatal] if res.fatal else res.schema_errors + res.rail_errors))
     st = _open_store(args, cfg)
     pay = build_jobs(mod, ans, args, cfg, approvals_path=_approvals_path(args, st, mod))
     out = Path(args.out) if args.out else st.fill_js_dir(mod["module_id"])
@@ -1733,10 +1748,16 @@ def cmd_approve(args, cfg) -> int:
                       f"mistake, not a no-op")
     if not (args.quote or "").strip():
         raise Refusal("--quote is empty: ask the user and pass the reply verbatim")
+    if not args.answers:
+        raise Refusal(f"{args.item}: an approval covers one draft; pass --answers <answers.json>")
+    draft = next((a for a in load(args.answers).get("items", []) if a.get("item_id") == args.item), None)
+    if draft is None or draft.get("status") != "drafted":
+        raise Refusal(f"{args.item} has no draft in {args.answers}; draft it, show the user, then approve")
     path = Path(args.approvals) if args.approvals else st.approvals_path(mod["module_id"])
     try:
         rec = approvals.append(path, mod["module_id"], args.item, args.quote, kind="single-attempt",
-                               recorded_at=args.recorded_at, question_digest=question_digest(mod))
+                               recorded_at=args.recorded_at, question_digest=question_digest(mod),
+                               draft_digest=approvals.draft_digest(draft))
     except approvals.ApprovalError as e:
         raise Refusal("; ".join(e.problems))
     print(rec["approval_id"])
@@ -2666,6 +2687,7 @@ def main(argv=None) -> int:
     a = sub.add_parser("approve", help="record the user's approval of one single-attempt item")
     a.add_argument("--module", required=True)
     a.add_argument("--item", required=True)
+    a.add_argument("--answers", help="answers.json holding the draft the user approved (required)")
     a.add_argument("--quote", required=True, help="the user's reply, verbatim")
     a.add_argument("--approvals", help="default <data>/runs/<module_id>/approvals.json")
     a.add_argument("--recorded-at", help=argparse.SUPPRESS)
@@ -2727,7 +2749,7 @@ def main(argv=None) -> int:
     except ConfigRefusal as e:
         print(f"REFUSED: {e}", file=sys.stderr)
         return 4
-    except Refusal as e:
+    except (Refusal, plan_fill.InventoryRefusal) as e:
         print(f"REFUSED: {e}", file=sys.stderr)
         return 3
     except (OSError, ValueError, KeyError, TypeError):

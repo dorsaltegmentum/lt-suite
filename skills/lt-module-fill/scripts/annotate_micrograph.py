@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Annotate an image offline for an upload-and-annotate panel.
 
-Pillow, numpy and scipy are required. anchor_report runs on the render path.
+Pillow is required. anchor_report runs on the render path.
 
 Labels occupy added margins. Leaders connect labels to source coordinates.
 
@@ -31,7 +31,7 @@ if sys.version_info < (3, 11):
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent / "_shared"))
 import ltcore  # noqa: E402
-ltcore.bootstrap(["PIL", "numpy", "scipy"])   # re-runs inside <data>/venv when one exists and a package is missing
+ltcore.bootstrap(["PIL"])   # re-runs inside <data>/venv when one exists and a package is missing
 from ltcore import config, palettes  # noqa: E402
 import shutil
 
@@ -263,15 +263,54 @@ def assign_slots(items, top, bottom, pad):
         it["ty"] = y
 
 
+def _channel_extremes(im):
+    """Return per-pixel channel maximum and minimum as two L images."""
+    r, g, b = im.convert("RGB").split()
+    return (ImageChops.lighter(ImageChops.lighter(r, g), b),
+            ImageChops.darker(ImageChops.darker(r, g), b))
+
+
+def _grow(mask, radius):
+    """Dilate by a square. Pixels outside the image count as background."""
+    padded = ImageOps.expand(mask, radius + 1, 0).filter(ImageFilter.BoxBlur(radius))
+    # One white pixel leaves the box mean at 255 / (2 * radius + 1) ** 2 or more.
+    return ImageOps.crop(padded, radius + 1).point([0] + [255] * 255)
+
+
+def _shrink(mask, radius):
+    """Erode by a square. Pixels outside the image count as background."""
+    padded = ImageChops.invert(ImageOps.expand(mask, radius + 1, 0)).filter(ImageFilter.BoxBlur(radius))
+    return ImageOps.crop(padded, radius + 1).point([255] + [0] * 255)
+
+
 def tissue_mask(im):
-    """Separate saturated or dark regions from a near-white background."""
-    a = np.asarray(im.convert("RGB"), dtype=np.float32) / 255.0
-    mx, mn = a.max(axis=2), a.min(axis=2)
-    sat = (mx - mn) / np.maximum(mx, 1e-6)
-    m = (sat > 0.18) | (mx < 0.55)
-    m = ndimage.binary_closing(m, np.ones((7, 7)))
-    m = ndimage.binary_opening(m, np.ones((5, 5)))
-    return m
+    """Separate saturated or dark regions from a near-white background.
+
+    Returns an L image: 255 on tissue, 0 elsewhere.
+    """
+    mx, mn = _channel_extremes(im)
+    # Saturation above 0.18 is mn < 0.82 * mx. Brightness below 0.55 is mx <= 140.
+    limit = mx.point([255 if v <= 140 else -(-41 * v // 50) for v in range(256)])
+    m = ImageChops.lighter(ImageChops.subtract(limit, mn), mx.point([255] * 141 + [0] * 115))
+    m = m.point([0] + [255] * 255)
+    return _grow(_shrink(_shrink(_grow(m, 3), 3), 2), 2)
+
+
+def _nearest(rows, width, height, x, y):
+    """Return the distance from (x, y) to the closest set pixel, or None."""
+    best = None
+    for dy in range(height):
+        if best is not None and dy * dy >= best:
+            break
+        for row in {y - dy, y + dy}:
+            if not 0 <= row < height:
+                continue
+            start = row * width
+            for hit in (rows.rfind(b"\xff", start, start + x + 1), rows.find(b"\xff", start + x, start + width)):
+                if hit >= 0:
+                    d = (hit - start - x) ** 2 + dy * dy
+                    best = d if best is None else min(best, d)
+    return None if best is None else math.sqrt(best)
 
 
 def anchor_report(im, pts):
@@ -279,27 +318,31 @@ def anchor_report(im, pts):
 
     Background anchors produce warnings. Check their intent before rendering.
     Greyscale images return unknown membership because saturation cannot separate regions.
+    px_to_tissue is None when the image holds no tissue.
     """
-    a = np.asarray(im.convert("RGB"), dtype=np.float32) / 255.0
-    mx, mn = a.max(axis=2), a.min(axis=2)
-    if float(((mx - mn) / np.maximum(mx, 1e-6)).mean()) < 0.06:
+    mx, mn = _channel_extremes(im)
+    # Division by zero gives 0 in ImageMath, so black pixels count as unsaturated.
+    saturation = ImageMath.lambda_eval(
+        lambda v: (v["float"](v["mx"]) - v["float"](v["mn"])) / v["float"](v["mx"]), mx=mx, mn=mn)
+    if saturation.resize((1, 1), Image.Resampling.BOX).getpixel((0, 0)) < 0.06:
         return [{"label": lbl, "anchor": [int(x), int(y)], "on_tissue": None,
                  "px_to_tissue": None, "local_tissue_pct": None}
                 for _, (x, y), lbl in pts]
 
     m = tissue_mask(im)
-    dist = ndimage.distance_transform_edt(~m)
-    H, W = m.shape
+    rows = m.tobytes()
+    W, H = m.size
     out = []
     for name, (x, y), label in pts:
         xi, yi = int(min(max(x, 0), W - 1)), int(min(max(y, 0), H - 1))
-        on = bool(m[yi, xi])
+        on = rows[yi * W + xi] == 255
+        far = 0 if on else _nearest(rows, W, H, xi, yi)
         # Measure nearby mask coverage to distinguish holes from distant background.
         r = 24
-        win = m[max(0, yi - r):yi + r, max(0, xi - r):xi + r]
+        win = m.crop((max(0, xi - r), max(0, yi - r), min(W, xi + r), min(H, yi + r)))
         out.append({"label": label, "anchor": [int(x), int(y)], "on_tissue": on,
-                    "px_to_tissue": 0 if on else round(float(dist[yi, xi]), 1),
-                    "local_tissue_pct": round(float(win.mean()) * 100, 1)})
+                    "px_to_tissue": far if far is None or on else round(far, 1),
+                    "local_tissue_pct": round(win.histogram()[255] / (win.width * win.height) * 100, 1)})
     return out
 
 
@@ -366,8 +409,10 @@ def make_layout(a, cfg):
     # Check anchors on every render so background placement produces a warning.
     for r in anchor_report(im, anchor_points(anns)):
         if r["on_tissue"] is False:
+            far = r["px_to_tissue"]
+            near = "no tissue found" if far is None else f"{far}px to the nearest tissue"
             print(f"WARNING: {r['label']!r} at {tuple(r['anchor'])} is off stained "
-                  f"tissue ({r['px_to_tissue']}px to the nearest tissue, "
+                  f"tissue ({near}, "
                   f"{r['local_tissue_pct']}% tissue nearby) - intended only for a "
                   f"lumen or the slide background", file=sys.stderr)
 
@@ -670,7 +715,7 @@ def main() -> int:
     from ltcore.streams import configure_utf8
     configure_utf8()
 
-    global Image, ImageDraw, ImageFont, np, ndimage, CASING, INK, MARGIN_FILL
+    global Image, ImageChops, ImageDraw, ImageFilter, ImageMath, ImageOps, CASING, INK, MARGIN_FILL
 
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("src", nargs="?")
@@ -731,21 +776,10 @@ def main() -> int:
     if args.copy_max < 0:
         ap.error("--copy-max must be nonnegative")
 
-    missing = []
     try:
-        from PIL import Image, ImageDraw, ImageFont
+        from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageMath, ImageOps
     except ImportError:
-        missing.append("PIL")
-    try:
-        import numpy as np
-    except ImportError:
-        missing.append("numpy")
-    try:
-        from scipy import ndimage
-    except ImportError:
-        missing.append("scipy")
-    if missing:
-        print(ltcore.missing_hint(missing), file=sys.stderr)
+        print(ltcore.missing_hint(["PIL"]), file=sys.stderr)
         return 3
 
     CASING = cfg.get("annotate.casing")

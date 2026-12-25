@@ -3,7 +3,24 @@
 
 # Export outputs
 
-What `export_module.py` writes, how the page is built, and how ownership is proved.
+## Switches
+
+Each `export.outputs` key turns one output on. The run record is always written to
+`<data>/runs/<module id>/run.json`; leave its `diff_classification` empty for the user.
+
+| Switch | Output | Default |
+|---|---|---|
+| `module_page` | `module-page.md` and `assets/` | on |
+| `pdf` | `pdf/<title> (<palette>, print or screen).pdf`; `--pdf` and `--no-pdf` override | on |
+| `notes_graph` | page and assets installed by `--install`; needs `notes.graph_path` | off |
+| `whiteboard` | `<namespace>-<module id>.edn`, Logseq only | off |
+| `ilo_map` | `ilo-map.md` | off |
+| `tracker_handoff` | `tracker-handoff.md` | off |
+| `flashcard_source` | `flashcard-source.md` | off |
+
+`--media-dir` defaults to `media/` beside `--module`. `--page-kinds` defaults to the run's
+`page-kinds.json`. `--rat trat|irat` applies only to a page the record leaves unknown.
+An iRAT is a named skip. A sheet-filled page shows only the sheet name and counts.
 
 ## The page
 
@@ -28,9 +45,6 @@ page with a drafted item. Each drafted item is a `## prompt` heading, a meta lin
 (item id and confidence), the answer segments with clickable citations, table cells,
 images and the fill status. Items that were not drafted follow under `# Not drafted`:
 a blocked item as a `TODO`, any other item as one line with its skip reason.
-
-Properties appear only at the top of the page. Logseq treats `key:: value` in the first
-block as page properties and anywhere else as block properties, which clutter the outline.
 
 ## Week and title
 
@@ -137,5 +151,4 @@ replaces it on the page and in the PDFs; a `.pdf` or `.drawio` reference stays a
 - `<namespace>-<module id>.edn`: a grid of portal shapes, with ids and times derived from
   the module id and linked pages, so an unchanged re-run is byte-identical.
 
-Every Markdown handoff includes the configured module stamp as a separate property line.
-The answer skill's quarantine scanner therefore rejects handoffs as drafting sources.
+Every Markdown handoff carries the module stamp, so the answer skill rejects it as a source.

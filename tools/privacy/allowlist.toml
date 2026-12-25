@@ -78,10 +78,16 @@ line_match = '#\s*noqa:'
 reason = "Lint rule codes such as F401 in noqa comments are not finding ids."
 
 [[allow]]
-path = ["shared/lt_chrome/lt-chrome.cjs", "skills/lt-suite-setup/scripts/_shared/lt_chrome/lt-chrome.cjs", "tests/packaging/test_lt_chrome.py", "tests/packaging/test_lt_chrome_launcher.py"]
+path = ["shared/lt_chrome/lt-chrome.cjs", "skills/lt-suite-setup/scripts/_shared/lt_chrome/lt-chrome.cjs", "tests/lt_chrome/server.test.js", "tests/packaging/test_lt_chrome.py", "tests/packaging/test_lt_chrome_launcher.py"]
 pattern = "study-date"
 match = '^(2024-11-05|2025-03-26|2025-06-18|2025-11-25|2099-01-01)$'
 reason = "MCP protocol versions and the synthetic unknown-version negotiation case."
+
+[[allow]]
+path = "packaging/package-lock.json"
+pattern = "study-date"
+line_match = '^\s*"(playwright|playwright-core|version|resolved)": "(https://registry\.npmjs\.org/playwright(-core)?/-/playwright(-core)?-)?\d+\.\d+\.\d+-alpha-\d{4}-\d{2}-\d{2}(\.tgz)?",?$'
+reason = "Playwright alpha versions carry their build date."
 
 [[allow]]
 path = "tests/packaging/test_lt_chrome_launcher.py"

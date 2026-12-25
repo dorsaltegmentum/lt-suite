@@ -68,7 +68,8 @@
   const RETRY_MS = 250;
   const RETRY_MAX = 40;
   const WATCH_MS = 1000;
-  const COMMIT_LABEL = /\b(submit|commit|finish|finali[sz]e|hand\s*in|complete|checkpoint|final\s+answer)\b/i;
+  const COMMIT_LABEL = new RegExp('\\b((?:re-?)?submit(?:s|ted|ting)?|commit(?:s|ted|ting)?|finish(?:e[sd]|ing)?|' +
+    'finali[sz](?:e[sd]?|ing)|(?:hand|turn)[\\s-]*(?:it[\\s-]*)?in|completed?|checkpoint|final\\s+answer)\\b', 'i');
   const ACTION_EVENTS = ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click', 'auxclick',
     'dblclick', 'touchstart', 'touchend', 'keydown', 'keypress', 'keyup'];
   const ACTION_KEYS = { Enter: 1, NumpadEnter: 1, ' ': 1, Spacebar: 1, Space: 1 };
@@ -177,7 +178,10 @@
     for (const v of [el.textContent, attr(el, 'aria-label'), el.value, attr(el, 'value'), el.title, attr(el, 'title'), attr(el, 'alt')]) {
       if (typeof v === 'string' && v) parts.push(v);
     }
-    return parts.join(' ').replace(/\s+/g, ' ').slice(0, 300);
+    /* Fullwidth letters, soft hyphens and zero-width characters read as plain letters. No part is
+     * cut: a commit word late in long text still counts. */
+    return parts.map(v => v.normalize('NFKC').replace(/[\u00ad\u200b-\u200f\u2060\ufeff]/g, '')
+      .replace(/[\s_]+/g, ' ')).join(' ');
   }
   /* The reason an event target is a commit control, or null. Walks up from the target: any
    * Knockout binding or bound onclick on the way that names a commit mutator counts.
@@ -216,7 +220,8 @@
   }
   function checkButton(target) {
     for (let el = target; el && el !== G.document; el = el.parentNode) {
-      if (isAction(el) && /^\s*check\s+answer\s*$/i.test(String(el.textContent || ''))) return el;
+      if (isAction(el) && [el.textContent, el.value, attr(el, 'value'), attr(el, 'aria-label')]
+        .some(v => /^\s*check\s+answer\s*$/i.test(String(v || '')))) return el;
     }
     return null;
   }
@@ -251,7 +256,7 @@
       if (!ACTION_KEYS[ev.key] && !ACTION_KEYS[ev.code]) return;
     }
     let why = null;
-    try { why = commitReason(ev.target); } catch (e) { why = null; }
+    try { why = commitReason(ev.target); } catch (e) { why = 'unreadable-control'; }
     if (!why && ev.type === 'click' && ev.isTrusted !== true) {
       const button = checkButton(ev.target);
       if (button) {
@@ -599,12 +604,13 @@
 
   /* ---- public API ---- */
   const clone = v => JSON.parse(JSON.stringify(v));
+  /* Policies only add up. Only st.active reads check_answer_keys, so they are not stored here. */
   function addPolicy(policy) {
     const p = (!policy || typeof policy !== 'object' || policy.mode !== 'plan') ? { mode: 'block-all' } : clone(policy);
+    delete p.check_answer_keys;
     const key = JSON.stringify(p);
     if (!st.policies.some(q => JSON.stringify(q) === key)) {
       st.policies.push(Object.freeze(p));
-      if (st.policies.length > 20) st.policies.splice(1, 1);
     }
   }
 

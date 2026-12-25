@@ -22,6 +22,7 @@
       "description": "A- plus the first eight hexadecimal SHA256 digits of canonical JSON containing module_id and record. Record contains every recorded field except approval_id; JSON keys are sorted with compact separators and UTF-8 encoding. Editing the kind, rail, items, capture digest or reply invalidates the ID."
      },
      "question_digest": {"type": "string", "pattern": "^[0-9a-f]{64}$", "not": {"const": "0000000000000000000000000000000000000000000000000000000000000000"}, "description": "Question digest of the capture the user approved. A changed question requires a new approval."},
+     "draft_digest": {"type": "string", "pattern": "^[0-9a-f]{64}$", "description": "SHA256 of the approved answers.json item without single_attempt_approval, as canonical JSON. A changed draft requires a new approval. The fill refuses a single-attempt approval without it."},
      "kind": {"type": "string", "enum": ["single-attempt", "waiver"]},
      "item_id": {"type": "string", "minLength": 1, "description": "The approved item. Required for a single-attempt approval."},
      "rail": {

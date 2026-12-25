@@ -215,7 +215,7 @@ def find_symbol_font(chars: set[str], cfg=None) -> str | None:
     for family in SYMBOL_FAMILIES:
         try:
             path = str(fonts.resolve("sans", cfg=cfg, family=family, fallback=False))
-            if fonts.pdf_embeddable(path)[0] and _readable(path) and all(ord(c) in _cmap(path) for c in chars):
+            if fonts.pdf_embeddable(path)[0] and _readable(path) and {ord(c) for c in chars} <= _cmap(path):
                 return path
         except (fonts.FontError, OSError):
             continue

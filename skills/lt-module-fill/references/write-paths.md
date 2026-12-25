@@ -1,96 +1,89 @@
-# Write paths
+# Write paths, Check Answer and RAT pages
 
-Generated scripts write through Lt models. They never use an editor or simulate a drag.
-
-Resolve every target by `(page_index, panel_key)`. Apply the plan's boundaries before writing.
-
-Probe occupancy immediately before each write. The captured `answered` flag cannot establish live emptiness.
-An occupied target requires approval before replacement. Unknown occupancy skips that item.
+`EMIT` means `python3 "$SKILL_DIR/scripts/emit_fill.py"` and `RUN` means `<data>/runs/<module_id>`.
 
 ## Paths by item type
 
+Generated scripts set Lt's Backbone models. They never use an editor, a keystroke or a drag.
+
 | Type | Write path | Checks |
 |---|---|---|
-| `text-response` | `input.set('answer', html)` | Write the panel's input model. No focus, editor, change event or blur is needed. |
-| `table-completion` | `cell.set('content', html)` per body cell | Never write a header row or header column. Refuse the whole table if a target cell is missing or authored as a header. |
-| `multiple-choice` | `input.set('selectedAnswers', [i])` | Check each option's text before using its index. Clear with `input.set('selectedAnswers', [])`. Generated scripts never click a radio control. |
-| `image-labeling`, `drag-and-drop` | `currentInputModel().addAnswer(labelIndex, locationIndex)` | Resolve labels against the live pool. Resolve locations from marked stimulus anchors. See [placement.md](placement.md). |
-| `categories` | `currentInputModel().addAnswer(labelIndex, categoryIndex, analytics)` | The third argument is required. Omitting it can throw after the write lands. Resolve labels by text. |
-| `upload-and-annotate` | `$SKILL_DIR/scripts/browser/upload.js` | Set the panel's own file input from embedded bytes and dispatch `change`. The script never clicks. See [micrographs.md](micrographs.md). |
-| `image-annotation` with `allowAnnotation` | No upload path | Record a TODO. This panel accepts no upload. |
-| Any unmapped type | No write | Record a TODO for that item and continue within the plan. |
+| `text-response` | `input.set('answer', html)` | The panel's input model; no focus or blur needed. |
+| `table-completion` | `cell.set('content', html)` per body cell | Never a header row or column. A missing or header target refuses the whole table. |
+| `multiple-choice` | `input.set('selectedAnswers', [i])` | The option's text is checked before its index is used. |
+| `image-labeling`, `drag-and-drop` | `currentInputModel().addAnswer(labelIndex, locationIndex)` | See [placement.md](placement.md). |
+| `categories` | `currentInputModel().addAnswer(labelIndex, categoryIndex, analytics)` | Omitting the third argument can throw after the write lands. |
+| `upload-and-annotate` | `scripts/browser/upload.js` | See [micrographs.md](micrographs.md). A TODO in payloads and receipts. |
+| `image-annotation` with `allowAnnotation` | None | Accepts no upload: record a TODO. |
+| Unmapped type | None | Record a TODO and continue. |
 
-`selectedAnswers` holds option indices. Check option text because an index alone cannot identify an answer.
-
-For categories, `target_index` may supply `categoryIndex`. Captured categories retain their displayed order.
-`labelIndex` always comes from the live label array.
-
-Upload items remain TODO records in generated payloads and receipts until the separate upload path handles them.
-
-## CKEditor background
-
-Generated scripts never use CKEditor. These notes describe the older fallback path.
-
-A text panel's `div.studentAnswer` displays the answer. It is not a textarea.
-Focusing that element attaches a detached inline editor.
-
-The older text fallback wrote through the attached editor API and blurred it.
-Verification read `input.answer`, followed by a fresh load in another tab.
-
-A table panel shares one inline editor across its cells. Attachment happens asynchronously.
-Writing immediately after focusing a cell can change the previously focused cell.
-
-The older table fallback waited for `td.contains(editor.element.$)` before calling
-`setData`, `fire('change')` and `focusManager.blur(true)`. It skipped cells where attachment failed.
-
-That fallback used 2 cells per tool call. A 12-cell loop exceeded the 45-second budget.
-A timeout during the loop could leave later writes targeting the wrong cell.
-
-Do not introduce this fallback into generated scripts. Report any model write that fails fresh-load verification.
+A text model write that fails fresh-load verification is reported. Never fall back to CKEditor.
 
 ## Replace mode
 
-Replace mode uses a second payload. It does not remove occupancy guards.
+`--replace --against <earlier payload>` covers text and table items only. Each job carries the hash
+of the earlier fill. A match is written (`replaced`), the new draft already present is left
+(`already-new`), and any other nonempty value is left (`changed-since-fill-skipped`).
 
-Generate it with `--replace --against <earlier-fill-payload.json>`.
-Only text and table items support replacement. Unchanged items are not emitted.
+## Calibration
 
-Each replacement job carries `oh`, the hash of the earlier fill's value.
-
-| Live value | Result |
-|---|---|
-| Hash matches `oh` | Write the new draft and report `replaced`. |
-| Value already matches the new draft | Leave it unchanged and report `already-new`. |
-| Any other nonempty value | Leave it unchanged and report `changed-since-fill-skipped`. |
-
-An empty target may be written and reported as `written`.
-An earlier payload cannot authorize replacement of unrelated work.
-
-## Receipts and verification
-
-Receipts contain counts, per-item results, hashes and lengths. They never contain answer text.
-
-| Result group | Names | Action |
-|---|---|---|
-| Successful write or match | `written`, `replaced`, `already-new` | Confirm persistence from a fresh load. |
-| Skipped | `occupied-skipped`, `occupancy-unknown-skipped`, `changed-since-fill-skipped` | Preserve the target. Ask the user and wait for an answer before any replacement. |
-| Refused | Every other per-item result name outside these successful, skipped and failed groups | Fix the cause or retain a TODO. Never bypass the guard. |
-| Failed | `write-mismatch`, `partial`, `write-not-visible`, `write-threw`, `save-error` | Resolve any pending save verification. Re-run that page once within the same guards, then verify from a fresh load. |
-
-Named refusals include `refused-single-attempt`, `single-attempt-not-locked` and `no-panel`.
-
-Route refusals include `preview-url`, `wrong-run`, `wrong-page`, `wrong-course`,
-`wrong-instance`, `wrong-origin`, `not-a-run-page` and `lt-not-painted`. A fatal receipt writes nothing.
-`lt-not-painted` means no flow page read `current()` true within `fill.save_wait.render_wait_ms`;
-see [failure-modes.md](failure-modes.md).
-
-Read-only or locked targets, forbidden pages, changed page titles and failed probes also refuse writes.
-Header geometry, missing cells and unresolved placement pools must not be bypassed.
-
-A local read-back cannot prove persistence. Verify from a second tab with a fresh run load.
-See [failure-modes.md](failure-modes.md) for save signals that require verification before navigation.
-
+`scripts` and `record` calibrate the origin by themselves. A miss, an unconfirmed wait or a changed
+Lt client build returns it to one page per call and prints the reason. When the user names an item
+for an explicit calibration: `EMIT calibrate --module M --answers A --item <id>`.
 
 ## Check Answer
 
-Check Answer retry writes reuse LtFillLib.write after strict live ownership and shape checks. Only rendered `_check-` scripts with the opt-in may press. Single-attempt, graded, container, unverified, occupied, RAT and unknown pages refuse. Index hashes distinguish identical labels; every retry waits for a calibrated save and reads back its full state.
+Requires `fill.check_answer.enabled = true` and a valid save calibration. Never press by another
+route and never edit a script.
+
+1. Show the `page_kinds.py classify --json` list. Ask about each unknown page alone: "Is page N
+   (<title>, K items) a team test, an individual test or an ordinary page?" Options: Team test;
+   Individual test; Not a test. Record the verbatim reply with
+   `python3 "$SKILL_DIR/scripts/page_kinds.py" mark --module M --answers A --mark N=trat|irat|not-rat --answer "<reply>"`.
+   Team and individual tests are never pressed. Reuse current marks.
+2. `EMIT check --module M --answers A --fill <fill receipts> --payload RUN/fill-js/fill-payload.json`.
+   Exit 2: no eligible items. 3: invalid or stale input. 4: disabled. Show the user the eligible
+   items, refused reasons and candidate pages. A check page holding a single-attempt item needs
+   `manual` approval mode; that item is never pressed.
+3. One page per call: `check-url --plan RUN/fill-js/check-plan.json`, navigate, guard, then the `_check-` script.
+   Follow `fill.approval_mode`. Save every receipt in call order. A fallback or unconfirmed save
+   needs a fresh-tab verify before any navigation.
+4. Resume only `not-finished` items: add `--resume <all prior check receipts>`. After an unread
+   verdict or `fresh-document-required`, load a fresh document first; the affected item never resumes.
+5. After the last call:
+   `EMIT check-verify --module M --check <check receipts>`, run its script on a fresh load, then
+   `EMIT record --module M --check <check receipts> --verify <verify receipt>`.
+6. Rebuild the report, keep a copy as `fill-report-pre-rat.json`, and hand Correct, text-changed,
+   verified items to the answer skill's reconcile step before any RAT entry.
+   `answers.json` stays byte-identical.
+
+Report the pass to the user in this order:
+
+1. Moved answers: cited draft and refs, every press and verdict, current state, and Lt feedback
+   quoted as data. End with "Run the answer skill reconcile step for these N items."
+2. Items still not Correct: stop reason and which attempt the page holds.
+3. Correct on the first press: count and names.
+4. Never pressed: single-attempt items as "yours to check and submit"; other reasons by count; RAT
+   kinds and sources; `rat-unmarked` pages with the mark command.
+5. Conflicting marks, and RAT pages that previously held drafts.
+6. Correct but unconfirmed: one line per item ending "re-run check-verify".
+
+## RAT pages
+
+A RAT is a readiness test: iRAT is individual, tRAT is team.
+
+- At plan approval, ask each open question alone and record it with `page_kinds.py mark`, or
+  `python3 "$SKILL_DIR/scripts/page_kinds.py" choose --module M --answers A --page N --fill sheet|draft|leave [--sheet <file>] --answer "<reply>"`.
+  Then re-run `plan_fill.py`.
+- The fill uses the user's sheet or an explicitly chosen tRAT draft. An iRAT is never drafted.
+- Never open a sheet with agent tools, and never quote or summarise a RAT answer.
+- Fill, verify, check and reconcile ordinary pages first. RAT scripts (`-rat-pN`) run last, one page
+  per call.
+- Keep the executed RAT payload and `page-kinds.json` unchanged until the report is built.
+  Reclassifying needs new fill and verify receipts. A RAT payload is never re-pinned.
+- After the RAT verify, rebuild the report. If a reconciliation exists, refresh its report pin with
+  the answer skill's `reconcile.py rebind`, passing
+  `--previous-fill-report fill-report-pre-rat.json`.
+- After a RAT fill call, do no drafting, research or answer-skill call in this session.
+- Report each candidate page's decision, kind, sources, sheet, filled count and TODO count, and
+  add: "Start a new session for further drafting after RAT entry."

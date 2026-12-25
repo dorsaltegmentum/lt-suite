@@ -476,3 +476,10 @@ def test_a_linked_incoming_folder_cannot_redirect_documents(sink):
     assert sink.post(f"/module-{MID}", doc())[0] == 500
     assert sink.post(f"/media/lt-{MID}-1.png", PNG, ctype="image/png")[0] == 500
     assert list(outside.iterdir()) == []
+
+
+def test_start_prints_one_line_with_one_copy_of_the_token(tmp_path):
+    s = Sink(tmp_path)
+    out = s.stop()
+    assert out.count(s.token) == 1
+    assert len(out.splitlines()) == 2, "one line at start, one at stop"

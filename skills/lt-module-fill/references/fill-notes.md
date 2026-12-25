@@ -71,3 +71,16 @@ python3 "$SKILL_DIR/scripts/make_fill_report.py" --module <module.json> --answer
 It runs every report check, prints each problem at once, and writes nothing. Exit 0 means
 the report would be built; exit 3 lists the problems. Before the fill, every planned item
 shows as missing a receipt or a note.
+
+## Receipts and refusals
+
+- `record` binds each receipt to its payload. A missing or ambiguous payload refuses and lists the
+  candidates: pass `--payload <file inside the run folder>`.
+- A conflicting row for the same item and time refuses. Use `record --supersede` to correct rows
+  from the same verify receipt; otherwise record a new fresh-load verify.
+- An item without a receipt or a note stops the report with exit 3. A rejected report goes to
+  `fill-report.rejected.json`. Rebuild the report after every `emit_fill.py check`.
+- `emit_fill.py repin` accepts a changed `answers.json` only when every payload job is unchanged.
+  Any changed job needs a new payload, fill and fresh-load verify.
+- Only `passed-single-approval`, `approval-manual-at-boundary` and `write-past-first-door` accept a
+  waiver: a `user_decisions` entry with its `approval_id` from `approvals.json`.

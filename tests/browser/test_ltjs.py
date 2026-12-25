@@ -890,3 +890,63 @@ def test_cached_runner_check_render_respects_disabled_policy(tmp_path):
     with pytest.raises(ltjs.RenderRefused, match='fill.check_answer.enabled is false'):
         ltjs.render(str(runner), cache=True, args={'method': 'check'},
                     cfg=config.load(), out_dir=tmp_path)
+
+
+# --------------------------------------------------------------------------- adapter, brief, start-up
+
+def test_adapter_prints_one_host_and_the_reference_stays_small(run_py):
+    r = cli(run_py, "adapter", "lt-chrome")
+    assert r.returncode == 0, r.stderr
+    assert "sourcePath" in r.stdout and 'handleBeforeUnload="dismiss"' in r.stdout
+    assert "javascript_tool" not in r.stdout and "browser_evaluate" not in r.stdout
+    assert cli(run_py, "adapter", "nobody").returncode == 2
+    assert set(ltjs.ADAPTER_FORM) <= set(ltjs.ADAPTER_TEXT)
+    for host in ("claude-in-chrome", "playwright-mcp", "manual-paste"):
+        assert "--chunk-bytes 20000" in ltjs.ADAPTER_TEXT[host]
+    assert (SHARED / "references" / "browser-adapters.md").stat().st_size <= 3500
+
+
+@pytest.mark.parametrize("flags", [("--form", "function", "--no-stub"),
+                                   ("--form", "expression", "--cache"),
+                                   ("--form", "expression", "--chunk-bytes", "20000")])
+def test_with_guard_brief_prints_the_guard_first(run_py, tmp_path, flags):
+    r = cli(run_py, "render", "cache_status", *flags, "--with-guard", "--brief", "--plan", str(PLAN),
+            "--out-dir", str(tmp_path / "js"))
+    assert r.returncode == 0, r.stderr
+    rows = [x.split(" ") for x in r.stdout.splitlines()]
+    scripts = [x for x in rows if x[0] != "chunk"]
+    assert [x[0] for x in scripts] == ["guard", "cache_status"]
+    assert [x[3] for x in scripts] == ["eval_file", "eval_file-if-guard-ok"]
+    for x in scripts:
+        assert ltjs.hashlib.sha256(Path(x[1]).read_bytes()).hexdigest()[:12] == x[2]
+    assert ("--chunk-bytes" in flags) == (rows[0][0] == "chunk")
+
+
+def test_with_guard_bakes_the_plan_into_both_files(run_py, tmp_path):
+    r = cli(run_py, "render", "cache_status", "--form", "function", "--no-stub", "--with-guard",
+            "--plan", str(PLAN), "--out-dir", str(tmp_path / "js"))
+    out = json.loads(r.stdout)
+    assert out["guard"] == out["guard_script"]["guard"] == "plan"
+    assert out["guard_script"]["name"] == "guard"
+
+
+def test_with_guard_refusals_write_nothing(run_py, tmp_path):
+    for target in ("guard", "no_such_script"):
+        r = cli(run_py, "render", target, "--with-guard", "--brief", "--out-dir", str(tmp_path / "js"))
+        assert r.returncode == 2 and r.stdout == ""
+    assert not (tmp_path / "js").exists()
+
+
+def test_url_numbers_are_ascii_digits_only():
+    pol = ltjs.policy_from_plan(json.loads(PLAN.read_text(encoding="utf-8")), ORIGIN)
+    assert ltjs.classify(f"{RUN}/page/2", pol)["allowed"] is True
+    assert ltjs.classify(f"{RUN}/page/2".replace("/runs/101/", "/runs/10\u0661/"), pol)["allowed"] is False
+    plan = {**json.loads(PLAN.read_text(encoding="utf-8")), "stop_before_page": "\u00b2"}
+    code, res = ltjs.check_url(f"{RUN}/page/1", plan, origin=ORIGIN)
+    assert (code, res["reason"]) == (2, "bad-plan")
+
+
+def test_import_loads_no_config_or_gzip(run_py):
+    r = run_py("-c", "import sys, ltcore.ltjs; print([m for m in ('ltcore.config', 'ltcore.store', 'gzip', "
+                     "'base64') if m in sys.modules])")
+    assert r.stdout.strip() == "[]", r.stdout + r.stderr

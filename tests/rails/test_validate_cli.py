@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 dorsaltegmentum
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """ltcore.validate as a command and as a library: exit codes, schema inference,
-legacy fields, the model-answer setting and a missing jsonschema."""
+legacy fields, the model-answer setting and running without jsonschema."""
 from __future__ import annotations
 
 import json
@@ -84,12 +84,19 @@ def test_cli_schema_fail_is_exit_2(run_py, tmp_path):
     assert r.returncode == 2 and "SCHEMA FAIL" in r.stdout and "'pages' is a required" in r.stdout
 
 
-def test_missing_jsonschema_exits_3(run_py):
+def test_missing_jsonschema_exits_0(run_py):
     code = ("import sys; sys.modules['jsonschema'] = None\n"
             "from ltcore import validate\n"
             f"sys.exit(validate.main([{str(EX / 'module.example.json')!r}]))\n")
     r = run_py("-c", code)
-    assert r.returncode == 3 and "jsonschema" in r.stderr, r.stdout + r.stderr
+    assert r.returncode == 0, r.stdout + r.stderr
+
+
+def test_cli_unsupported_keyword_is_exit_3(run_py, tmp_path):
+    (tmp_path / "module.schema.json").write_text('{"multipleOf": 2}', encoding="utf-8", newline="\n")
+    r = run_py("-m", "ltcore.validate", str(EX / "module.example.json"), "--schemas-dir",
+               str(tmp_path))
+    assert r.returncode == 3 and "unsupported keyword 'multipleOf'" in r.stderr, r.stdout + r.stderr
 
 
 def test_import_needs_no_jsonschema(run_py):
