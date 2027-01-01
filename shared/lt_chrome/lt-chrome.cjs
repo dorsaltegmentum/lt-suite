@@ -594,7 +594,7 @@ function browserTools(plan) {
       if (!stat.isFile() || stat.size > SCRIPT_MAX) throw new Error('sourcePath must be a file of at most 8 MB');
       try { source = fs.readFileSync(a.sourcePath, 'utf8').trimEnd().replace(/;$/, ''); } catch (e) { throw new Error('cannot read sourcePath (' + (e.code || 'error') + ')'); }
       const s = await session();
-      const r = await conn.send('Runtime.evaluate', {expression: '(\n' + source + '\n)()', awaitPromise: true, returnByValue: true}, s, EVALUATE_MS);
+      const r = await conn.send('Runtime.evaluate', {expression: '(\n' + source + '\n)()', userGesture: true, awaitPromise: true, returnByValue: true}, s, EVALUATE_MS);
       if (r.exceptionDetails) {
         const e = r.exceptionDetails.exception || {};
         throw new Error(e.description || (e.value === undefined ? r.exceptionDetails.text : JSON.stringify(e.value)));

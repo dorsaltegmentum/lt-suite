@@ -285,17 +285,20 @@ test('lt-chrome server: drives Chromium through DevToolsActivePort', {skip}, asy
   assert.match((await s.call('take_screenshot', {filePath: shot})).text, /Saved screenshot to /);
   assert.equal(fs.readFileSync(shot).toString('latin1', 1, 4), 'PNG');
 
-  // A second tab and unsaved work, prepared over a separate connection.
+  // A second tab, prepared over a separate connection.
   const other = await chrome.cdpConnect('127.0.0.1', b.port, b.wsPath, () => {}, () => {});
-  const first = (await other.send('Target.getTargets')).targetInfos.find((x) => x.type === 'page').targetId;
-  const session = (await other.send('Target.attachToTarget', {targetId: first, flatten: true})).sessionId;
-  await other.send('Runtime.evaluate', {expression: 'addEventListener("beforeunload", (e) => { e.preventDefault(); e.returnValue = "x"; })', userGesture: true}, session);
+  // Only evaluate_script runs on this tab, so its own gesture must be enough for Chrome to ask.
+  fs.writeFileSync(script, '() => { addEventListener("beforeunload", (e) => { e.preventDefault(); e.returnValue = "x"; }); }');
+  const pending = await s.call('evaluate_script', {sourcePath: script});
+  assert.ok(!pending.error, pending.text);
   const kept = await s.call('navigate_page', {url: base + '/two'});
   assert.ok(kept.error, kept.text); assert.match(kept.text, /unsaved work/);
   assert.match((await s.call('list_pages')).text, /\/one\) \[selected\]$/);
   const second = (await other.send('Target.createTarget', {url: base + '/three'})).targetId;
   assert.match((await s.call('select_page', {pageId: 2})).text, /\n2: .*\[selected\]$/);
   await other.send('Target.closeTarget', {targetId: second});
+  // closeTarget answers before the tab is gone.
+  while ((await other.send('Target.getTargets')).targetInfos.some((x) => x.targetId === second)) await new Promise((r) => setTimeout(r, 20));
   const closed = await s.call('evaluate_script', {sourcePath: script});
   assert.ok(closed.error); assert.match(closed.text, /selected page has been closed/);
   other.close();
