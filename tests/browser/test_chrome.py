@@ -9,9 +9,11 @@ from __future__ import annotations
 
 import base64
 import contextlib
+import ctypes
 import hashlib
 import json
 import os
+import queue
 import socket
 import struct
 import subprocess
@@ -165,6 +167,30 @@ def test_an_unreadable_frame_closes_the_connection(fake, bad):
         peer.read()
     with chrome.connect(fake(handler)) as c:
         refused("closed", c.tabs)
+@pytest.mark.skipif(sys.platform != "linux", reason="reads /proc/net/tcp")
+def test_a_port_held_by_another_account_gets_no_command(tmp_path, make_cfg, monkeypatch):
+    """Chromium leaves DevToolsActivePort behind when it quits, so any account can take the port."""
+    got, port = [], queue.Queue()
+
+    def serve():
+        if os.getuid() == 0:  # only this thread creates its sockets as another account
+            ctypes.CDLL(None).setfsuid(65534)
+        with socket.create_server(("127.0.0.1", 0)) as server:
+            port.put(server.getsockname()[1])
+            conn, _ = server.accept()
+            with conn, contextlib.suppress(OSError):
+                conn.sendall(Peer(conn).welcome)
+                got.append(conn.recv(65536))
+    thread = threading.Thread(target=serve, daemon=True)
+    thread.start()
+    (tmp_path / "DevToolsActivePort").write_text(f"{port.get(timeout=10)}\n/devtools/browser/x",
+                                                 encoding="utf-8", newline="\n")
+    cfg = make_cfg(browser={"chromium": "other", "chromium_user_data_dir": str(tmp_path)})
+    if os.getuid():
+        monkeypatch.setattr(os, "getuid", lambda uid=os.getuid(): uid + 1)
+    assert "another account" in refused("not-allowed", chrome.connect, cfg)
+    thread.join(10)
+    assert got == [b""]
 
 
 def test_an_error_line_carries_no_terminal_codes():

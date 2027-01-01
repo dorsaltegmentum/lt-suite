@@ -5,7 +5,9 @@
 connect() finds the browser as shared/lt_chrome/lt-chrome.cjs does, from the same config keys:
 browser.devtools_url (with browser.devtools_socket) or the DevToolsActivePort file in the
 profile folder of browser.chromium. It talks to loopback addresses only. One connection is one
-WebSocket, and Chrome asks the user once to allow it.
+WebSocket, and Chrome asks the user once to allow it. Chromium leaves DevToolsActivePort behind
+when it quits, and then any account on the machine can take the port. On Linux connect() refuses a
+port that another account answers; macOS and Windows do not show that here, so it is not checked.
 
 Every command goes through Chrome._post(), which sends only the methods in METHODS. That list
 has no click, key, network, storage or cookie method (safety rule 7). Scripts run with a user
@@ -324,6 +326,26 @@ class _WebSocket:
 
 # --------------------------------------------------------------------------- the browser
 
+def _stranger(sock: socket.socket) -> int | None:
+    """The uid of another account at the far end of a loopback TCP connection; None when it is this
+    account or root, or when the system does not say. Only Linux says: the accepted socket of the
+    peer stands in /proc/net with the uid of the process that accepted it."""
+    if sock.family == getattr(socket, "AF_UNIX", None):
+        return None  # _socket_unsafe() has checked the owner
+    here, there = sock.getsockname()[1], sock.getpeername()[1]
+    for table in ("tcp", "tcp6"):
+        try:
+            rows = Path("/proc/net", table).read_text(encoding="utf-8").splitlines()[1:]
+        except OSError:
+            continue
+        for row in rows:
+            local, remote, state, uid = (row.split()[i] for i in (1, 2, 3, 7))
+            if (state == "01" and int(local.rpartition(":")[2], 16) == there
+                    and int(remote.rpartition(":")[2], 16) == here and int(uid) not in (os.getuid(), 0)):
+                return int(uid)
+    return None
+
+
 def connect(cfg, timeout: float = 90) -> "Chrome":
     """Connect to the configured browser. Waits up to ``timeout`` s for the user's Allow click."""
     _check_adapter(cfg)
@@ -334,7 +356,12 @@ def connect(cfg, timeout: float = 90) -> "Chrome":
         raise BrowserError("no-browser", f"cannot reach the browser on {host} ({exc.strerror or 'no answer'}); "
                                          f"start it and turn on remote debugging at {REMOTE}") from None
     try:
-        return Chrome(_WebSocket(sock, host, path, timeout))
+        ws = _WebSocket(sock, host, path, timeout)
+        uid = _stranger(sock)
+        if uid is not None:
+            raise BrowserError("not-allowed", f"another account (uid {uid}) answers on {host}, so nothing was sent to "
+                                              "it; start your browser again, then retry")
+        return Chrome(ws)
     except OSError:
         sock.close()
         raise _closed() from None
