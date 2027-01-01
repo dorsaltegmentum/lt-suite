@@ -72,29 +72,30 @@
   const RETRY_MAX = 40;
   const WATCH_MS = 1000;
   const words = (list, flags) => new RegExp('\\b(?:' + list + ')\\b', flags);
-  const STRONG = '(?:re-?)?submit|commit|finali[sz]e';
+  const STRONG = '(?:re-?)?submit(?:s|ting)?|commit(?:s|ting)?|finali[sz](?:es?|ing)';
   const NOUNS = '|checkpoint|final\\s+answers?';
-  const VERBS = STRONG + '|finish|complete|(?:hand|turn)[\\s-]*(?:it[\\s-]*)?in|' +
-    'lock[\\s-]+(?:in|(?:(?:my|your|the|all)\\s+)?answers?)|' +
-    '(?:end|close)\\s+(?:(?:the|this|my|your)\\s+)?attempt|end\\s+(?:(?:the|this|my|your)\\s+)?(?:module|test|quiz|exam|run)';
+  const THE = '\\s+(?:(?:the|this|all|my|your)\\s+)?';
+  const VERBS = STRONG + '|finish|complete|(?:hand|turn)[\\s-]*(?:it[\\s-]*)?in|lock[\\s-]+in|lock' + THE + 'answers?|' +
+    '(?:end|close)' + THE + 'attempt|end' + THE + '(?:module|test|quiz|exam|run)';
   const NAMED = words(STRONG + NOUNS, 'i');
-  const LEADING = new RegExp('^\\W*(?:' + STRONG + NOUNS + ')\\b', 'i');
   const VERB = words(VERBS + NOUNS, 'i');
   const VERB_ALL = words(VERBS, 'gi');
-  const FORM_ALL = words(VERBS + NOUNS + '|(?:re-?)?submi(?:ts|tted|tting|ssions?)|commit(?:s|ted|ting)|' +
-    'finish(?:e[sd]|ing)|finali[sz](?:e[sd]|ing)|complet(?:e[sd]|ing)', 'gi');
-  /* Words that leave a command a command: "Yes, submit my answers now". */
+  const FORM_ALL = words(VERBS + NOUNS + '|(?:re-?)?submi(?:tted|ssions?)|committed|finish(?:e[sd]|ing)|finali[sz]ed|' +
+    'complet(?:e[sd]|ing)', 'gi');
   const OBJECTS = 'page|section|step|module|test|quiz|exam|run|task|activity|lesson|course|session|attempt|' +
-    'assessment|assignment|form|answers?|responses?|work|team|group|individual';
-  const FILLER = words(OBJECTS + '|yes|ok|okay|please|now|later|i|am|have|we|ready|to|click|tap|press|here|save|and|then|or|' +
-    'my|our|your|the|this|these|all|it|as|final|for|mark|marking|grading|review|confirm|continue|next|exit|close|' +
-    'proceed|send|go|done|check|checkpoint|btn|button|link|icon', 'gi');
+    'assessment|assignment|form|answers?|responses?|work|coursework|team|group|individual';
+  /* Words that leave a command a command: "Yes, submit my answers now". */
+  const FILL = OBJECTS + "|yes|ok|okay|please|now|later|i|m|am|are|you|have|we|ready|to|click|tap|press|here|save|and|then|or|" +
+    'my|our|your|the|this|these|all|it|as|up|final|for|mark|marking|grading|review|confirm|continue|next|exit|close|' +
+    'proceed|send|go|done|check|checkpoint|btn|button|link|icon';
+  const FILLER = words(FILL, 'gi');
+  /* "Step 2: submit your report": a commit verb with nothing but filler before it. */
+  const LEADING = new RegExp('^(?:[\\W\\d]|\\b(?:' + FILL + ')\\b)*\\b(' + STRONG + ')\\b', 'i');
   /* "Page 3 complete" reports a state. A lone "Complete" is an answer option or a menu badge. */
-  const STATE = new RegExp('^\\W*(?:' + OBJECTS + ')\\b.*\\b(?:completed?|finished)[\\W\\d]*$', 'i');
+  const STATE = new RegExp('^\\W*(?:' + OBJECTS + ')\\b[\\W\\d]*(?:completed?|finished)[\\W\\d]*$', 'i');
   const LONE = /^\W*(?:complete|finish)(?:e?d)?[\W\d]*$/i;
   /* A neutral control of its own: the text around it is not its label. */
   const NEUTRAL = /^\W*(?:save|next|continue|previous|back|exit|close|cancel|review|ok|yes|no)\b/i;
-  const LABEL_MAX = 80;
   const CHECK = /^\s*check\s+answer\s*$/i;
   const ACTION_EVENTS = ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click', 'auxclick',
     'dblclick', 'touchstart', 'touchend', 'keydown', 'keypress', 'keyup'];
@@ -196,7 +197,7 @@
    * addEventListener leaves none. */
   function kindOf(el) {
     const tag = tagOf(el), role = roleOf(el);
-    if (tag === 'LABEL' || /^(radio|option)$/.test(role)) return 'choice';
+    if ((tag === 'LABEL' && role !== 'button') || /^(radio|option)$/.test(role)) return 'choice';
     if (tag === 'BUTTON' || role === 'button' || (tag === 'INPUT' &&
         /^(submit|button|image|reset)$/i.test(String(attr(el, 'type') || el.type || '')))) return 'button';
     if (tag === 'A' || tag === 'SUMMARY' || /^(link|menuitem|tab|checkbox|switch)$/.test(role) ||
@@ -206,14 +207,14 @@
     return 'text';
   }
   /* Fullwidth letters, soft hyphens and zero-width characters read as plain letters, and
-   * submitAnswer and submit_answer as two words. */
+   * submitAnswer and submit_answer as two words. A glyph without a letter or digit is no label. */
   const plain = v => v.normalize('NFKC').replace(/[\u00ad\u200b-\u200f\u2060\ufeff]/g, '')
     .replace(/([a-z])(?=[A-Z\d])/g, '$1 ').replace(/[\s_]+/g, ' ').trim();
   function labelsOf(el, button, text) {
     const ids = String(attr(el, 'aria-labelledby') || '').split(/\s+/).filter(Boolean);
     const byId = ids.map(id => (G.document.getElementById(id) || {}).textContent || '').join(' ');
     return [text, attr(el, 'aria-label'), byId, el.title, attr(el, 'title'), attr(el, 'alt'),
-      ...(button ? [el.value, attr(el, 'value')] : [])].filter(v => typeof v === 'string').map(plain).filter(Boolean);
+      ...(button ? [el.value, attr(el, 'value')] : [])].filter(v => typeof v === 'string').map(plain).filter(v => /[\p{L}\d]/u.test(v));
   }
   /* The commit word of a label that holds nothing but commit words and filler, or null. */
   function command(s, forms) {
@@ -234,7 +235,7 @@
   function handlerWord(el, bind) {
     const code = [...bind.matchAll(/\bclick['"]?\s*:\s*([^,}]*)/g)].map(m => m[1]).concat(String(attr(el, 'onclick') || ''));
     for (const c of code) {
-      for (const m of c.matchAll(/([\w$]+)\s*(?=\(|\.(?:bind|call|apply)\b|$)/g)) {
+      for (const m of c.matchAll(/(?<![\w$])([\w$]+)\s*(?=\(|\.(?:bind|call|apply)\b|$)/g)) {
         const w = command(plain(m[1]), VERB_ALL);
         if (w) return w;
       }
@@ -251,15 +252,13 @@
       (/^(INPUT|TEXTAREA|SELECT|OPTION)$/.test(tagOf(el)) && kindOf(el) !== 'button');
   };
   /* True for a label that reports a state or names an option: "Page 3 complete", a lone
-   * "Complete" as an answer, as plain text or as the badge of a menu entry, and a lone
-   * "Completed" as a menu entry. */
+   * "Complete" as an answer or as plain text, and a lone "Completed" as a menu entry. */
   function isState(el, kind, s, path) {
-    if (STATE.test(s) && !NAMED.test(s)) return true;
+    if (STATE.test(s)) return true;
     if (!LONE.test(s)) return false;
-    if (kind === 'choice' || isAnswer(el)) return true;
-    const nav = n => tagOf(n) === 'A' || /^(link|menuitem|tab)$/.test(roleOf(n));
-    if (kind !== 'text') return nav(el) && /d[\W\d]*$/i.test(s);
-    return /^\W*complete\W*$/i.test(s) || path.some(n => nav(n) || kindOf(n) === 'choice');
+    if (isAnswer(el)) return true;
+    if (kind === 'text') return /complete/i.test(s) || path.some(n => kindOf(n) === 'choice');
+    return kind === 'choice' || (/d[\W\d]*$/i.test(s) && (tagOf(el) === 'A' || /^(link|menuitem|tab)$/.test(roleOf(el))));
   }
   /* The reason an event target is a commit control, or null. Every element from the target up
    * is inspected, so a neutral nested control never hides a commit ancestor. */
@@ -270,7 +269,10 @@
       if (typeof el.getAttribute === 'function' || el.tagName) path.push(el);
     }
     const typing = path.some(isEditable);
-    let inner = false, long = false, check = false;
+    /* closed: the click sits on a widget of its own, so no panel further up names it.
+     * neutral: on plain text such as "Next", so no plain text further up names it.
+     * long: past 2,000 characters the text of a panel is no label; its attributes still are. */
+    let closed = false, neutral = false, long = false, check = false;
     for (let i = 0; i < path.length; i++) {
       const el = path[i], kind = kindOf(el), button = kind === 'button';
       const bind = String(attr(el, 'data-bind') || '');
@@ -278,30 +280,32 @@
       if (typeof el.onclick === 'function' && (st.originals.has(el.onclick) ||
           MUTATORS.includes(String(el.onclick.name || '').replace(/^(bound )+/, '')))) return 'onclick:mutator';
       const group = kind === 'area' || kind === 'text';
-      /* Text only grows on the way up: past 2,000 characters no ancestor is a label. */
-      const read = button || (!typing && !long && !(inner && group));
-      let text = read ? String(el.textContent || '') : '';
-      if (!button && text.length > 2000) { long = true; text = ''; }
+      const read = button || !(typing || (group && closed) || (kind === 'text' && neutral));
+      let text = read && !(group && long) ? String(el.textContent || '') : '';
+      if (group && text.trim().length > 2000) { long = true; text = ''; }
       let labels = read ? labelsOf(el, button, text) : [];
-      const bare = read && !long && !labels.length && kind !== 'text' && kind !== 'choice';
+      const bare = read && !(group && long) && !labels.length && kind !== 'text' && kind !== 'choice';
       if (bare && typeof el.querySelectorAll === 'function') {
-        labels = [...el.querySelectorAll('[alt],[aria-label],[title]')].flatMap(n => labelsOf(n, false, ''));
+        /* More icons than this make a panel, and each icon is judged when it is pressed. */
+        labels = [...el.querySelectorAll('[alt],[aria-label],[title]')].slice(0, 50).flatMap(n => labelsOf(n, false, ''));
       }
       /* Check Answer has its own token rule, and its handler may be named submitAnswer. */
       check = check || labels.some(s => CHECK.test(s));
       let word = !check && handlerWord(el, bind);
       for (const s of word ? [] : labels) {
         if (button) word = (s.match(VERB) || [])[0] || command(s, FORM_ALL);
-        else if (s.length <= LABEL_MAX && !isState(el, kind, s, path.slice(i + 1))) {
+        else if (!isState(el, kind, s, path)) {
           const press = kind === 'control' || kind === 'area';
-          const lead = press && s.match(LEADING);
-          word = command(s, press ? FORM_ALL : VERB_ALL) || (lead && !isAnswer(el) && lead[0]);
+          /* A panel may open with "Submit your reflection ..."; 80 characters are still a label. */
+          const lead = (kind === 'control' || (kind === 'area' && s.length <= 80)) && !isAnswer(el) && s.match(LEADING);
+          word = command(s, press ? FORM_ALL : VERB_ALL) || (lead && lead[1]);
         }
         if (word) break;
       }
       if (bare && !labels.length) word = word || namelessWord(el);
       if (word) return 'label:' + word.trim().toLowerCase().replace(/\s+/g, ' ');
-      inner = inner || labels.some(s => NEUTRAL.test(s) || (kind !== 'text' && /\p{L}/u.test(s)));
+      closed = closed || (kind !== 'text' && !tagOf(el).includes('-') && labels.length > 0);
+      neutral = neutral || labels.some(s => NEUTRAL.test(s));
     }
     return null;
   }
@@ -350,25 +354,22 @@
     else { for (let i = 0; i < nodes.length; i++) nodes.push(...(nodes[i].children || [])); }
     return nodes.some(node => !!commitReason(node));
   }
-  function onAction(ev) {
-    if (!ev || !ev.target) return;
-    if (/^key/.test(String(ev.type))) {
-      if (!ACTION_KEYS[ev.key] && !ACTION_KEYS[ev.code]) return;
-    }
-    let why = null;
+  function blockReason(ev) {
     /* Inside an open shadow root the event's own target is only the host. */
     const target = (typeof ev.composedPath === 'function' && ev.composedPath()[0]) || ev.target;
-    try { why = commitReason(target); } catch (e) { why = 'unreadable-control'; }
-    if (!why && ev.type === 'click' && ev.isTrusted !== true) {
-      const button = checkButton(target);
-      if (button) {
-        const token = st.token, raw = contextPanel(button), painted = paintedPage();
-        st.token = null;
-        if (token && status().ok && token.policy === st.active && now() < token.until && painted &&
-            painted.idx === token.page && panelKey(raw) === token.key && checkable(raw)) return;
-        why = 'check-answer-token';
-      }
-    }
+    const why = commitReason(target);
+    const button = !why && ev.type === 'click' && ev.isTrusted !== true && checkButton(target);
+    if (!button) return why;
+    const token = st.token, raw = contextPanel(button), painted = paintedPage();
+    st.token = null;
+    return token && status().ok && token.policy === st.active && now() < token.until && painted &&
+      painted.idx === token.page && panelKey(raw) === token.key && checkable(raw) ? null : 'check-answer-token';
+  }
+  function onAction(ev) {
+    if (!ev || !ev.target) return;
+    if (/^key/.test(String(ev.type)) && !ACTION_KEYS[ev.key] && !ACTION_KEYS[ev.code]) return;
+    let why;
+    try { why = blockReason(ev); } catch (e) { why = 'unreadable-control'; }
     if (!why) return;
     trip('event:' + ev.type + ':' + why);
     cancel(ev);

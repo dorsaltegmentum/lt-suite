@@ -184,6 +184,7 @@ test('rx-guard: a commit word in the surrounding panel, link or dialog does not 
   assert.ok(inside('div', { text: 'Next Submit', attrs: { class: 'btn-group' } }, 'button', 'Next'));
   assert.ok(inside('div', { text: 'Next Submit' }, 'div', 'Next'));
   assert.ok(inside('div', { text: 'Check Answer Save', attrs: { 'data-bind': 'click: submitAnswer' } }, 'button', 'Check Answer'));
+  assert.ok(inside('div', { text: 'Submit your labels: Liver Kidney', attrs: { 'data-bind': 'event: {drop: x}' } }, 'div', 'Liver', { tabindex: '0', draggable: 'true' }));
   assert.ok(inside('div', { text: 'Submit Glossary', attrs: { 'data-bind': 'event: {focusin: x}' } }, 'a', 'Glossary'));
   assert.ok(inside('label', { text: 'Finish' }, 'span', 'Finish'));
   assert.ok(inside('div', { text: 'Submit', attrs: { contenteditable: 'true' } }, 'p', 'Submit'));
@@ -197,4 +198,69 @@ test('rx-guard: Knockout answer data marks an option whatever its markup', () =>
   env.ctx.ko.contextFor = el => options.includes(el) ? { $data: data } : original(el);
   assert.ok(options.every(el => pressAll(env, el)));
   assert.equal(G.trips(), 0);
+});
+
+test('rx-guard: commit wordings blocked on a link, a menu entry and a click-bound element', () => {
+  const { env } = setup();
+  const passed = [];
+  const texts = ['Are you ready to submit?', "I'm finished", 'Finish up', 'Complete coursework', 'Step 2 Submit your report',
+    '3. Submit report', 'Save and submit report', 'Section 1: mark as complete', 'Submit (3 of 3)', 'Submitting to tutor',
+    'Submit report. ' + 'This sends the work of the whole group to the tutor. '.repeat(3)];
+  for (const text of texts) {
+    for (const [tag, attrs] of [['a', { href: '#' }], ['li', { role: 'menuitem' }], ['div', { 'data-bind': 'click: go' }]]) {
+      if (text.length > 80 && tag === 'div') continue;
+      if (pressAll(env, env.el(tag, { text, attrs }))) passed.push(tag + ' ' + text);
+    }
+  }
+  assert.deepEqual(passed, []);
+});
+
+test('rx-guard: commit wordings blocked on a button: contractions and verb forms in a tooltip', () => {
+  const { reaches } = setup();
+  assert.equal(reaches('button', { text: "I'm finished" }), false);
+  assert.equal(reaches('button', { text: '\u2713', attrs: { title: 'Submitting your report cannot be undone' } }), false);
+  assert.equal(reaches('button', { text: '\u2713', attrs: { title: 'Submits your report to the tutor' } }), false);
+  assert.equal(reaches('label', { text: 'Finish', attrs: { role: 'button' } }), false);
+});
+
+test('rx-guard: an icon button whose only text is a glyph is named by its id', () => {
+  const { reaches } = setup();
+  for (const text of ['\ue013', '\u2713', '\u2192']) assert.equal(reaches('button', { text, attrs: { id: 'submitAnswer' } }), false);
+});
+
+test('rx-guard: a long icon or a neutral part never hides the name of the control around it', () => {
+  for (const [tag, o, part, po] of [
+    ['a', { attrs: { href: '#', 'aria-label': 'Submit' } }, 'svg', { text: '.st0{fill:red}'.repeat(200) }],
+    ['div', { attrs: { 'data-bind': 'click: go', title: 'Submit' } }, 'svg', { text: '.st0{fill:red}'.repeat(200) }],
+    ['div', { text: 'Save and submit', attrs: { 'data-bind': 'click: go' } }, 'span', { text: 'Save and' }],
+    ['lt-button', { text: 'check Submit' }, 'lt-icon', { text: 'check' }]]) {
+    const { env, G } = setup();
+    const outer = env.el(tag, o);
+    assert.equal(pressAll(env, env.el(part, Object.assign({ parent: outer }, po))), false, tag);
+    assert.ok(G.trips() > 0);
+  }
+});
+
+test('rx-guard: clinical names that start with checkpoint or final answer pass on a link', () => {
+  const { env, G } = setup();
+  for (const text of ['Checkpoint inhibitors', 'Final answer: B']) assert.ok(pressAll(env, env.el('a', { text, attrs: { href: '#' } })), text);
+  assert.equal(G.trips(), 0);
+});
+
+test('rx-guard: a click the guard fails to judge is blocked', () => {
+  const { env, G } = setup();
+  let fired = 0, reads = 0;
+  const b = env.el('button', { on: { click: () => { fired++; } } });
+  Object.defineProperty(b, 'textContent', { get() { if (reads++) throw new Error('gone'); return 'Check Answer'; } });
+  b.click();
+  assert.equal(fired, 0);
+  assert.equal(G.trips(), 1);
+});
+
+test('rx-guard: a handler that holds one long word is read in linear time', () => {
+  const { env } = setup();
+  const word = 'x'.repeat(20000);
+  const t0 = performance.now();
+  for (const attrs of [{ onclick: 'a="' + word + '"' }, { 'data-bind': 'click: ' + word + ' y' }]) assert.ok(pressAll(env, env.el('div', { text: 'Go', attrs })));
+  assert.ok(performance.now() - t0 < 3000);
 });
