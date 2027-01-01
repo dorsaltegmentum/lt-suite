@@ -137,9 +137,8 @@ def _socket_unsafe(path: str) -> str:
         overflow = int(Path("/proc/sys/kernel/overflowuid").read_text(encoding="ascii"))
     except (OSError, ValueError):
         overflow = 65534
-    real = os.path.realpath(path)
     folders: dict[Path, None] = {}
-    for start in (Path(os.path.abspath(path)).parent, Path(os.path.realpath(os.path.dirname(path))), Path(real).parent):
+    for start in (Path(path).parent, Path(os.path.realpath(os.path.dirname(path))), Path(os.path.realpath(path)).parent):
         folders.update(dict.fromkeys((start, *start.parents)))
     for folder in folders:
         try:

@@ -90,8 +90,8 @@ class Visit:
         return receipt
 
     def _source(self, target: str | os.PathLike, args: Mapping[str, Any] | None, render: dict) -> str:
-        """Script text for ``target``. Only bundled scripts are rendered and only files from a
-        private lt-suite folder are read, so no downloaded file reaches the signed-in tab."""
+        """Script text for ``target``. Only bundled scripts are rendered and only files from
+        ltjs.py's private output folder are read, so no downloaded file reaches the signed-in tab."""
         try:
             path, _ = ltjs.resolve_target(str(target))
             if ltjs.cacheable_target(path):
@@ -109,13 +109,9 @@ class Visit:
             raise Stop("refused-script", str(exc)) from None
 
     def _rendered(self, path: Path) -> str:
-        from ltcore import store
-        folder = Path(os.path.realpath(path.parent))
-        data = Path(os.path.realpath(store.Store(self.cfg).data_dir))
-        if path.is_symlink() or (folder != Path(os.path.realpath(ltjs.out_dir_for(self.cfg)))
-                                 and data not in (folder, *folder.parents)):
+        folder = ltjs.private_dir(ltjs.out_dir_for(self.cfg))
+        if path.is_symlink() or os.path.realpath(path.parent) != os.path.realpath(folder):
             raise Stop("refused-script", f"{path} is not in the folder ltjs.py renders into")
-        ltjs.private_dir(folder)
         text = path.read_text(encoding="utf-8")
         if not text.startswith("async () => {\n") or "globalThis.LtGuard.run(" not in text:
             raise Stop("refused-script", f"{path} was not rendered with --form function --no-stub")

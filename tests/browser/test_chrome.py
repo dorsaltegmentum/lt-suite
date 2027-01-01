@@ -366,8 +366,9 @@ def test_navigate_takes_web_addresses_only(c, url):
 
 
 @pytest.mark.parametrize("wait", [0, 1.5])
-def test_script_redirects_before_load_are_followed(c, site, wait):
-    site.pages["/redir"] = "<script>location.replace('/final')</script><p>old</p>"
+@pytest.mark.parametrize("when", ["%s", "addEventListener('DOMContentLoaded', () => %s)"])
+def test_script_redirects_before_load_are_followed(c, site, wait, when):
+    site.pages["/redir"] = "<script>" + when % "location.replace('/final')" + "</script><p>old</p>"
     site.pages["/final"] = (wait, "<title>final</title>")
     start = time.monotonic()
     assert c.navigate(site.url + "/redir") == site.url + "/final"
