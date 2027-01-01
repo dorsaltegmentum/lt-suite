@@ -366,7 +366,6 @@
   "skills/mechanistic-diagram/engine/core.py",
   "skills/mechanistic-diagram/engine/decor.py",
   "skills/mechanistic-diagram/engine/diffviz.py",
-  "skills/mechanistic-diagram/engine/draft.py",
   "skills/mechanistic-diagram/engine/drawio.py",
   "skills/mechanistic-diagram/engine/finalize.py",
   "skills/mechanistic-diagram/engine/floor.json",

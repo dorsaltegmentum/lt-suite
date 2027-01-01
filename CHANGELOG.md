@@ -13,7 +13,6 @@ Versions follow [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html)
 ### Added
 
 - Add `lt-module-answer/scripts/draft.py`: `brief` prints a module's questions, options and limits, and `build` writes a validated `answers.json`.
-- Add `mechanistic-diagram/engine/draft.py`, which expands a short text spec into a diagram case, with three starting patterns (cascade, comparison, timeline).
 - Add a layout score to the diagram engine: crossings, bends, length, label overlaps, alignment and balance.
 - Add label warnings to a diagram build: vague verbs, filler words, repeated labels and crowded stages.
 
