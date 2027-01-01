@@ -81,7 +81,7 @@ def scan(directory: Path, triggers: list[dict] | None = None, *,
     stamp_regexes(stamp_property)  # Validate even when the graph has no pages.
     findings = []
     for path in markdown_paths(directory):
-        text = path.read_text(encoding="utf-8-sig")
+        text = path.read_text(encoding="utf-8").removeprefix("\ufeff")
         module_id = parse_stamp(text, stamp_property)
         if module_id:
             findings.append({"path": str(path), "page": page_name_of(path, text),

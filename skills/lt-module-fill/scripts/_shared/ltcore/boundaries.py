@@ -232,7 +232,7 @@ def boundary_map(module: dict) -> dict:
                                        "detail": f"{it['type']} is single-attempt, the capture "
                                                  f"reads it read_only and answered, {where}: "
                                                  f"already submitted"})
-            elif it.get("attempts") == "single" or it["item_id"] in declared_single:
+            elif it.get("attempts") != "multi" or it["item_id"] in declared_single:
                 why = ("" if not submitted_single(it) else
                        ". The response appears submitted; checkpoint and run-lock evidence remain absent" if cause is None else
                        f". The capture reads it submitted and {lowered}, but page {idx} does "

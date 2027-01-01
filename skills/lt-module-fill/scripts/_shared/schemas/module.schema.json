@@ -138,7 +138,7 @@
      "items": {
       "type": "string"
      },
-     "description": "item_id values where content.singleAttempt === true."
+     "description": "item_id values where content.singleAttempt is not literally false."
     },
     "run_level_commit": {
      "type": "object",
@@ -625,7 +625,7 @@
       "single",
       "multi"
      ],
-     "description": "single \u21d4 content.singleAttempt === true. A commit boundary."
+     "description": "multi \u21d4 content.singleAttempt === false. Anything else, absent included, is single: a commit boundary."
     },
     "assessment_type": {
      "type": "string",
@@ -865,7 +865,7 @@
     },
     "capture_note": {
      "type": "string",
-     "description": "Required when type is 'unmapped'."
+     "description": "Required when type is 'unmapped'. Also set when content.singleAttempt is not a boolean."
     },
     "read_only": {
      "type": [

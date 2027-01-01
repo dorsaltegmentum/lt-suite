@@ -11,7 +11,7 @@ forbidden routes, adds ``guard_trips`` to the receipt and turns a throw into a r
 Forms:
   expression  ``await (async () => {...})();`` for tools that evaluate text (Claude in Chrome
               ``javascript_tool``, the DevTools console). It ends in a top-level await.
-  function    ``async () => {...}`` for tools that call a function (chrome-devtools-mcp
+  function    ``async () => {...}`` for tools that call a function (lt-chrome
               ``evaluate_script`` with ``sourcePath``, Playwright MCP ``browser_evaluate``).
   --stub      gzip base64 carries a parameterized body verified before execution through new Function.
   --cache     load compressed code from origin storage and request payload on misses.
@@ -34,7 +34,7 @@ CLI:
             [--plan plan.json] [--net|--no-net] [--out-dir D] [--config F] [--data-dir D]
             [--with-guard] [--brief]
     python3 ltjs.py adapter <host>
-    python3 ltjs.py check-url [--plan plan.json] [--from <current tab URL>] [--config F] <url>
+    python3 ltjs.py check-url [--plan plan.json] --from <current tab URL> [--config F] <url>
     python3 ltjs.py check-upload [--config F] [--data-dir D] <path>
 
 render prints {"path", "sha256", "form", "bytes", ...}; --with-guard adds the guard's own
@@ -44,11 +44,11 @@ model_answer.js while model_answer.read is false. check-url 0 allowed, 1 forbidd
 (also forbids). check-upload 0 allowed, 1 refused, 2 error.
 
 check-url maps URL page numbers to flow positions through the plan's own map (route numbers
-count content pages only, and a Background page at /run/background has none). With --from it
-also refuses a move that would pass a checkpoint page or the stop on the way, in either
+count content pages only, and a Background page at /run/background has none). It also refuses
+a move from the --from URL that would pass a checkpoint page or the stop on the way, in either
 direction. A plan from a capture without route_source, or a plan without the route_source
 key (built before measured routes), maps no route: every page URL fails with
-recapture-needed. Two pages on one route make it a bad plan.
+recapture-needed. Two pages on one route, or no stop_before_page key, make it a bad plan.
 
 Rendered files go to a folder only this user can open: --out-dir, else browser.js_tmp_dir,
 else ``<OS temp>/lt-suite-js-<uid>`` (``lt-suite-js`` where there are no uids). The folder
@@ -65,7 +65,6 @@ if __name__ == "__main__" and not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import argparse  # noqa: E402
-import hashlib  # noqa: E402
 import json  # noqa: E402
 import os  # noqa: E402
 import re  # noqa: E402
@@ -76,7 +75,7 @@ from urllib.parse import parse_qs, urlsplit  # noqa: E402
 
 from ltcore import __version__  # noqa: E402
 
-if TYPE_CHECKING:  # config, store, gzip and the like load on first use, so start-up stays short
+if TYPE_CHECKING:  # config, store, hashlib, gzip and the like load on first use, so start-up stays short
     from ltcore import config as config_mod
 
 NEEDS = ["browser/lt_guard.js", "browser/lt_net.js", "browser/guard.js", "browser/cache_status.js"]
@@ -144,13 +143,13 @@ LEGACY_PLAN = (
 
 
 # One host's verb mapping, printed by ``adapter <host>`` so an agent reads only its own.
-_LT_CHROME = """lt-chrome (chrome-devtools-mcp 1.12.0)
+_LT_CHROME = """lt-chrome
 tab: list_pages, then select_page on the existing Lt tab. Never new_page for Lt.
 navigate: navigate_page type="url" handleBeforeUnload="dismiss". Never pass initScript. Tab did not move: a save is pending; stop and run the fresh-load verify.
 eval_file: evaluate_script with sourcePath=<path>, format="function". Render with --form function --no-stub.
 upload: page JavaScript through eval_file.
 screenshot: take_screenshot filePath=<file>.
-Local files must sit in the server's roots or its os.tmpdir(). Never add --experimentalVision or an input tool."""
+Both paths must be absolute. Never add an input tool."""
 _INLINE = """Inline protocol (render --cache sends a loader; the page cache or body server holds the code):
 1. Render with --cache, run the file's exact text, read the receipt.
 2. On need:"payload", render again with --stub instead of --cache; keep form, arguments, plan and net flags. For a large payload add --chunk-bytes 20000, run each chunk in order, and compare its {i,len,sha16} receipt with the printed one. Stop on any mismatch and render a fresh set.
@@ -599,7 +598,9 @@ def policy_from_plan(plan: Mapping[str, Any] | None, origin: str | None = None,
     for k in ("course_id", "run_id"):
         v = plan.get(k, lesson.get(k))
         pol[k] = None if v is None else _int(v, k)
-    sb = plan.get("stop_before_page")
+    if "stop_before_page" not in plan:  # null says no stop was found; no key says nobody looked
+        raise PlanError("the plan has no stop_before_page key, so its checkpoints are unmapped. Rebuild the plan.")
+    sb = plan["stop_before_page"]
     pol["stop_before_page"] = None if sb is None else _int(sb, "stop_before_page", minimum=1)
 
     never = plan.get("never_navigated")
@@ -808,6 +809,7 @@ def check_upload(path: str | os.PathLike, data_dir: str | os.PathLike, *,
     if mime is None:
         res["reason"] = "not a PNG or JPEG file (magic bytes)"
         return EXIT_REFUSED, res, None
+    import hashlib
     res.update({"ok": True, "reason": "ok", "bytes": len(data), "type": mime,
                 "sha256": hashlib.sha256(data).hexdigest()})
     return EXIT_OK, res, data
@@ -910,6 +912,7 @@ def _payload(inner: str, compress: bool = True) -> tuple[str, str]:
     """Encode rendered bytes without changing their contents before the integrity check."""
     import base64
     import gzip
+    import hashlib
     raw = inner.encode("utf-8")
     packed = gzip.compress(raw, compresslevel=9, mtime=0) if compress else raw
     return base64.b64encode(packed).decode("ascii"), hashlib.sha256(raw).hexdigest()
@@ -1066,6 +1069,7 @@ def _form_text(fn: str, form: str) -> str:
 
 def chunk_text(payload: str, want: str, i: int, form: str) -> str:
     """Append one verified chunk in order and return its measured transfer receipt."""
+    import hashlib
     digest = hashlib.sha256(payload.encode("ascii")).hexdigest()
     fn = "\n".join([
         "async () => {",
@@ -1170,6 +1174,7 @@ def render_fill_call(target: str, *, args: Mapping[str, Any], **options) -> dict
 
 def _write(out_dir: Path, name: str, text: str) -> tuple[Path, str]:
     """Write a new file ``<name>-<sha8>-<random8>.js`` with mode 0600; never follow or reuse."""
+    import hashlib
     import secrets
     data = text.encode("utf-8")
     digest = hashlib.sha256(data).hexdigest()
@@ -1250,6 +1255,7 @@ def publish(directory: Path, b64: str, want: str) -> Path:
 
 def status_expect(names: list[str], *, form: str, cfg: "config_mod.Config | None") -> dict[str, str]:
     """{name: body sha256} for cache_status: what each name's loader in ``form`` asks for."""
+    import hashlib
     out: dict[str, str] = {}
     for n in names:
         if n == "model_answer" and cfg is not None and cfg.get("model_answer.read", True) is False:
@@ -1468,7 +1474,7 @@ def main(argv: list[str] | None = None) -> int:
     c = sub.add_parser("check-url", help="may the agent navigate to this URL?")
     c.add_argument("url")
     c.add_argument("--plan", help="fill plan (without one every page URL is forbidden)")
-    c.add_argument("--from", dest="from_url", metavar="URL",
+    c.add_argument("--from", dest="from_url", metavar="URL", required=True,
                    help="the tab's current URL; refuses a move past a checkpoint page or the stop")
     c.add_argument("--config", help="config file")
 

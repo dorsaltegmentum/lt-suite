@@ -50,17 +50,17 @@
   {
    "path": "scripts/_shared/ltcore/__init__.py",
    "source": "shared/ltcore/__init__.py",
-   "sha256": "b513f7094c3d287b124445c41b882041de7fe8abe2002f5dd376e5dfd41f2ea4"
+   "sha256": "cb7c5d04a22245ecfe1044e6d9727467fdb37a9c19ef41a017faf19330fdc8fe"
   },
   {
    "path": "scripts/_shared/ltcore/approvals.py",
    "source": "shared/ltcore/approvals.py",
-   "sha256": "28cd1db8dfb7c20e9979331f2b86937f3a70f75bc74cee0fecd9f82d70637288"
+   "sha256": "eb3078f2befb8eabe89ce94b723b09745c72b94b7bfb4a368205f5db01c801e0"
   },
   {
    "path": "scripts/_shared/ltcore/boundaries.py",
    "source": "shared/ltcore/boundaries.py",
-   "sha256": "868f28a0992b4b202f299b421338bf2a6aedc792925aee900c2ad5b73779a98e"
+   "sha256": "96506792942d4dc56ee5b38a9353da99c1eef3b1499e46eaf1347f323224d1b9"
   },
   {
    "path": "scripts/_shared/ltcore/check_answer.py",
@@ -75,12 +75,12 @@
   {
    "path": "scripts/_shared/ltcore/config.py",
    "source": "shared/ltcore/config.py",
-   "sha256": "179ce1b3a76de60f065df12e9920e8adea4d4674241acd78cd7aec53b5cfb7ae"
+   "sha256": "5ea46a5544b049947ad9b3d3bbc6a1863428861d2743f947aeb27d75e11ce2ca"
   },
   {
    "path": "scripts/_shared/ltcore/digest.py",
    "source": "shared/ltcore/digest.py",
-   "sha256": "5dc42192eba67c0c84680b3924e6512b941d9dfea0158ef26d532fb3aa04cbae"
+   "sha256": "9464091e40c85da6ecaa460dafcad111452c18f85743a029672925bec36ad41a"
   },
   {
    "path": "scripts/_shared/ltcore/fonts.py",
@@ -105,7 +105,7 @@
   {
    "path": "scripts/_shared/ltcore/quarantine.py",
    "source": "shared/ltcore/quarantine.py",
-   "sha256": "3ea5143d382be9777b418927b6297e8c5fcbffee3d765058f1d489d379219834"
+   "sha256": "a45a5132283c606b5741ca1b7d142c0ec746dd8c9a064595aa34956e30347c0f"
   },
   {
    "path": "scripts/_shared/ltcore/raster.py",
@@ -155,7 +155,7 @@
   {
    "path": "scripts/_shared/ltcore/validate.py",
    "source": "shared/ltcore/validate.py",
-   "sha256": "e470265c0d7031bac80dec698b8d4df515649f6e11e3f8146a4b664ce4a9ef37"
+   "sha256": "f7e3fc96fece65b78d18bacee5661b65ed61866a35699c85be643527aee3d0ff"
   },
   {
    "path": "scripts/_shared/palettes/ATTRIBUTION.md",
@@ -195,7 +195,7 @@
   {
    "path": "scripts/_shared/schemas/config.schema.json",
    "source": "shared/schemas/config.schema.json",
-   "sha256": "83f8aa3fd7a9a775467de6b18d1d3d238a84a8a0dbde2cd5911e01c70d735e46"
+   "sha256": "ec0d02aa8d7130f859bde5f7f4ec2eeb64b25b0b621062a7cd50d356acb5ef76"
   },
   {
    "path": "scripts/_shared/schemas/fill-notes.schema.json",
@@ -210,7 +210,7 @@
   {
    "path": "scripts/_shared/schemas/module.schema.json",
    "source": "shared/schemas/module.schema.json",
-   "sha256": "742e609e0cd5aac8bf3c110f1c500e5d5b4540635629577a29feb2e46456d255"
+   "sha256": "5da188e75238969485fed2cd540b54c0f24ff63d057a3f4154cf0dc1395faf66"
   },
   {
    "path": "scripts/_shared/schemas/page-kinds.schema.json",

@@ -31,8 +31,11 @@
  *    as `locked`. `deferred` counts as unlocked, so no script body runs until all four lock.
  *  - Capture-phase listeners on window cancel pointer, mouse, touch and click events, and
  *    Enter or Space key events, aimed at a control whose label reads like a commit (submit,
- *    commit, finish, finalise, hand in, complete, checkpoint, final answer) or whose Knockout
- *    binding names a commit mutator. They stop handlers Lt bound before the guard ran.
+ *    commit, finish, finalise, hand in, complete, checkpoint, final answer, end attempt) or
+ *    whose handler names one. They stop handlers Lt bound before the guard ran. A button is
+ *    blocked when a commit verb stands anywhere in its name. Any other element is blocked when
+ *    its whole text is a commit command ("Submit my answers"), so an answer option, a question
+ *    or a menu entry that only mentions a commit word keeps working.
  *  - window.confirm answers No (returns false) and counts a trip.
  *  - A Navigation API `navigate` listener cancels navigation to /run/complete, checkpoint
  *    routes, preview URLs, report pages, checkpoint pages, flow pages at or past
@@ -69,8 +72,31 @@
   const RETRY_MS = 250;
   const RETRY_MAX = 40;
   const WATCH_MS = 1000;
-  const COMMIT_LABEL = new RegExp('\\b((?:re-?)?submit(?:s|ted|ting)?|commit(?:s|ted|ting)?|finish(?:e[sd]|ing)?|' +
-    'finali[sz](?:e[sd]?|ing)|(?:hand|turn)[\\s-]*(?:it[\\s-]*)?in|completed?|checkpoint|final\\s+answer)\\b', 'i');
+  const words = (list, flags) => new RegExp('\\b(?:' + list + ')\\b', flags);
+  const STRONG = '(?:re-?)?submit|commit|finali[sz]e';
+  const NOUNS = '|checkpoint|final\\s+answers?';
+  const VERBS = STRONG + '|finish|complete|(?:hand|turn)[\\s-]*(?:it[\\s-]*)?in|' +
+    'lock[\\s-]+(?:in|(?:(?:my|your|the|all)\\s+)?answers?)|' +
+    '(?:end|close)\\s+(?:(?:the|this|my|your)\\s+)?attempt|end\\s+(?:(?:the|this|my|your)\\s+)?(?:module|test|quiz|exam|run)';
+  const NAMED = words(STRONG + NOUNS, 'i');
+  const LEADING = new RegExp('^\\W*(?:' + STRONG + NOUNS + ')\\b', 'i');
+  const VERB = words(VERBS + NOUNS, 'i');
+  const VERB_ALL = words(VERBS, 'gi');
+  const FORM_ALL = words(VERBS + NOUNS + '|(?:re-?)?submi(?:ts|tted|tting|ssions?)|commit(?:s|ted|ting)|' +
+    'finish(?:e[sd]|ing)|finali[sz](?:e[sd]|ing)|complet(?:e[sd]|ing)', 'gi');
+  /* Words that leave a command a command: "Yes, submit my answers now". */
+  const OBJECTS = 'page|section|step|module|test|quiz|exam|run|task|activity|lesson|course|session|attempt|' +
+    'assessment|assignment|form|answers?|responses?|work|team|group|individual';
+  const FILLER = words(OBJECTS + '|yes|ok|okay|please|now|later|i|am|have|we|ready|to|click|tap|press|here|save|and|then|or|' +
+    'my|our|your|the|this|these|all|it|as|final|for|mark|marking|grading|review|confirm|continue|next|exit|close|' +
+    'proceed|send|go|done|check|checkpoint|btn|button|link|icon', 'gi');
+  /* "Page 3 complete" reports a state. A lone "Complete" is an answer option or a menu badge. */
+  const STATE = new RegExp('^\\W*(?:' + OBJECTS + ')\\b.*\\b(?:completed?|finished)[\\W\\d]*$', 'i');
+  const LONE = /^\W*(?:complete|finish)(?:e?d)?[\W\d]*$/i;
+  /* A neutral control of its own: the text around it is not its label. */
+  const NEUTRAL = /^\W*(?:save|next|continue|previous|back|exit|close|cancel|review|ok|yes|no)\b/i;
+  const LABEL_MAX = 80;
+  const CHECK = /^\s*check\s+answer\s*$/i;
   const ACTION_EVENTS = ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click', 'auxclick',
     'dblclick', 'touchstart', 'touchend', 'keydown', 'keypress', 'keyup'];
   const ACTION_KEYS = { Enter: 1, NumpadEnter: 1, ' ': 1, Spacebar: 1, Space: 1 };
@@ -165,43 +191,118 @@
   /* ---- pointer, click and key events on commit controls ---- */
   const attr = (el, n) => { try { return typeof el.getAttribute === 'function' ? el.getAttribute(n) : null; } catch (e) { return null; } };
   const tagOf = el => String((el && el.tagName) || '').toUpperCase();
-  function isAction(el) {
-    const tag = tagOf(el);
-    if (tag === 'BUTTON' || tag === 'SUMMARY') return true;
-    if (tag === 'A' && (attr(el, 'href') != null || attr(el, 'role'))) return true;
-    if (tag === 'INPUT') return /^(submit|button|image|reset)$/i.test(String(attr(el, 'type') || el.type || ''));
-    if (/^(button|link|menuitem|tab|checkbox|switch)$/i.test(String(attr(el, 'role') || ''))) return true;
-    if (/\b(click|event)\s*:/.test(String(attr(el, 'data-bind') || ''))) return true;
-    return attr(el, 'onclick') != null || typeof el.onclick === 'function';
+  const roleOf = el => String(attr(el, 'role') || '').toLowerCase();
+  /* button: pressed to act. choice: an answer option. control: another widget. area: takes a
+   * press and can hold other controls. text: no sign of a handler, and a listener bound with
+   * addEventListener leaves none. */
+  function kindOf(el) {
+    const tag = tagOf(el), role = roleOf(el);
+    if (tag === 'LABEL' || /^(radio|option)$/.test(role)) return 'choice';
+    if (tag === 'BUTTON' || role === 'button' || (tag === 'INPUT' &&
+        /^(submit|button|image|reset)$/i.test(String(attr(el, 'type') || el.type || '')))) return 'button';
+    if (tag === 'A' || tag === 'SUMMARY' || /^(link|menuitem|tab|checkbox|switch)$/.test(role) ||
+        /(?:^|[\s_-])(?:btn|button)(?:\s|$)/i.test(String(attr(el, 'class') || ''))) return 'control';
+    if (tag.includes('-') || attr(el, 'tabindex') != null || attr(el, 'onclick') != null || typeof el.onclick === 'function' ||
+        /\b(click|event)['"]?\s*:/.test(String(attr(el, 'data-bind') || ''))) return 'area';
+    return 'text';
   }
-  function labelOf(el) {
-    const parts = [];
-    for (const v of [el.textContent, attr(el, 'aria-label'), el.value, attr(el, 'value'), el.title, attr(el, 'title'), attr(el, 'alt')]) {
-      if (typeof v === 'string' && v) parts.push(v);
+  /* Fullwidth letters, soft hyphens and zero-width characters read as plain letters, and
+   * submitAnswer and submit_answer as two words. */
+  const plain = v => v.normalize('NFKC').replace(/[\u00ad\u200b-\u200f\u2060\ufeff]/g, '')
+    .replace(/([a-z])(?=[A-Z\d])/g, '$1 ').replace(/[\s_]+/g, ' ').trim();
+  function labelsOf(el, button, text) {
+    const ids = String(attr(el, 'aria-labelledby') || '').split(/\s+/).filter(Boolean);
+    const byId = ids.map(id => (G.document.getElementById(id) || {}).textContent || '').join(' ');
+    return [text, attr(el, 'aria-label'), byId, el.title, attr(el, 'title'), attr(el, 'alt'),
+      ...(button ? [el.value, attr(el, 'value')] : [])].filter(v => typeof v === 'string').map(plain).filter(Boolean);
+  }
+  /* The commit word of a label that holds nothing but commit words and filler, or null. */
+  function command(s, forms) {
+    const m = s.match(forms);
+    return m && !/\p{L}/u.test(s.replace(forms, ' ').replace(FILLER, ' ')) ? m[0] : null;
+  }
+  /* A control without any label: what the browser draws on it, then its own id, name or class. */
+  function namelessWord(el) {
+    if (tagOf(el) === 'INPUT' && /^(submit|image)$/i.test(String(attr(el, 'type') || el.type))) return 'submit';
+    for (const n of ['id', 'name', 'class']) {
+      const v = plain(String(attr(el, n) || '').replace(/-/g, ' '));
+      const word = (v.match(NAMED) || [])[0] || command(v, VERB_ALL);
+      if (word) return word;
     }
-    /* Fullwidth letters, soft hyphens and zero-width characters read as plain letters. No part is
-     * cut: a commit word late in long text still counts. */
-    return parts.map(v => v.normalize('NFKC').replace(/[\u00ad\u200b-\u200f\u2060\ufeff]/g, '')
-      .replace(/[\s_]+/g, ' ')).join(' ');
+    return null;
   }
-  /* The reason an event target is a commit control, or null. Walks up from the target: any
-   * Knockout binding or bound onclick on the way that names a commit mutator counts.
-   * Inspect each actionable ancestor's label, including nested controls. */
-  function commitReason(target) {
-    let el = target;
-    while (el) {
-      if (typeof el.getAttribute === 'function' || el.tagName) {
-        const bind = String(attr(el, 'data-bind') || '');
-        for (const n of MUTATORS) if (bind.indexOf(n) >= 0) return 'binding:' + n;
-        if (typeof el.onclick === 'function' && (st.originals.has(el.onclick) ||
-            MUTATORS.includes(String(el.onclick.name || '').replace(/^(bound )+/, '')))) return 'onclick:mutator';
-        if (isAction(el)) {
-          const m = labelOf(el).match(COMMIT_LABEL);
-          if (m) return 'label:' + m[1].toLowerCase().replace(/\s+/g, ' ');
-        }
+  /* The commit verb a click handler is named after: `click: $root.submitAnswer`. */
+  function handlerWord(el, bind) {
+    const code = [...bind.matchAll(/\bclick['"]?\s*:\s*([^,}]*)/g)].map(m => m[1]).concat(String(attr(el, 'onclick') || ''));
+    for (const c of code) {
+      for (const m of c.matchAll(/([\w$]+)\s*(?=\(|\.(?:bind|call|apply)\b|$)/g)) {
+        const w = command(plain(m[1]), VERB_ALL);
+        if (w) return w;
       }
-      el = el.parentNode;
-      if (el === G.document) break;
+    }
+    return null;
+  }
+  function isAnswer(el) {
+    if (attr(el, 'draggable') === 'true' || /\bui-draggable\b/.test(String(attr(el, 'class') || ''))) return true;
+    try { return has(A(G.ko.contextFor(el).$data), 'answer'); } catch (e) { return false; }
+  }
+  const isEditable = el => {
+    const ce = attr(el, 'contenteditable');
+    return el.isContentEditable === true || (ce != null && ce !== 'false') ||
+      (/^(INPUT|TEXTAREA|SELECT|OPTION)$/.test(tagOf(el)) && kindOf(el) !== 'button');
+  };
+  /* True for a label that reports a state or names an option: "Page 3 complete", a lone
+   * "Complete" as an answer, as plain text or as the badge of a menu entry, and a lone
+   * "Completed" as a menu entry. */
+  function isState(el, kind, s, path) {
+    if (STATE.test(s) && !NAMED.test(s)) return true;
+    if (!LONE.test(s)) return false;
+    if (kind === 'choice' || isAnswer(el)) return true;
+    const nav = n => tagOf(n) === 'A' || /^(link|menuitem|tab)$/.test(roleOf(n));
+    if (kind !== 'text') return nav(el) && /d[\W\d]*$/i.test(s);
+    return /^\W*complete\W*$/i.test(s) || path.some(n => nav(n) || kindOf(n) === 'choice');
+  }
+  /* The reason an event target is a commit control, or null. Every element from the target up
+   * is inspected, so a neutral nested control never hides a commit ancestor. */
+  function commitReason(target) {
+    const path = [];
+    /* A shadow root has no parent; its host continues the path. */
+    for (let el = target; el && el !== G.document; el = el.parentNode || (el.nodeType === 11 && el.host)) {
+      if (typeof el.getAttribute === 'function' || el.tagName) path.push(el);
+    }
+    const typing = path.some(isEditable);
+    let inner = false, long = false, check = false;
+    for (let i = 0; i < path.length; i++) {
+      const el = path[i], kind = kindOf(el), button = kind === 'button';
+      const bind = String(attr(el, 'data-bind') || '');
+      for (const n of MUTATORS) if (bind.indexOf(n) >= 0) return 'binding:' + n;
+      if (typeof el.onclick === 'function' && (st.originals.has(el.onclick) ||
+          MUTATORS.includes(String(el.onclick.name || '').replace(/^(bound )+/, '')))) return 'onclick:mutator';
+      const group = kind === 'area' || kind === 'text';
+      /* Text only grows on the way up: past 2,000 characters no ancestor is a label. */
+      const read = button || (!typing && !long && !(inner && group));
+      let text = read ? String(el.textContent || '') : '';
+      if (!button && text.length > 2000) { long = true; text = ''; }
+      let labels = read ? labelsOf(el, button, text) : [];
+      const bare = read && !long && !labels.length && kind !== 'text' && kind !== 'choice';
+      if (bare && typeof el.querySelectorAll === 'function') {
+        labels = [...el.querySelectorAll('[alt],[aria-label],[title]')].flatMap(n => labelsOf(n, false, ''));
+      }
+      /* Check Answer has its own token rule, and its handler may be named submitAnswer. */
+      check = check || labels.some(s => CHECK.test(s));
+      let word = !check && handlerWord(el, bind);
+      for (const s of word ? [] : labels) {
+        if (button) word = (s.match(VERB) || [])[0] || command(s, FORM_ALL);
+        else if (s.length <= LABEL_MAX && !isState(el, kind, s, path.slice(i + 1))) {
+          const press = kind === 'control' || kind === 'area';
+          const lead = press && s.match(LEADING);
+          word = command(s, press ? FORM_ALL : VERB_ALL) || (lead && !isAnswer(el) && lead[0]);
+        }
+        if (word) break;
+      }
+      if (bare && !labels.length) word = word || namelessWord(el);
+      if (word) return 'label:' + word.trim().toLowerCase().replace(/\s+/g, ' ');
+      inner = inner || labels.some(s => NEUTRAL.test(s) || (kind !== 'text' && /\p{L}/u.test(s)));
     }
     return null;
   }
@@ -221,8 +322,7 @@
   }
   function checkButton(target) {
     for (let el = target; el && el !== G.document; el = el.parentNode) {
-      if (isAction(el) && [el.textContent, el.value, attr(el, 'value'), attr(el, 'aria-label')]
-        .some(v => /^\s*check\s+answer\s*$/i.test(String(v || '')))) return el;
+      if ([el.textContent, el.value, attr(el, 'value'), attr(el, 'aria-label')].some(v => CHECK.test(String(v || '')))) return el;
     }
     return null;
   }
@@ -257,9 +357,11 @@
       if (!ACTION_KEYS[ev.key] && !ACTION_KEYS[ev.code]) return;
     }
     let why = null;
-    try { why = commitReason(ev.target); } catch (e) { why = 'unreadable-control'; }
+    /* Inside an open shadow root the event's own target is only the host. */
+    const target = (typeof ev.composedPath === 'function' && ev.composedPath()[0]) || ev.target;
+    try { why = commitReason(target); } catch (e) { why = 'unreadable-control'; }
     if (!why && ev.type === 'click' && ev.isTrusted !== true) {
-      const button = checkButton(ev.target);
+      const button = checkButton(target);
       if (button) {
         const token = st.token, raw = contextPanel(button), painted = paintedPage();
         st.token = null;

@@ -18,13 +18,13 @@ with its module ID. Every scope field participates. The agent records the user's
 
 ``check(module, answers, approvals_path)`` refuses (ApprovalError, CLI exit 3) when an
 answer's ``single_attempt_approval.approval_id`` is missing from the file, names another
-item, belongs to another module, or is not a single-attempt approval.
+item, belongs to another module, is not a single-attempt approval, covers another
+question or draft, or is dated in the future.
 
 CLI:
     python3 -m ltcore.approvals add --approvals F --module-id ID --item ITEM --quote TEXT
                                     --question-digest DIGEST
-                                    [--kind single-attempt|waiver] [--rail RAIL] [--recorded-at T]
-                                    [--answers A]
+                                    [--kind single-attempt|waiver] [--rail RAIL] [--answers A]
     python3 -m ltcore.approvals check --module M --answers A --approvals F
     python3 -m ltcore.approvals show F
 
@@ -56,6 +56,8 @@ KINDS = ("single-attempt", "waiver")
 WAIVER_RAILS = ("approval-manual-at-boundary", "write-past-first-door", "passed-single-approval")
 _TS_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$")
 _DIGEST_RE = re.compile(r"^[0-9a-f]{64}$")
+NO_FILE = ("cannot be checked: no --approvals file was given and there is no approvals.json beside "
+           "the document")
 # Opening words that refuse. "Yes, but do not submit" opens with a yes and is recorded.
 _REFUSAL_RE = re.compile(r"\W*(please\W+)?(no|nope|nah|not|don'?t|do\s+not|never|stop|wait|skip"
                          r"|cancel)\b", re.I)
@@ -221,6 +223,29 @@ def find(doc: dict, aid: str) -> dict | None:
     return next((r for r in doc.get("approvals", []) if r.get("approval_id") == aid), None)
 
 
+def binding_error(doc: dict, aid: str, iid: str, qdigest: str | None, answer: dict) -> str | None:
+    """Why the recorded approval ``aid`` does not cover this item, question and draft, or None."""
+    rec = find(doc, aid)
+    if rec is None:
+        return (f"{iid}: approval_id {aid} is not in the approvals file; ask the user "
+                f"and record the reply with `approve` first")
+    if rec.get("kind") != "single-attempt":
+        return (f"{iid}: approval {aid} is a {rec.get('kind')} approval, not a "
+                f"single-attempt approval")
+    if rec.get("item_id") != iid:
+        return f"{iid}: approval {aid} approves item {rec.get('item_id')!r}, not {iid!r}"
+    if rec.get("question_digest") != qdigest:
+        return (f"{iid}: approval {aid} question_digest differs from the supplied capture; "
+                "ask the user for a new approval")
+    if "draft_digest" in rec and rec["draft_digest"] != draft_digest(answer):
+        return (f"{iid}: the drafted answer changed after approval {aid}; show the user the "
+                "current draft, ask for approval again and record it with `approve`")
+    if dt.datetime.fromisoformat(rec["recorded_at"].replace("Z", "+00:00")) > dt.datetime.now(dt.timezone.utc):
+        return (f"{iid}: approval {aid} is dated {rec['recorded_at']}, in the future; ask the user "
+                "before the write and record the reply with `approve`")
+    return None
+
+
 def append(path: str | os.PathLike, module_id: str, item_id: str | None, quote: str, *,
            kind: str = "single-attempt", rail: str | None = None,
            item_ids: list[str] | None = None, recorded_at: str | None = None,
@@ -307,7 +332,7 @@ def check(module: dict, answers: dict, approvals_path: str | os.PathLike | None)
     out: dict[str, dict] = {}
     for iid, ap, answer in wanted:
         cap = caps.get(iid)
-        if cap is None or cap.get("attempts") != "single":
+        if cap is None or cap.get("attempts") == "multi":
             errs.append(f"{iid}: single_attempt_approval on an item the capture does not mark "
                         f"single-attempt; an approval for nothing is a mistake, not a no-op")
             continue
@@ -319,28 +344,11 @@ def check(module: dict, answers: dict, approvals_path: str | os.PathLike | None)
             continue
         if doc is None:
             continue
-        rec = find(doc, aid)
-        if rec is None:
-            errs.append(f"{iid}: approval_id {aid} is not in the approvals file; ask the user "
-                        f"and record the reply with `approve` first")
-            continue
-        if rec.get("kind") != "single-attempt":
-            errs.append(f"{iid}: approval {aid} is a {rec.get('kind')} approval, not a "
-                        f"single-attempt approval")
-            continue
-        if rec.get("item_id") != iid:
-            errs.append(f"{iid}: approval {aid} approves item {rec.get('item_id')!r}, "
-                        f"not {iid!r}")
-            continue
-        if rec.get("question_digest") != capture_digest(module):
-            errs.append(f"{iid}: approval {aid} question_digest differs from the supplied capture; "
-                        "ask the user for a new approval")
-            continue
-        if "draft_digest" in rec and rec["draft_digest"] != draft_digest(answer):
-            errs.append(f"{iid}: the drafted answer changed after approval {aid}; show the user the "
-                        "current draft, ask for approval again and record it with `approve`")
-            continue
-        out[iid] = rec
+        why = binding_error(doc, aid, iid, capture_digest(module), answer)
+        if why:
+            errs.append(why)
+        else:
+            out[iid] = find(doc, aid)
     if errs:
         raise ApprovalError(errs)
     return out
@@ -348,11 +356,11 @@ def check(module: dict, answers: dict, approvals_path: str | os.PathLike | None)
 
 def check_waiver(doc: dict | None, module_id: str | None, aid: str, rail: str,
                  item_ids: list[str] | None, *, question_digest: str | None = None) -> list[str]:
-    """Check waiver scope and capture binding; a missing digest refuses verification."""
+    """Check waiver scope and capture binding; a missing file or digest refuses."""
     if not isinstance(aid, str) or not APPROVAL_ID_RE.match(aid):
         return [f"approval_id {aid!r} does not match ^A-[0-9a-f]{{8}}$"]
     if doc is None:
-        return []
+        return [f"approval_id {aid} {NO_FILE}"]
     out = []
     if module_id is not None and doc.get("module_id") != module_id:
         out.append(f"the approvals file is for module {doc.get('module_id')!r}, the report is "
@@ -401,7 +409,6 @@ def main(argv: list[str] | None = None) -> int:
     a.add_argument("--kind", choices=KINDS, default="single-attempt")
     a.add_argument("--rail", choices=WAIVER_RAILS)
     a.add_argument("--item-ids", nargs="+")
-    a.add_argument("--recorded-at")
     a.add_argument("--question-digest", help="question digest of the approved capture")
     a.add_argument("--answers", help="answers.json; binds the approval to the item's current draft")
     c = sub.add_parser("check", help="check answers' single-attempt approvals")
@@ -421,7 +428,7 @@ def main(argv: list[str] | None = None) -> int:
                     raise ApprovalError(f"{args.item} has no answer in {args.answers}")
                 digest = draft_digest(drafted)
             rec = append(args.approvals, args.module_id, args.item, args.quote, kind=args.kind,
-                         rail=args.rail, item_ids=args.item_ids, recorded_at=args.recorded_at,
+                         rail=args.rail, item_ids=args.item_ids,
                          question_digest=args.question_digest, draft_digest=digest)
             print(rec["approval_id"])
         elif args.cmd == "check":

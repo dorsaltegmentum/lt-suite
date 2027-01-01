@@ -76,7 +76,7 @@
             "type": "string"
           },
           "default": [],
-          "description": "URL patterns for the browser server's --allowedUrlPattern option, shown in the setup docs."
+          "description": "Not used: lt-chrome filters no URLs. Kept so that existing configs still load."
         }
       }
     },
@@ -813,7 +813,7 @@
           "type": "string",
           "default": "",
           "x-path": "config",
-          "description": "Unix socket that forwards to the browser.devtools_url listener, for agents in a sandbox with its own network. Needs browser.devtools_url. lt-chrome tries the port first; when it does not answer, lt-chrome listens on a free loopback port, gives chrome-devtools-mcp that port and forwards each connection to this socket. The socket must belong to your account, in a folder other accounts cannot change. Linux and macOS only. Relative paths resolve against the config file; ~ expands. Control characters, double quotes, percent and exclamation marks are refused."
+          "description": "Unix socket that forwards to the browser.devtools_url listener, for agents in a sandbox with its own network. Needs browser.devtools_url. lt-chrome tries the port first; when it does not answer, lt-chrome forwards a free loopback port to this socket. The socket must belong to your account, in a folder other accounts cannot change. Linux and macOS only. Relative paths resolve against the config file; ~ expands. Control characters, double quotes, percent and exclamation marks are refused."
         }
       }
     },

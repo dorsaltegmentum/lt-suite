@@ -101,7 +101,9 @@
      "panelKey": "16",
      "panelState": {
       "content": {
-       "question": "Your notes"
+       "question": "Your notes",
+       "singleAttempt": false,
+       "assessmentType": "noAssessment"
       },
       "input": {
        "notes": ""

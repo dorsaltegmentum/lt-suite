@@ -15,11 +15,12 @@ CLI:
 
 The schema is inferred from the file name when not given:
     module*.json | answers*.json | reference*.json | fill-report*.json | fill-notes*.json |
-    run*.json | approvals*.json
+    run*.json | approvals*.json | reconciled*.json | page-kinds*.json
 
 --module        cross-checks a fill report or an answers file against its capture.
---approvals     checks approval ids (single-attempt approvals and waivers) against the
-                run's approvals file; without it only their format is checked.
+--approvals     the run's approvals file, which every approval id (single-attempt
+                approvals and waivers) must be in (default: approvals.json beside the
+                document). An approval id with no file to check it against fails.
 --config        config file for model_answer.read (default: the normal config lookup).
 --model-answer-read  overrides model_answer.read for this check.
 
@@ -55,7 +56,7 @@ from ltcore.boundaries import (  # noqa: E402,F401
     lock_evidence, lock_reach, single_pass_pages, submitted_single)
 from ltcore import rat, page_kinds
 from ltcore import schema as json_schema  # noqa: E402
-from ltcore.digest import question_digest  # noqa: E402
+from ltcore.digest import question_digest, resolve_pinned  # noqa: E402
 
 NEEDS = [
     "schemas/module.schema.json",
@@ -137,7 +138,7 @@ def quarantined_source(value, base_dir, roots=()) -> bool:
         path = Path(base_dir) / Path(m.group(1)).expanduser()
         if any(rat.within(path, r) for r in roots) or not path.is_file():
             return False
-        marked = json.loads(path.read_text(encoding="utf-8"))
+        marked = json.loads(path.read_text(encoding="utf-8-sig"))
     except (OSError, ValueError, RuntimeError):
         return False
     return isinstance(marked, dict) and marked.get("never_load_into_drafting_context") is True
@@ -145,7 +146,8 @@ def quarantined_source(value, base_dir, roots=()) -> bool:
 # ltcore.schema accepts the date-time format without asserting it. Timestamps are checked
 # here instead.
 DATETIME_KEYS = {"captured_at", "checked_at", "drafted_at", "started_at", "ended_at",
-                 "submitted_at", "recorded_at", "run_ts", "at", "created_at", "observed_at"}
+                 "submitted_at", "recorded_at", "run_ts", "at", "created_at", "observed_at",
+                 "reconciled_at"}
 DATE_KEYS = {"accessed", "death_date"}
 
 # Each degrade reason implies exactly one class and a fact about the item that must be
@@ -619,13 +621,6 @@ def _degrade_rails(pages):
 
 # --- answers.json --------------------------------------------------------------------
 
-def _resolve_source(rel: str, base_dir: Path) -> Path | None:
-    p = Path(rel).expanduser()
-    if not p.is_absolute():
-        p = base_dir / p
-    return p if p.is_file() else None
-
-
 def _unique_item_ids(doc: dict) -> list[str]:
     seen = set()
     errors = []
@@ -644,7 +639,7 @@ def source_binding_errors(doc, ctx: _Ctx):
     want, rel = src.get("sha256"), src.get("path")
     want_q = src.get("question_digest")
     got_q = None
-    cand = _resolve_source(rel, ctx.base_dir) if rel else None
+    cand = resolve_pinned(ctx.base_dir, rel)
     if cand is None:
         errs.append(f"source_module.path {rel!r} does not resolve to a readable capture; "
                     "the binding cannot be verified")
@@ -789,30 +784,23 @@ def rails_answers(doc, ctx: _Ctx):
                             f"one silently overwrites the other and the loss is invisible")
             seen_cells[rc] = c
     # Single-attempt approvals against the run's approvals file.
-    if ctx.approvals is not None:
-        for a in doc.get("items", []):
-            ap = a.get("single_attempt_approval")
-            if not ap:
-                continue
-            aid = ap.get("approval_id")
-            if ctx.approvals.get("module_id") != doc.get("module_id"):
-                errs.append(f"{a['item_id']}: the approvals file is for module "
-                            f"{ctx.approvals.get('module_id')!r}, the draft is for "
-                            f"{doc.get('module_id')!r}")
-                continue
-            rec = approvals_mod.find(ctx.approvals, aid)
-            if rec is None:
-                errs.append(f"{a['item_id']}: approval_id {aid} is not in the approvals file")
-            elif rec.get("kind") != "single-attempt":
-                errs.append(f"{a['item_id']}: approval {aid} is a {rec.get('kind')} approval, not "
-                            f"a single-attempt approval")
-            elif rec.get("item_id") != a["item_id"]:
-                errs.append(f"{a['item_id']}: approval {aid} approves item "
-                            f"{rec.get('item_id')!r}, not {a['item_id']!r}")
-            elif rec.get("question_digest") != (question_digest(ctx.module)
-                                                if ctx.module is not None else bound_q):
-                errs.append(f"{a['item_id']}: approval {aid} question_digest differs from "
-                            "the capture; request a new approval")
+    for a in doc.get("items", []):
+        ap = a.get("single_attempt_approval")
+        if not ap:
+            continue
+        iid, aid = a["item_id"], ap.get("approval_id")
+        if ctx.approvals is None:
+            errs.append(f"{iid}: approval_id {aid} {approvals_mod.NO_FILE}")
+        elif ctx.approvals.get("module_id") != doc.get("module_id"):
+            errs.append(f"{iid}: the approvals file is for module "
+                        f"{ctx.approvals.get('module_id')!r}, the draft is for "
+                        f"{doc.get('module_id')!r}")
+        else:
+            why = approvals_mod.binding_error(
+                ctx.approvals, aid, iid,
+                question_digest(ctx.module) if ctx.module is not None else bound_q, a)
+            if why:
+                errs.append(why)
     return errs
 
 
@@ -835,7 +823,7 @@ def rails_answers_vs_module(doc, module):
         if iid not in types:
             errs.append(f"{iid}: not an item in the capture this draft is bound to")
             continue
-        if a.get("single_attempt_approval") and items[iid].get("attempts") != "single":
+        if a.get("single_attempt_approval") and items[iid].get("attempts") == "multi":
             errs.append(f"{iid}: single_attempt_approval on an item the capture does not mark "
                         f"single-attempt; an approval for nothing is a mistake, not a no-op")
         if a.get("status") != "drafted":
@@ -926,18 +914,17 @@ def _plain_date(v):
 def _receipt_rails(doc):
     """``verified`` is the verdict of a fresh-load hash receipt. Where an item carries one,
     the result and verified flag must be what the receipt says, and the load must fall
-    inside the run. A report built from receipts may not claim ``filled`` without one. A
+    inside the run. No item may claim ``filled`` or ``verified`` without one. A
     receipt with ``binding: unbound-legacy`` is tied to no executed payload, so its equal
     hashes give ``filled-unverified`` and it never sets ``verified``."""
     errs = []
     start, end = _aware(doc.get("started_at")), _aware(doc.get("ended_at"))
-    from_receipts = "source_receipts" in doc
     for it in doc.get("items", []):
         iid, r = it["item_id"], it.get("receipt")
         if r is None:
-            if from_receipts and it.get("result") == "filled":
-                errs.append(f"{iid}: result='filled' with no receipt in a report built from "
-                            f"source_receipts; verified comes from a fresh-load hash receipt, "
+            if it.get("result") == "filled" or it.get("verified"):
+                errs.append(f"{iid}: result={it.get('result')!r}, verified={it.get('verified')!r} "
+                            f"with no receipt; verified comes from a fresh-load hash receipt, "
                             f"never from a literal")
             continue
         match = str(r.get("expected_hash")) == str(r.get("observed_hash"))
@@ -983,9 +970,6 @@ def _apply_waivers(doc, held, module_checked, ctx: _Ctx):
         ctx.notes.append(f"waived {rail}" + (f" for {iid}" if iid else "")
                          + f" by user_decisions[{k}]: {d.get('who')}, {d.get('when')}, "
                            f"{d.get('approval_id')}. {d.get('why')}{quote}")
-    if decisions and ctx.approvals is None:
-        ctx.notes.append("no --approvals given; user_decisions approval_id values were checked "
-                         "for format only")
     for k, d in enumerate(decisions):
         rail, tag = d.get("rail"), f"user_decisions[{k}] ({d.get('rail')})"
         for p in approvals_mod.check_waiver(ctx.approvals, doc.get("module_id"),
@@ -1045,15 +1029,20 @@ def rails_fill(doc, ctx: _Ctx):
     errs = _unique_item_ids(doc) + _check_plan_errors(doc, ctx)
     source = doc.get("source_answers") or {}
     rel, want = source.get("path"), source.get("sha256")
-    answers_path = _resolve_source(rel, ctx.base_dir) if rel else None
+    answers_path = resolve_pinned(ctx.base_dir, rel)
+    drafts = {}
     if answers_path is None:
         errs.append(f"source_answers.path {rel!r} does not resolve to a readable answers file; "
                     "the binding cannot be verified")
     else:
         try:
-            got = hashlib.sha256(answers_path.read_bytes()).hexdigest()
+            raw = answers_path.read_bytes()
+            got = hashlib.sha256(raw).hexdigest()
+            drafts = {a["item_id"]: a for a in json.loads(raw)["items"]}
         except OSError:
             got = None
+        except (ValueError, KeyError, TypeError):
+            pass  # not an answers file: no draft matches an approval
         if want == "0" * 64 or got != want:
             errs.append(f"source_answers.sha256 {want!r} differs from the referenced answers "
                         f"file hash {got!r}; the fill report must name the answers it used")
@@ -1080,7 +1069,7 @@ def rails_fill(doc, ctx: _Ctx):
         iid = it["item_id"]
         captured = mod_items.get(iid) or {}
         attempts = captured.get("attempts") or it.get("attempts")
-        if (attempts == "single" and (it.get("result") in WRITTEN or it.get("attempted"))
+        if (attempts != "multi" and (it.get("result") in WRITTEN or it.get("attempted"))
                 and it.get("method") != "manual-todo"):
             typ = captured.get("type") or it.get("item_type")
             failed = "; a failed write still reached the panel" if it["result"] == "failed" else ""
@@ -1092,7 +1081,9 @@ def rails_fill(doc, ctx: _Ctx):
                 errs.append(f"{iid}: single-attempt item reported as {it['result']!r} by "
                             f"automation with no approval_id; a single-attempt item is written "
                             f"only with the user's recorded approval{failed}")
-            elif ctx.approvals is not None:
+            elif ctx.approvals is None:
+                errs.append(f"{iid}: approval_id {it['approval_id']} {approvals_mod.NO_FILE}")
+            else:
                 rec = approvals_mod.find(ctx.approvals, it["approval_id"])
                 if ctx.approvals.get("module_id") != doc.get("module_id"):
                     errs.append(f"{iid}: the approvals file is for module "
@@ -1104,6 +1095,9 @@ def rails_fill(doc, ctx: _Ctx):
                 elif module is None or rec.get("question_digest") != question_digest(module):
                     errs.append(f"{iid}: approval {it['approval_id']} question_digest cannot "
                                 "be verified against the supplied capture")
+                elif "draft_digest" in rec and rec["draft_digest"] != approvals_mod.draft_digest(drafts.get(iid) or {}):
+                    errs.append(f"{iid}: the drafted answer changed after approval {it['approval_id']}; "
+                                "the approval does not cover what was written")
                 else:
                     given = _aware(rec.get("recorded_at"))
                     ends = [t for t in (_aware((it.get("receipt") or {}).get("observed_at")),
@@ -1294,8 +1288,8 @@ def rails_rat_drafts(doc, ctx):
         if rel and not _rat_source(rel, ctx):
             path = Path(rel) if Path(rel).is_absolute() else ctx.base_dir / rel
             try:
-                drafted = {a["item_id"] for a in json.loads(path.read_text(encoding="utf-8"))["items"] if a.get("status") == "drafted"}
-            except (OSError, ValueError, KeyError):
+                drafted = {a["item_id"] for a in json.loads(path.read_text(encoding="utf-8-sig"))["items"] if a.get("status") == "drafted"}
+            except (OSError, ValueError, KeyError, TypeError):
                 pass
     errors = []
     for page in ctx.module["pages"]:
@@ -1428,6 +1422,10 @@ def validate_doc(doc, schema_name: str, *, module: dict | None = None,
         if dropped:
             pre_notes.append(legacy_note(dropped))
     try:
+        beside = Path(base_dir or os.getcwd()) / "approvals.json"
+        if (approvals is None and schema_name in ("answers.schema.json", "fill-report.schema.json")
+                and beside.is_file()):
+            approvals = _read_json(beside, "approvals")
         if approvals is not None:
             bad = approvals_mod.problems(approvals)
             if bad:
@@ -1512,9 +1510,13 @@ def _read_json(path: str | os.PathLike, what: str):
     if not p.is_file():
         raise ValidationSetupError(f"no such {what} file: {p}")
     try:
-        return json.loads(p.read_text(encoding="utf-8"))
+        # utf-8-sig: Windows PowerShell 5 can write a byte order mark.
+        doc = json.loads(p.read_text(encoding="utf-8-sig"))
     except (OSError, UnicodeDecodeError, json.JSONDecodeError) as e:
         raise ValidationSetupError(f"{p}: {e}") from e
+    if what == "module" and not isinstance(doc, dict):
+        raise ValidationSetupError(f"{p}: not a JSON object")
+    return doc
 
 
 def validate_file(path: str | os.PathLike, schema: str | None = None, *,
@@ -1567,7 +1569,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--schema", help="schema name, e.g. module or fill-report")
     ap.add_argument("--schemas-dir", default=str(SCHEMAS_DIR))
     ap.add_argument("--module", help="module.json to cross-check a fill report or answers file")
-    ap.add_argument("--approvals", help="the run's approvals.json")
+    ap.add_argument("--approvals", help="the run's approvals.json (default: beside the document)")
     ap.add_argument("--config", help="config file (for model_answer.read)")
     ap.add_argument("--model-answer-read", type=_bool_arg, default=None, metavar="true|false",
                     help="override model_answer.read for this check")

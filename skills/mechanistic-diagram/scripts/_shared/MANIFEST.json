@@ -50,7 +50,7 @@
   {
    "path": "scripts/_shared/ltcore/__init__.py",
    "source": "shared/ltcore/__init__.py",
-   "sha256": "b513f7094c3d287b124445c41b882041de7fe8abe2002f5dd376e5dfd41f2ea4"
+   "sha256": "cb7c5d04a22245ecfe1044e6d9727467fdb37a9c19ef41a017faf19330fdc8fe"
   },
   {
    "path": "scripts/_shared/ltcore/cleaners.py",
@@ -60,12 +60,12 @@
   {
    "path": "scripts/_shared/ltcore/config.py",
    "source": "shared/ltcore/config.py",
-   "sha256": "179ce1b3a76de60f065df12e9920e8adea4d4674241acd78cd7aec53b5cfb7ae"
+   "sha256": "5ea46a5544b049947ad9b3d3bbc6a1863428861d2743f947aeb27d75e11ce2ca"
   },
   {
    "path": "scripts/_shared/ltcore/digest.py",
    "source": "shared/ltcore/digest.py",
-   "sha256": "5dc42192eba67c0c84680b3924e6512b941d9dfea0158ef26d532fb3aa04cbae"
+   "sha256": "9464091e40c85da6ecaa460dafcad111452c18f85743a029672925bec36ad41a"
   },
   {
    "path": "scripts/_shared/ltcore/fonts.py",
@@ -140,7 +140,7 @@
   {
    "path": "scripts/_shared/schemas/config.schema.json",
    "source": "shared/schemas/config.schema.json",
-   "sha256": "83f8aa3fd7a9a775467de6b18d1d3d238a84a8a0dbde2cd5911e01c70d735e46"
+   "sha256": "ec0d02aa8d7130f859bde5f7f4ec2eeb64b25b0b621062a7cd50d356acb5ef76"
   },
   {
    "path": "scripts/_shared/schemas/page-kinds.schema.json",
