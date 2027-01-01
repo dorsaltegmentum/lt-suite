@@ -577,6 +577,10 @@
   });
   paper.addEventListener('pointercancel', function () { swipe = null; });
 
+  /* paper shows the whole figure, also from a zoomed stage */
+  window.addEventListener('beforeprint', function () { setViewBox(VB0, false); });
+  window.addEventListener('afterprint', function () { frame(false); });
+
   document.addEventListener('keydown', function (e) {
     if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey) return;
     var t = e.target, tag = t && t.tagName ? String(t.tagName).toLowerCase() : '';
@@ -601,9 +605,9 @@
       body.appendChild(el('h3', null, s.title));
       var ol = el('ol');
       ids.forEach(function (id) {
-        var li = rich(el('li'), data.nodes[id].t), ul = el('ul');
+        var n = data.nodes[id], li = rich(el('li'), L.withLabel(n.t, (n.f || []).join(', '))), ul = el('ul');
         data.edges.forEach(function (e) {
-          if (e.a === id) ul.appendChild(rich(el('li'), L.verb(data, e.k, id, e.b, false) + ': ' + data.nodes[e.b].t));
+          if (e.a === id) ul.appendChild(rich(el('li'), L.withLabel(L.verb(data, e.k, id, e.b, false), e.label) + ': ' + data.nodes[e.b].t));
         });
         if (ul.childNodes.length) li.appendChild(ul);
         ol.appendChild(li);

@@ -2,6 +2,8 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """The interactive page of the worked example is one standalone HTML document: complete head, plain
 <a download> links with data URIs, inline scripts only, no host-specific save interface (check_artifact.py)."""
+from types import SimpleNamespace
+
 import check_artifact as A
 
 
@@ -49,3 +51,18 @@ def test_a_host_save_interface_fails(toy_copy):
 def test_a_download_without_the_attribute_fails(toy_copy):
     bad = mutated(toy_copy, ' download="toy-case-drawio.zip"', "")
     assert any("plain <a download>" in b for b in bad)
+
+
+def test_figure_data_carries_arrow_labels_and_flags():
+    import make_artifact
+    nodes = {k: dict(role="mech", text=k, bold=False, cluster="s", attrs=at)
+             for k, at in (("gene", {}), ("low", {"flags": ("pitfall", "urgent")}))}
+    content = SimpleNamespace(NODES=nodes, CLUSTERS={"s": "S"}, EDGES=[
+        dict(a="gene", b="low", kind="stim", label="Ca2+\u00a0ions"), dict(a="low", b="gene", kind="inh", label=None)])
+    case = SimpleNamespace(content=content, artifact=None, meta={}, role_name={})
+    parts = dict(viewbox=[0, 0, 9, 9], stages={},
+                 nodes={k: dict(role="mech", stage="s", rect=(0, 0, 1, 1)) for k in nodes},
+                 edges=[dict(a="gene", b="low", k="stim"), dict(a="low", b="gene", k="inh")])
+    data = make_artifact.fig_data(case, parts, "k")
+    assert [e.get("label") for e in data["edges"]] == ["Ca2+ ions", None]
+    assert data["nodes"]["low"]["f"] == ["Urgent", "Pitfall"] and "f" not in data["nodes"]["gene"]

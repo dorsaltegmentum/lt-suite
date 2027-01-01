@@ -41,6 +41,7 @@ from _legacy import read_legacy_text
 
 ENGINE = pathlib.Path(__file__).resolve().parent
 from casekit import NBSP
+import decor
 import themes
 from ltcore import fonts
 import style
@@ -184,6 +185,10 @@ def fig_data(case, parts, storage_key):
             raise ValueError(f"SVG edge-{i}: {e['a']} -> {e['b']} names a box the SVG does not have")
         if e["k"] not in themes.EDGE_KINDS:
             raise ValueError(f"SVG edge-{i}: unknown kind {e['k']!r}")
+    if [(e["a"], e["b"]) for e in svg_edges] != [(e["a"], e["b"]) for e in C.EDGES]:
+        raise ValueError("SVG and content.py disagree on arrows")
+    edges = [dict(e, label=ed["label"].replace(NBSP, " ")) if ed.get("label") else e
+             for e, ed in zip(svg_edges, C.EDGES)]
     notes = getattr(case.artifact, "STAGE_NOTES", None) or {}
     unknown = [k for k in notes if k not in C.CLUSTERS]
     if unknown:
@@ -196,6 +201,9 @@ def fig_data(case, parts, storage_key):
         x, y, w, h = sv["rect"]
         nodes[nid] = dict(t=C.NODES[nid]["text"].replace(NBSP, " "), r=sv["role"], s=sv["stage"],
                           b=bool(C.NODES[nid]["bold"]), x=x, y=y, w=w, h=h)
+        flags = [themes.FLAGS[f][2].split(":")[0] for f in decor.flags_of(C.NODES[nid])]
+        if flags:
+            nodes[nid]["f"] = flags
     stages = []
     for sid, n in story_stages(case):
         r = parts["stages"].get(sid)
@@ -203,7 +211,7 @@ def fig_data(case, parts, storage_key):
                            rect=[r[0], r[1], round(r[0] + r[2], 1), round(r[1] + r[3], 1)] if r else None,
                            note=notes.get(sid, "").replace(NBSP, " ")))
     vb = parts["viewbox"]
-    return dict(W=vb[2], H=vb[3], vb=vb, nodes=nodes, order=list(C.NODES), edges=svg_edges, stages=stages,
+    return dict(W=vb[2], H=vb[3], vb=vb, nodes=nodes, order=list(C.NODES), edges=edges, stages=stages,
                 roles=dict(case.role_name), italic=[t.replace(NBSP, " ") for t in getattr(C, "ITALIC", ())],
                 kinds=kind_dashes(), storageKey=storage_key)
 
