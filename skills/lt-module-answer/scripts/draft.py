@@ -55,7 +55,7 @@ from ltcore.digest import AUTHORED_CONSTRAINTS, normalise_text, question_digest
 from ltcore.streams import configure_utf8
 
 REFERENCE_RE = re.compile(r"(^|[/\\])reference[^/\\]*\.json$", re.IGNORECASE)
-RULE_RE = re.compile(r"^#+ (?:\w+ )?rules?[^\S\n]*\n(.*?)(?=^#|\Z)", re.IGNORECASE | re.MULTILINE | re.DOTALL)
+RULE_RE = re.compile(r"^#+ (?:proposed |accepted )?rules?[^\S\n]*\n(.*?)(?=^#|\Z)", re.IGNORECASE | re.MULTILINE | re.DOTALL)
 MAX_RULE_BYTES = 2000
 
 

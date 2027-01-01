@@ -70,6 +70,26 @@ def test_the_printed_reply_command_settles_the_page_question(start, run_py, tmp_
     assert "page 9 fill-from-draft" in rest
 
 
+def test_a_sheet_that_needs_confirming_is_settled_by_its_printed_reply(start, run_py, tmp_path):
+    page = next(p for p in json.loads(MODULE.read_text(encoding="utf-8"))["pages"] if p["page_index"] == 9)
+    answers = "".join(f"{n}. A\n" for n, _ in enumerate(page["items"], 1))
+    write(tmp_path / "rats/one.md", f"---\nlt-rat: 1\nmodule: c1-r104\npage: 9\nkind: irat\n---\n{answers}")
+    toml = '[rat]\nanswers_dir = "rats"\ntrat = "from_dir"\n'
+
+    def settle(ask, *swaps):
+        line = next(x for x in ask.splitlines() if "page_kinds.py" in x)
+        args = [a.strip('"') for a in shlex.split(line.split("python3", 1)[1], posix=os.name != "nt")]
+        for old, new in (("<words>", "sheet reply"), *swaps):
+            args = [a.replace(old, new) for a in args]
+        r = run_py(*args, cwd=tmp_path, shared_on_path=False)
+        assert r.returncode in (0, 1), r.stdout + r.stderr
+        return start(toml)[1:]
+    ask, _ = settle(start(toml)[1], ("<trat|irat|not-rat>", "trat"))
+    assert "rat-sheet-confirm; kind-differs" in ask and "--sheet rat.answers_dir:one.md" in ask
+    ask, rest = settle(ask, ("<sheet|leave>", "sheet"))
+    assert "Page 9" not in ask and "page 9 fill-from-sheet (trat)" in rest
+
+
 def test_week_lookup_asks_to_confirm_one_folder_and_to_choose_among_several(start):
     toml = f"[curriculum]\nroot = {shared(FIX / 'curriculum')}\nlearning_outcomes_file = 'ILO.md'\n" \
            "week_number_pattern = '(\\d+)\\.(\\d+)'\n"
@@ -130,6 +150,7 @@ def test_accepted_rules_reach_the_brief_and_evidence_does_not(start, tmp_path):
     write(lexicon / "a.md", RULE.format("Write units in full.", "evidence words"))
     write(lexicon / "b.md", RULE.format("x" * 1990, ""))
     write(lexicon / "c.md", RULE.format("Name the source first.", ""))
+    write(lexicon / "h.md", RULE.format("Dropped rule.", "").replace("Proposed", "Rejected"))
     write(lexicon / "d.md", RULE.format("Marked rule.", "") + "\nnever_load_into_drafting_context: true\n")
     write(lexicon / "e.md", RULE.format("Early rule.", "").replace("active", "proposed"))
     write(lexicon / "f.md", "Loose text.\n")
@@ -139,7 +160,7 @@ def test_accepted_rules_reach_the_brief_and_evidence_does_not(start, tmp_path):
     assert "  Write units in full.\n" in section and "  Name the source first.\n" in section
     for name in ("b.md", "d.md", "e.md", "f.md"):
         assert name in section
-    for text in ("evidence words", "xxx", "Marked rule", "Early rule", "Loose text", "Unreviewed", "g.md"):
+    for text in ("evidence words", "xxx", "Marked rule", "Early rule", "Dropped rule", "Loose text", "Unreviewed", "g.md"):
         assert text not in rest
     shutil.rmtree(lexicon)
     assert "accepted writing rules" not in start('[paths]\ndata_dir = "data"\n')[2]
