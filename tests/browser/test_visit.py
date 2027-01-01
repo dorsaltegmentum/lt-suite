@@ -185,3 +185,78 @@ def test_the_import_is_small():
             "print([m for m in ('ltcore.config', 'ltcore.store', 'http.client', 'ssl', 'asyncio', 'gzip') if m in sys.modules])")
     p = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, cwd=REPO / "shared", timeout=60, encoding="utf-8")
     assert p.stdout.strip() == "[]", p.stdout + p.stderr
+
+
+@pytest.fixture
+def user(run):
+    """The user, in the same tab, over a connection of their own."""
+    with chrome.connect(run.cfg) as c:
+        c.use(run.chrome.tab)
+        yield c
+
+
+OTHER_RUN = RUN.replace("101", "102") + "/page/2"
+
+
+@pytest.mark.parametrize("fresh", [False, True])
+@pytest.mark.parametrize("where", ["/login", "/mail", OTHER_RUN])
+def test_a_tab_the_user_moved_is_not_taken_back(run, site, user, where, fresh):
+    run.goto(run.base + "/page/2", fresh_tab=fresh)
+    user.navigate(site.url + where)
+    user.call("() => { document.title = 'half typed'; }")
+    stop = stopped(run.goto, run.base + "/page/4")
+    assert stop.code == "tab-moved" and where in stop.detail
+    assert user.call("() => document.title") == "half typed" and f"{RUN}/page/4" not in site.hits
+
+
+def test_the_user_may_turn_pages_inside_the_run(run, user):
+    run.goto(run.base + "/page/2")
+    user.navigate(run.base + "/page/1")
+    assert run.goto(run.base + "/page/4")["ok"] is True
+
+
+@pytest.mark.parametrize("where", [OTHER_RUN, "/mail", RUN + "/page/4"])
+def test_no_script_runs_after_the_tab_moved(run, site, user, where):
+    """Between the address check and the guard, and between the guard and the next script."""
+    site.pages.setdefault(where, lt_page(2))
+    real = run.chrome.navigate
+
+    def then_moved(url):
+        final = real(url)
+        user.navigate(site.url + where)
+        return final
+    run.chrome.navigate = then_moved
+    assert stopped(run.goto, run.base + "/page/2").code == "tab-moved"
+    assert user.call("() => typeof LtGuard") == "undefined"
+    run.chrome.navigate = real
+    user.navigate(run.base + "/page/1")
+    run.goto(run.base + "/page/2")
+    user.navigate(site.url + where)
+    assert stopped(run.run, str(PING)).code == "tab-moved"
+    assert user.call("() => typeof LtGuard") == "undefined"
+
+
+def test_a_receipt_from_another_page_ends_the_stage(run, site, user):
+    """The tab moves between the last address check and the script."""
+    site.pages[OTHER_RUN] = lt_page(2)
+    run.goto(run.base + "/page/2")
+    real = run.chrome.call
+
+    def moved_first(*args):
+        user.navigate(site.url + OTHER_RUN)
+        return real(*args)
+    run.chrome.call = moved_first
+    stop = stopped(run.run, rendered(run, "return {ok: true, at: location.pathname};"), save_as="x.json")
+    assert stop.code == "tab-moved"
+    assert json.loads((run.log_dir / "x.json").read_text(encoding="utf-8"))["at"] == OTHER_RUN
+
+
+@pytest.mark.parametrize("fresh", [False, True])
+def test_a_commit_call_blocked_after_the_receipt_stops_the_next_move(run, site, fresh):
+    before = len(run.chrome.tabs())
+    run.goto(run.base + "/page/2", fresh_tab=fresh)
+    run.chrome.call("() => { try { ko.contextFor().$root.commitClicked(); } catch (e) {} }")
+    assert stopped(run.goto, run.base + "/page/4").code == "guard-trip"
+    assert f"{RUN}/page/4" not in site.hits and len(run.chrome.tabs()) == before
+
+
