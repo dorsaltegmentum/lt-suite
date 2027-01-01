@@ -43,7 +43,8 @@ function dom() {
   const d = { all, events, el, body, clicks: () => clicks };
   return d;
 }
-const panelVm = (key, state, own) => ({ attributes: Object.assign({ panelKey: key, pluginKey: 'image-annotation', panelState: state }, own || {}) });
+const MULTI = { content: { singleAttempt: false } };
+const panelVm = (key, state = MULTI, own) => ({ attributes: Object.assign({ panelKey: key, pluginKey: 'image-annotation', panelState: state }, own || {}) });
 
 function uploadEnv(build, o) {
   o = o || {};
@@ -168,9 +169,12 @@ test('upload: read-only, locked and unapproved single-attempt panels refuse, wit
   for (const [fatal, panel, args] of [
     ['refused-single-attempt', single, {}],
     ['refused-single-attempt', single, { single_attempt_approved: 'true' }],
-    ['read-only-refused', one({}, { isReadOnly: true }), {}],
+    // A flag that Lt leaves out or empties counts as single, as in module.schema.json.
+    ['refused-single-attempt', one({}), {}],
+    ['refused-single-attempt', one({ content: { singleAttempt: null } }), {}],
+    ['read-only-refused', one(MULTI, { isReadOnly: true }), {}],
     ['read-only-refused', one({ content: { singleAttempt: true }, isReadOnly: obs(true) }, { isReadOnly: false }), { single_attempt_approved: true }],
-    ['locked-refused', one({ input: { attributes: { locked: obs(true) } } }), {}]]) {
+    ['locked-refused', one({ ...MULTI, input: { attributes: { locked: obs(true) } } }), {}]]) {
     const d = uploadEnv(panel);
     const r = await d.run(Object.assign({ panel: '15', file: fileArg() }, args));
     assert.deepEqual([r.ok, r.fatal, r.set, d.events.length, d.ctx.__ltPendingUploads], [false, fatal, false, 0, undefined]);

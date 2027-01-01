@@ -105,7 +105,7 @@ const ltUpload = async (rawArgs) => {
 
   // The live panel must accept this write, read after the last wait.
   const panel = A(dataOf(root)) || {}, state = A(panel.panelState) || {}, content = A(state.content) || {};
-  if (U(content.singleAttempt) === true && rawArgs.single_attempt_approved !== true) return refuse('refused-single-attempt');
+  if (U(content.singleAttempt) !== false && rawArgs.single_attempt_approved !== true) return refuse('refused-single-attempt');
   if ([panel, state, content].some(o => U(o.isReadOnly) === true)) return refuse('read-only-refused');
   if (U((A(state.input) || {}).locked) === true) return refuse('locked-refused');
 
