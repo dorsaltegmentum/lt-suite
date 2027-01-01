@@ -69,6 +69,9 @@ class Tab:
         self.doc += 1
         return {"ok": True, "guard_trips": 0}
 
+    def close(self):
+        self.calls.append(("close",))
+
     def run(self, target, args=None, save_as=None, timeout=180, **render):
         with open(target, encoding="utf-8") as fh:
             text = fh.read()
@@ -213,6 +216,21 @@ def test_a_dismissed_leave_prompt_moves_the_verify_to_a_new_tab(rig):
     rig.tab.goto = second_load_is_dismissed
     assert rig.run()[0] == 0
     assert seen == [False, False, True]
+
+
+def test_a_tab_that_keeps_unsaved_work_goes_to_the_user(rig):
+    rig.setup(text_pages(2))
+    rig.tab.signal[1], rig.tab.lost["p1-10"] = "error", 1
+    goto = rig.tab.goto
+
+    def first_tab_stays(url, fresh_tab=False):
+        if rig.tab.doc == 2:
+            raise BrowserError("save-pending", "the page has unsaved work")
+        return goto(url, fresh_tab)
+    rig.tab.goto = first_tab_stays
+    code, out = rig.run()
+    assert code == 2 and "unsaved work" in out and "reload" in out and "p1-10 page 1: unconfirmed" in out
+    assert rig.tab.calls[-1] == ("close",)
 
 
 def test_a_failed_verify_gets_one_retry(rig):
