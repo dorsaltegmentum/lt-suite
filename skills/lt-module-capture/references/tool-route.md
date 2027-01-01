@@ -5,7 +5,7 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 
 # Capture through a browser tool
 
-Use this route only after `capture.py` exited with 4. The safety rules in `SKILL.md` apply to every step. Run `capture.js` unedited, and never print or return `reference-*.json`.
+Use this route only after `capture.py` exited with 4. The safety rules in `SKILL.md` apply to every step. Run `capture.js` unedited, and never print or return `reference-*.json`. One run at a time, no parallel requests; never enumerate courses or runs.
 
 `$SKILL_DIR` is the absolute folder of `SKILL.md`. `LTJS` below means `python3 "$SKILL_DIR/scripts/_shared/ltcore/ltjs.py"`.
 

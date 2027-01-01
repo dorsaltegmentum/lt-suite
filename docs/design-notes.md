@@ -151,3 +151,29 @@ The question digest instead covers question identity, type, prompt, options and 
 Draft validation uses that digest to reject changed questions while distinguishing a state-only recapture.
 
 Media, image geometry and answer state are excluded. A changed stimulus image can preserve the question digest; inspect changed whole-file hashes before accepting the new capture.
+
+## Stage commands
+
+A model call reads the whole conversation again, so the number of calls costs more than the length of an instruction. `capture.py` and `fill.py` each run one stage in one command. They reach the signed-in Chrome over the DevTools protocol with the standard library only.
+
+One tool call per page step stays possible through `references/tool-route.md`, for shells that cannot reach Chrome. Some agents run shells without network or loopback access.
+
+| Work on synthetic pages | Calls before | Bytes read and written before | Calls now | Bytes now |
+|---|---|---|---|---|
+| Capture 10 pages with 10 image pages (release 0.2.4, tool replies estimated) | 72 | 154,706 | 2 | 4,227 |
+| Fill and verify 8 pages (tool route of this version, page replies counted as 0) | 43 | 33,487 | 1 | 313 |
+
+An agentic browser, whose model chooses the clicks, is not used. No documentation that was read describes a rule for single buttons such as "never Submit", and the built-in assistants send page text to a cloud service.
+
+Three command-line browsers did the same 10-page read and fill. Every one of them confirmed 10 of 10 answers after a fresh load.
+
+| Tool | Commands to read, to fill | Bytes back, read and fill | Installed |
+|---|---|---|---|
+| 55-line test script, standard library | 1, 1 | 132, 48 | 0 |
+| agent-browser 0.45.1, batch | 1, 1 | 22,727, 1,104 | 26 MB |
+| @playwright/cli 0.1.27, run-code | 1, 1 | 22,350, 989 | 20 MB |
+| chrome-devtools-mcp 1.17.0, command line | 20, 40 | 25,699, 7,578 | 11 MB |
+
+An action policy in agent-browser refused click and key commands, but its `eval` still ran a click on the test Submit button, and a second session had no policy. The DevTools client of lt-suite therefore holds its method list in code: it has no input, network, storage or cookie method and no option that adds one. The page guard stays, because a script can still call `click()`.
+
+None of these numbers comes from a live Lt page.
