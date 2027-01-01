@@ -35,20 +35,20 @@ Without a plan, never navigate: the user opens the Lt page.
 1. `python3 "$SKILL_DIR/scripts/setup.py" bootstrap`
    If it prints a terminal command, the user runs it; wait. Never install into system Python.
 2. `python3 "$SKILL_DIR/scripts/setup.py" locate --json`
-   Explain the paths and probes. If a config exists, ask: edit or start over.
+   Explain the probes. If a config exists, ask: edit or start over.
 3. Ask every question in [references/setup-questions.md](references/setup-questions.md), in order.
-   Save the answers as nested JSON.
+   Save nested JSON.
 4. `python3 "$SKILL_DIR/scripts/setup.py" write --answers <answers.json>`
    Add `--config <path>`, or `--workspace` if locate proposed it; `--merge` to edit, `--force` for an approved replacement.
    Cloud chat: use `--stdout` instead. The user keeps the TOML and uploads it each session; capture and fill need a local install. Stop here.
-   Then `python3 "$SKILL_DIR/scripts/setup.py" bootstrap --config <path>`. Tell the user to restart the agent session so lt-chrome reads the config.
+   Then `python3 "$SKILL_DIR/scripts/setup.py" bootstrap --config <path>`. Ask for an agent restart so lt-chrome reads the config.
 5. `python3 "$SKILL_DIR/scripts/setup.py" doctor --config <path>`
-   Explain each FAIL and its fix. Add `--require binaries` for diagram or export work.
-   Cursor, or lt-chrome got no plugin folder: ask "This agent cannot start lt-chrome from the plugin. Copy the launcher to the platform config folder and print a host snippet? Default: no."
+   Exit 0: no FAIL. 1: each FAIL line ends with its fix; explain it. 2: crashed; stop. Add `--require binaries` for diagram or export work.
+   Cursor, or lt-chrome got no plugin folder: ask "This agent cannot start lt-chrome from the plugin. Copy the launcher to the config folder and print a host snippet? Default: no."
    On yes, run `setup.py lt-chrome install`, then `setup.py lt-chrome snippet --host <host>`. Give the user the snippet; never edit the agent's config.
 6. Ask the user to open a signed-in ordinary Lt page; wait.
    `python3 "$SKILL_DIR/scripts/setup.py" ping render --config <path>`
    Run the receipt's JS file with the evaluate-file action in [browser-adapters.md](references/_shared/browser-adapters.md). Save the returned JSON.
    If the server refuses the folder, retry once with `--out-dir <permitted-directory>`.
    `python3 "$SKILL_DIR/scripts/setup.py" ping verify --config <path> --reply-file <reply.json> --record-dir <js-folder>`
-   On failure, stop and report. Success proves script access, not answer saving.
+   On failure, stop and report. Success proves script access, not saving.

@@ -8,6 +8,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import tomllib
@@ -777,7 +778,8 @@ def test_doctor_prints_summary_and_problems_only(setup, capsys):
             setup.Result("data", "FAIL", "not writable")]
     assert setup._report(rows, _doctor_args(setup)) == 1
     assert capsys.readouterr().out.splitlines() == [
-        "doctor: 1 PASS, 1 WARN, 1 FAIL", "WARN binaries  qpdf missing", "FAIL data      not writable"]
+        "doctor: 1 PASS, 1 WARN, 1 FAIL", "WARN binaries  qpdf missing",
+        "FAIL data      not writable; fix: " + setup.FIXES["data"]]
     assert setup._report(rows, _doctor_args(setup, **{"--verbose": True})) == 1
     assert "PASS python    fine" in capsys.readouterr().out
     assert setup._report(rows, _doctor_args(setup, **{"--json": True})) == 1
@@ -788,7 +790,8 @@ def test_doctor_package_hint_names_the_checked_data_folder(setup, tmp_path, monk
     monkeypatch.setattr(setup, "required_distributions", lambda d: (["absent-example"], [], []))
     row, = setup.check_packages({"skills_dir": tmp_path, "data": tmp_path / "custom"})
     assert row.status == "FAIL"
-    assert "--data-dir" in row.text and str(tmp_path / "custom") in row.text
+    assert "--data-dir" in row.fix and str(tmp_path / "custom") in row.fix
+    assert "--skills-dir" in row.fix and str(tmp_path) in row.fix
 
 
 @pytest.fixture
@@ -941,6 +944,42 @@ def test_write_and_ping_read_files_with_a_bom(setup, tmp_path, capsys):
     assert setup.main(["write", "--answers", str(answers), "--config", str(cfg)]) == 0
     reply.write_bytes(BOM + b'{"ok": true, "lt_client": true, "origin": "https://example.invalid"}')
     assert setup.main(["ping", "verify", "--config", str(cfg), "--reply-file", str(reply)]) == 0
+
+
+def test_doctor_package_hint_omits_the_default_skills_folder(setup, tmp_path, monkeypatch):
+    monkeypatch.setattr(setup, "required_distributions", lambda d: (["absent-example"], [], []))
+    row, = setup.check_packages({"skills_dir": setup.SKILL_DIR.parent, "data": tmp_path})
+    assert "--skills-dir" not in row.fix
+
+
+def test_every_doctor_part_has_a_fix_for_its_fail_lines(setup, capsys):
+    rows = [setup.Result(part, "WARN", "synthetic") for part in setup.PARTS]
+    assert set(setup.FIXES) == set(setup.PARTS)
+    args = setup.build_parser().parse_args(["doctor", "--require", "all"])
+    assert setup._report(rows, args) == 1
+    lines = capsys.readouterr().out.splitlines()[1:]
+    assert len(lines) == len(setup.PARTS)
+    assert all(line.startswith("FAIL ") and line.count("; fix: ") == 1 for line in lines)
+
+
+def test_doctor_names_the_binary_to_install_when_required(setup, monkeypatch, capsys):
+    monkeypatch.setattr(setup.shutil, "which", lambda n: None)
+    assert setup.main(["doctor", "--require", "binaries", "--json"]) == 1
+    rows = {r["detail"].split()[0]: r["fix"] for r in json.loads(capsys.readouterr().out)["results"]
+            if r["part"] == "binaries"}
+    assert rows["pdfinfo"].startswith("apt install poppler-utils") and rows["xmllint"].startswith("apt install libxml2-utils")
+
+
+def test_doctor_fix_for_a_missing_config_file_writes_one(setup, tmp_path):
+    row, = setup.check_config({"config": str(tmp_path / "absent.toml")})
+    assert row.status == "FAIL" and "setup.py write" in row.fix
+
+
+def test_doctor_help_lists_its_exit_codes(setup, capsys):
+    with pytest.raises(SystemExit):
+        setup.main(["doctor", "--help"])
+    assert "Exit codes: 0 no FAIL line, 1 a FAIL line, 2 usage error or crash" in capsys.readouterr().out
+    assert "Exit 0: no FAIL. 1:" in (SCRIPTS.parent / "SKILL.md").read_text(encoding="utf-8")
 
 
 def test_snippet_says_when_the_launcher_is_not_installed(setup, tmp_path, monkeypatch, capsys):

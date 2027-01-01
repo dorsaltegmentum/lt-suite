@@ -60,8 +60,8 @@ The commands below use `SKILL_DIR`, the absolute path to the installed setup ski
 
 7. Run `python3 "$SKILL_DIR/scripts/setup.py" doctor --config <target.toml>`.
    PASS means the check succeeded; WARN identifies a feature dependency or unset optional setting.
-   FAIL requires a fix before the affected feature can run.
-   Exit 0 means no FAIL; exit 1 means FAIL; exit 2 means doctor crashed.
+   FAIL stops the affected feature; the line ends with `; fix:` and one action.
+   Exit 0 means no FAIL; exit 1 means at least one FAIL; exit 2 means a usage error or a crash.
    `--require <part>` promotes that part's WARN lines to FAIL, and accepts repeated flags.
    Parts are python, packages, binaries, fonts, palettes, config, data, and browser.
    Diagram and export use rsvg-convert, pdfinfo, pdftoppm, pdftotext, and xmllint.

@@ -583,6 +583,7 @@ def test_doctor_old_node_fails(sandbox, setup_module, monkeypatch):
     monkeypatch.setattr(setup_module,'chrome_plan',old_node)
     results=setup_module.check_browser({'cfg':config_core().load()})
     assert any(r.status=='FAIL' and 'node 20.18.0 is too old' in r.text for r in results)
+    assert all('install Node.js' in r.fix for r in results if r.status=='FAIL')
 
 
 def test_doctor_http_probe_requires_explicit_flag(sandbox, setup_module, monkeypatch):

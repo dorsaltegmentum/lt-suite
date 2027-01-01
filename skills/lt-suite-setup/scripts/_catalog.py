@@ -127,10 +127,10 @@ def palette_choices(cfg=None, top=4, also=ORIGINAL_PALETTES, ids=None, mode=None
 
 
 def check_palettes(cfg=None):
-    """Doctor lines for the palettes the config asks for: [(status, text)]."""
+    """Doctor lines for the palettes the config asks for: [(status, text)] or (status, text, fix)."""
     pal = palettes_module()
     if pal is None:
-        return [("FAIL", "ltcore.palettes is missing from this install; reinstall the skill")]
+        return [("FAIL", "ltcore.palettes is missing from this install", "reinstall lt-suite")]
     try:
         ids = list((cfg.get("style.palettes", []) if cfg is not None else []) or [])
         print_id = (cfg.get("style.print_palette", "") if cfg is not None else "") or ""
@@ -145,8 +145,7 @@ def check_palettes(cfg=None):
         try:
             th = pal.derive_theme(pid, cfg)
         except pal.PaletteError as exc:
-            out.append(("FAIL", "%s: %s. Choose another with: setup.py set style.palettes "
-                        "'[\"<id>\"]'" % (pid, exc)))
+            out.append(("FAIL", "%s: %s" % (pid, exc)))
             continue
         except Exception as exc:
             out.append(("FAIL", "%s: cannot be derived: %s" % (pid, exc)))
@@ -245,10 +244,10 @@ def fetch_plan(font_id):
 
 
 def check_fonts(cfg=None):
-    """Doctor lines for the sans and mono fonts: [(status, text)]."""
+    """Doctor lines for the sans and mono fonts: [(status, text)] or (status, text, fix)."""
     fonts = fonts_module()
     if fonts is None:
-        return [("FAIL", "ltcore.fonts is missing from this install; reinstall the skill")]
+        return [("FAIL", "ltcore.fonts is missing from this install", "reinstall lt-suite")]
     out = []
     for output, roles in (("pdf", ("sans", "mono")), ("diagram", ("sans", "mono")), ("labels", ("sans",))):
         for role in roles:
