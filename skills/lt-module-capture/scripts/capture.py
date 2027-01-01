@@ -230,7 +230,7 @@ def pick_tab(tabs: list[dict], origin: str, instance: str, wanted: str | None) -
     return found[0][1], found[0][0]
 
 
-def stamp(target: Path, a: argparse.Namespace) -> list[str]:
+def stamp(target: Path, incoming_ref: Path, a: argparse.Namespace) -> list[str]:
     """Run stamp_capture.py on one file; the lines worth showing, or Halt with its reasons."""
     out = io.StringIO()
     flags = (["--config", a.config] if a.config else []) + (["--data-dir", a.data_dir] if a.data_dir else [])
@@ -238,9 +238,12 @@ def stamp(target: Path, a: argparse.Namespace) -> list[str]:
         code = stamp_capture.main([str(target), *flags])
     lines = [plain(line, 200) for line in out.getvalue().split("\n")]
     if code:
+        step = ""
         if any(line.startswith("REFUSED reference") for line in lines):
             lines = [line for line in lines if line.startswith("REFUSED")]  # nothing else about that file
-        raise Halt(INPUT if code == 3 else FAILED, "\n".join([*filter(None, lines[:6]), f"kept: {target}"]))
+            step = (f"; every run stops here while {incoming_ref} exists. "
+                    "Ask the user to move that file to another folder, then run this again.")
+        raise Halt(INPUT if code == 3 else FAILED, "\n".join([*filter(None, lines[:6]), f"kept: {target}{step}"]))
     return [line for line in lines if line.startswith(("KEPT", "REFUSED", "WARN"))]
 
 
@@ -310,7 +313,8 @@ def capture_tab(a, cfg, st: store.Store, browser, origin: str, modules) -> int:
     sink.private_dir(st.data_dir, follow_link=True)
     sink.private_dir(st.run_dir(mid))
     sink.private_dir(logs)
-    held = reference.is_file() or (st.incoming_dir / reference.name).is_file()
+    incoming_ref = st.incoming_dir / reference.name
+    held = reference.is_file() or incoming_ref.is_file()
     module_only = a.module_only or held
 
     def sha() -> str | None:
@@ -331,7 +335,7 @@ def capture_tab(a, cfg, st: store.Store, browser, origin: str, modules) -> int:
         if code != 200:
             raise Halt(FAILED, "\n".join([f"{f['name']}: {answer}", *(f"kept: {k}" for k in kept)]))
         kept.append(st.incoming_dir / json.loads(answer)["file"])
-    notes = stamp(kept[0], a)
+    notes = stamp(kept[0], incoming_ref, a)
 
     plan = media_plan.build_plan(read_module(saved))
     plan_file = st.run_dir(mid) / "media-plan.json"
@@ -345,7 +349,7 @@ def capture_tab(a, cfg, st: store.Store, browser, origin: str, modules) -> int:
         problem = e  # the module is saved: keep the images that arrived, report, then stop
     if receipts:
         stamp_capture.write_json_atomic(logs / "media-receipts.json", {"pages": receipts})
-    notes += stamp(saved, a)
+    notes += stamp(saved, incoming_ref, a)
 
     module = read_module(saved)
     counts, told = recount(module), receipt["summary"]

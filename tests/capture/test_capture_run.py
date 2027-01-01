@@ -288,6 +288,13 @@ def test_a_bad_reference_is_named_without_its_content(world):
     code, _, err = world.run()
     assert code == 1
     assert [line.split(":")[0] for line in err.splitlines()] == ["REFUSED reference", "kept"]
+    bad = world.data / "incoming" / f"reference-{MID}.json"
+    world.edit = None
+    code, _, err = world.run()
+    assert code == 1 and str(bad) in err and "Ask the user to move" in err, "a clean page does not clear it"
+    bad.rename(world.tmp / bad.name)
+    code, out, _ = world.run()
+    assert code == 0 and "reference: saved" in out
 
 
 @pytest.mark.requires_bin("node")
