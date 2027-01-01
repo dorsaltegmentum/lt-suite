@@ -6,7 +6,7 @@ const FS = 14, LH = 18, TAG = 13, PAD = 9, BAND = 38, MARGIN = 12, ROW = 24, GAP
 const PAGES = { portrait: [538.6, 785.2], landscape: [785.2, 538.6] }   // A4 inside 10 mm margins, in pt
 const MAX_SCALE = 0.86                                                  // body text stops growing at 12 pt
 const KEY_ARROWS = { stim: "Causes or supports", req: "Is needed for", inh: "Blocks or reduces", excl: "Argues against" }
-const KEY_DRUGS = { inh: "Treatment blocks or reduces this", stim: "Treatment restores or raises this", out: "Leads to this treatment" }
+const KEY_DRUGS = { inh: "Treatment blocks or reduces this", stim: "Treatment restores or raises this", "out stim": "Leads to this treatment" }
 const pen = document.createElement("canvas").getContext("2d")
 const esc = s => s.replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c])
 const num = v => +v.toFixed(1)
@@ -172,10 +172,10 @@ function placeTitle(s, fig) {
 // key rows for the roles, arrows and marks that occur, in columns across w
 function key(w) {
   const on = new Set(D.stages.flatMap(s => s.boxes.map(b => b.role))), used = new Set(D.lines.map(e => e.kind))
-  const acts = new Map(D.main.flatMap(s => s.boxes.flatMap(b => b.acts || [])).map(a => [a.out ? "out" : a.kind, a]))
+  const acts = new Map(D.main.flatMap(s => s.boxes.flatMap(b => b.acts || [])).map(a => [(a.out ? "out " : "") + a.kind, a]))
   const items = [...Object.keys(D.names).filter(r => on.has(r)).map(r => ({ role: r, text: D.names[r] })),
     ...Object.keys(KEY_ARROWS).filter(k => used.has(k)).map(k => ({ kind: k, text: KEY_ARROWS[k] })),
-    ...[...acts].map(([k, a]) => ({ act: { ...a, label: "", w: 47 }, text: KEY_DRUGS[k] || `Treatment: ${KEY_ARROWS[k].toLowerCase()}` }))]
+    ...[...acts].map(([k, a]) => ({ act: { ...a, label: "", w: 47 }, text: KEY_DRUGS[k] || (a.out ? `${KEY_ARROWS[a.kind]} this treatment` : `Treatment: ${KEY_ARROWS[k].toLowerCase()}`) }))]
   if (D.stages.some(s => s.boxes.some(b => b.flags.includes("key")))) items.push({ bold: true, text: "Key step" })
   if (D.stages.some(s => s.boxes.some(b => /[↑↓]/.test(b.text)))) items.push({ lab: true, text: "Above or below normal" })
   const wide = i => (i.act ? 74 : 62) + width(i.text, TAG), sum = a => a.reduce((n, q) => n + q, 0)

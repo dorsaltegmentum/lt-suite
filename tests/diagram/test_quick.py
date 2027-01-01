@@ -190,6 +190,15 @@ def test_a_drug_in_a_mixed_stage_or_joined_to_a_drug_keeps_its_line(run, tmp_pat
 
 
 @needs_browser
+def test_the_key_says_what_a_step_does_to_a_drug(run, tmp_path):
+    case = ("title: T\nsource: s\n[a] A\nm: Step one | mech\nf: Finding one | sign\n[b] B\nd: Drug one | tx\n"
+            "m -> f\nd -| m\nf -| d\n")
+    assert run(case)[0] == 0
+    svg = (tmp_path / "case.svg").read_text(encoding="utf-8")
+    assert "Blocks or reduces this treatment" in svg and "Leads to this treatment" not in svg
+
+
+@needs_browser
 def test_arrow_heads_on_one_box_stay_apart(run, tmp_path):
     findings = "".join(f"f{i}: Finding {i} | inv\n" for i in range(8))
     arrows = "".join(f"m -> f{i}\nf{i} -> d\n" for i in range(8))
