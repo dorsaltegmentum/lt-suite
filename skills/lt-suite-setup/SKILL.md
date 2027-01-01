@@ -44,7 +44,7 @@ Without a plan, never navigate: the user opens the Lt page.
    Then `python3 "$SKILL_DIR/scripts/setup.py" bootstrap --config <path>`. Tell the user to restart the agent session so lt-chrome reads the config.
 5. `python3 "$SKILL_DIR/scripts/setup.py" doctor --config <path>`
    Explain each FAIL and its fix. Add `--require binaries` for diagram or export work.
-   Codex, Cursor or a fallback WARN: ask "This agent may run the 0.1.0 fallback and ignore browser settings. Copy the launcher to the platform config folder and print a host snippet? Default: no."
+   Cursor, or lt-chrome got no plugin folder: ask "This agent cannot start lt-chrome from the plugin. Copy the launcher to the platform config folder and print a host snippet? Default: no."
    On yes, run `setup.py lt-chrome install`, then `setup.py lt-chrome snippet --host <host>`. Give the user the snippet; never edit the agent's config.
 6. Ask the user to open a signed-in ordinary Lt page; wait.
    `python3 "$SKILL_DIR/scripts/setup.py" ping render --config <path>`

@@ -10,7 +10,7 @@ forbidden routes, adds ``guard_trips`` to the receipt and turns a throw into a r
 Forms:
   expression  ``await (async () => {...})();`` for tools that evaluate text (Claude in Chrome
               ``javascript_tool``, the DevTools console). It ends in a top-level await.
-  function    ``async () => {...}`` for tools that call a function (chrome-devtools-mcp
+  function    ``async () => {...}`` for tools that call a function (lt-chrome
               ``evaluate_script`` with ``sourcePath``, Playwright MCP ``browser_evaluate``).
   --stub      gzip base64 carries a parameterized body verified before execution through new Function.
   --cache     load compressed code from origin storage and request payload on misses.
@@ -142,13 +142,13 @@ LEGACY_PLAN = (
 
 
 # One host's verb mapping, printed by ``adapter <host>`` so an agent reads only its own.
-_LT_CHROME = """lt-chrome (chrome-devtools-mcp 1.12.0)
+_LT_CHROME = """lt-chrome
 tab: list_pages, then select_page on the existing Lt tab. Never new_page for Lt.
 navigate: navigate_page type="url" handleBeforeUnload="dismiss". Never pass initScript. Tab did not move: a save is pending; stop and run the fresh-load verify.
 eval_file: evaluate_script with sourcePath=<path>, format="function". Render with --form function --no-stub.
 upload: page JavaScript through eval_file.
 screenshot: take_screenshot filePath=<file>.
-Local files must sit in the server's roots or its os.tmpdir(). Never add --experimentalVision or an input tool."""
+Both paths must be absolute. Never add an input tool."""
 _INLINE = """Inline protocol (render --cache sends a loader; the page cache or body server holds the code):
 1. Render with --cache, run the file's exact text, read the receipt.
 2. On need:"payload", render again with --stub instead of --cache; keep form, arguments, plan and net flags. For a large payload add --chunk-bytes 20000, run each chunk in order, and compare its {i,len,sha16} receipt with the printed one. Stop on any mismatch and render a fresh set.

@@ -70,7 +70,7 @@ Uploads set the intended panel's file input through page JavaScript. Do not subs
 
 The page guards contain accidents in lt-suite's own scripts and raw tool calls within the same document. They cannot stop agent-authored JavaScript, direct HTTP requests, code in another frame or browser-initiated navigation. The guard counts uncancellable navigation as `uncancelable`.
 
-Controls outside the page depend on the agent running only files written by `ltjs.py render` and the configured `lt-chrome` server running with `--no-category-input`. That server exposes no click, type, key, upload or dialog tools. Its generated configuration also disables network, memory, performance and emulation categories. `evaluate_script` still executes arbitrary JavaScript, so these controls require the agent to follow the script-only rule.
+Controls outside the page depend on the agent running only files written by `ltjs.py render` and on the `lt-chrome` server, which has 5 tools and none that click, type, press keys, upload or answer dialogs. `evaluate_script` still executes arbitrary JavaScript, so these controls require the agent to follow the script-only rule.
 
 See [browser guard limits](browser-adapters.md#what-the-guard-cannot-do).
 
@@ -130,11 +130,10 @@ Model-answer reading is enabled by default. Set `model_answer.read = false` to d
 
 See [academic integrity](academic-integrity.md) and [provenance](provenance.md).
 
-lt-chrome reads only browser settings. A quiet adapter serves zero tools when the plugin folder resolves.
-Hosts without that folder run the 0.1.0 fallback and print one warning; doctor reports the fallback record.
-All 15 legacy tools retain the rendered-script rule, including fallback sessions.
+lt-chrome reads only browser settings. A quiet adapter serves zero tools.
+Without the plugin folder lt-chrome serves no tools and names the setup commands.
 The launcher constrains explicit DevTools addresses to loopback HTTP with port 1 to 65535.
-The server trusts local discovery replies and DevToolsActivePort; doctor checks the path line and offers an explicit HTTP probe.
+The server takes only a port and a WebSocket path from local discovery replies and DevToolsActivePort; doctor checks the path line and offers an explicit HTTP probe.
 lt-suite never launches a browser, creates a profile or copies a signed-in profile.
 
 

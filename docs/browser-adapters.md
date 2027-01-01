@@ -27,14 +27,14 @@ The `browser.adapter = "auto"` setting chooses the first available adapter in th
 | Priority | Adapter |
 |---|---|
 | `1` | Claude in Chrome |
-| `2` | `lt-chrome`, using chrome-devtools-mcp |
+| `2` | `lt-chrome` |
 | `3` | Playwright MCP |
 | `4` | Manual paste |
 
 | Agent or backend | `tab` | `navigate` | `eval_file` | `upload` | `screenshot` |
 |---|---|---|---|---|---|
 | Claude in Chrome, Claude Code or Desktop | `tabs_context_mcp` | `navigate` | `javascript_tool`, loader and compressed payload protocol | Page JS through `eval_file` | `computer`, action `screenshot` |
-| chrome-devtools-mcp 1.12.0, server `lt-chrome` | `list_pages`, `select_page` | `navigate_page`, type `url`, `handleBeforeUnload: "dismiss"` | `evaluate_script`, function file through `sourcePath` | Page JS through `eval_file` | `take_screenshot(filePath)` |
+| `lt-chrome`, any host | `list_pages`, `select_page` | `navigate_page`, type `url`, `handleBeforeUnload: "dismiss"` | `evaluate_script`, function file through `sourcePath` | Page JS through `eval_file` | `take_screenshot(filePath)` |
 | Playwright MCP 0.0.83, `--extension` | `browser_tabs`, list/select | `browser_navigate` | `browser_evaluate`, rendered function text | Page JS through `eval_file` | `browser_take_screenshot` |
 | Antigravity, `lt-chrome` in `mcp_config.json` | `list_pages`, `select_page` | `navigate_page` | `evaluate_script`, function file through `sourcePath` | Page JS through `eval_file` | `take_screenshot` |
 | Gemini CLI, `lt-chrome` in `gemini-extension.json` | `list_pages`, `select_page` | `navigate_page` | `evaluate_script`, function file through `sourcePath` | Page JS through `eval_file` | `take_screenshot` |
@@ -47,8 +47,8 @@ The `browser.adapter = "auto"` setting chooses the first available adapter in th
 ### Configurable lt-chrome startup
 
 `browser.adapter` controls lt-chrome when the host passes its plugin folder.
-`auto`, `chrome-devtools-mcp` and `antigravity` start the pinned 1.12.0 server.
-`claude-in-chrome`, `playwright-mcp` and `manual-paste` serve zero tools without npx or network access.
+`auto`, `chrome-devtools-mcp` and `antigravity` make lt-chrome serve its 5 tools; the three values differ only in the script form that setup renders.
+`claude-in-chrome`, `playwright-mcp` and `manual-paste` serve zero tools.
 Restart the agent after changing the config.
 A workspace `lt-suite.toml` cannot start lt-chrome when the platform config chose a quiet adapter.
 An explicit `LT_SUITE_CONFIG` takes precedence over both files.
@@ -77,22 +77,20 @@ Start that browser yourself with `--remote-debugging-port` and a separate `--use
 lt-suite creates no browser or profile. Turn remote debugging off after the session.
 
 The loopback rule constrains the configured first hop.
-The pinned server follows the listener's WebSocket address and redirects; auto-connect trusts DevToolsActivePort.
-A local process controlling that listener or profile can redirect the connection.
+lt-chrome takes only the WebSocket path from the listener or from DevToolsActivePort and always connects to the loopback address itself.
+A local process controlling that listener or profile can still answer as the browser.
 Doctor checks the path line and, only with `--probe-devtools`, checks HTTP discovery's WebSocket host.
 `lt.allowed_url_patterns` remains unwired.
 
-The launcher disables the server's own cd4a config discovery and removes its inherited feature variables.
-It runs `npx --no-workspaces` under the platform cache's `lt-chrome/run` folder with a `package.json` stop file.
-An unwritable cache restores 0.1.0's agent working folder and prints a warning.
-npm still searches ancestor `node_modules/.bin` for `node` and `sh`; the environment and the user's folders remain trusted inputs.
+lt-chrome runs in the host's `node` process. It starts no other program for the browser connection and installs no package.
 
-Hosts that expose no usable plugin folder run the 0.1.0 auto-connect fallback, ignoring browser settings.
-One stderr line explains the fallback; doctor reports its separate last-fallback record.
-Plugin-folder expansion in Codex, Antigravity, Copilot and VS Code remains unverified.
-For paste-in hosts, approve `setup.py lt-chrome install`, then merge `setup.py lt-chrome snippet --host <host>` output.
+The plugin's start command needs the plugin folder from the host.
+Claude Code, Copilot CLI, Gemini CLI and Antigravity document that they pass it.
+Codex and VS Code load `mcp.json` under the Agent Plugins specification, which requires it.
+Cursor does not pass it, and the skill installer configures no MCP server.
+Without the folder lt-chrome answers `initialize` with an error that names the two setup commands below, and exits with code 1.
+For such a host, approve `setup.py lt-chrome install`, then merge `setup.py lt-chrome snippet --host <host>` output.
 Supported hosts: `codex`, `cursor`, `vscode`, `copilot`, `gemini-settings`, `antigravity`.
-Static `examples/mcp/` entries remain a hardened 0.1.0 fallback and ignore browser settings.
 `setup.py lt-chrome plan --json` prints the redacted startup decision.
 Run `lt-chrome install` again after upgrading the skill; doctor warns when the stable copy is stale.
 Doctor also warns when the stable copy is missing and the config serves lt-chrome tools; plugin hosts do not need it.
@@ -115,10 +113,10 @@ lt-chrome first requests `/json/version` from the `browser.devtools_url` port.
 When the browser answers, lt-chrome connects directly, as without the socket (route `direct`).
 When the port is silent, lt-chrome requests `/json/version` through the socket.
 After a DevTools answer, it listens on a free port of the same loopback address and forwards each connection to the socket (route `socket`).
-chrome-devtools-mcp gets that port as its `--browserUrl`; the browser builds `webSocketDebuggerUrl` from the request's Host header, so the WebSocket also comes back through the bridge.
-Before chrome-devtools-mcp starts, lt-chrome requests `/json/version` through its own bridge, which catches a browser that stopped after the first check.
+The browser builds `webSocketDebuggerUrl` from the request's Host header, so the WebSocket also comes back through the bridge.
+Before it serves tools, lt-chrome requests `/json/version` through its own bridge, which catches a browser that stopped after the first check.
 A normal close on one side ends the other side after its queued bytes; an error closes both.
-The listener closes when chrome-devtools-mcp exits or lt-chrome receives SIGINT, SIGTERM or SIGHUP.
+The listener closes when lt-chrome exits.
 
 lt-chrome serves no tools and states the reason when the socket is missing, is not a socket, reaches no DevTools listener, or no loopback port can be bound.
 It never falls back to auto-connect.
@@ -131,42 +129,18 @@ Inside the sandbox, any local process can use the forwarded port while lt-chrome
 Doctor checks the same socket rules, and reports the route its own probe chooses and the route and refusal reason of each agent's last start.
 Windows does not support `browser.devtools_socket`.
 
-### `lt-chrome` (chrome-devtools-mcp 1.12.0)
+### `lt-chrome` tools
 
 The `lt-chrome` server serves 5 tools itself: `list_pages`, `select_page`, `navigate_page`, `evaluate_script` and `take_screenshot`.
-When the agent passes no plugin folder, the start command runs chrome-devtools-mcp 1.12.0 through npx instead.
-The arguments below remove whole tool categories from that fallback.
-Claude Code's `.mcp.json` cannot filter tools; these arguments are what removes the input tools there.
-
-| Argument | Removes |
-|---|---|
-| `--no-category-input` | `click`, `click_at`, `hover`, `fill`, `type_text`, `drag`, `fill_form`, `upload_file`, `press_key`, `handle_dialog` |
-| `--no-category-network` | `list_network_requests`, `get_network_request` (request headers, cookies included) |
-| `--no-category-memory` | `take_heapsnapshot` (strings from page memory) |
-| `--no-category-performance` | `performance_start_trace`, `performance_stop_trace`, `performance_analyze_insight` |
-| `--no-category-emulation` | `emulate`, `resize_page` |
-| `--redact-network-headers` | Sensitive headers in any network output that remains |
-
-A `tools/list` call against the pinned 1.12.0 package returned 32 tools with the default arguments and 15 with the arguments above.
-The fallback set is `close_page`, `evaluate_script`, `get_console_message`, `get_css_styles`, `lighthouse_audit`, `list_console_messages`, `list_pages`, `navigate_page`, `new_page`, `screencast_start`, `screencast_stop`, `select_page`, `take_screenshot`, `take_snapshot` and `wait_for`.
-The 15 include the 5 tools that lt-chrome serves itself.
-`click_at` appears only with `--experimentalVision`; never pass that flag.
-
 The per-client lists stay as a second layer.
 Antigravity uses `disabledTools` and Gemini CLI uses `excludeTools`; both deny `new_page`, `click`, `click_at`, `drag`, `fill`, `fill_form`, `hover`, `press_key`, `type_text`, `upload_file` and `handle_dialog`.
 Codex uses `enabled_tools`, which allows only the verbs' tools.
 Keep Gemini's user MCP configuration at `trust: false` so tool confirmations remain enabled.
 Gemini extension server declarations do not support the user configuration's `trust` field.
 
-Two optional `--blockedUrlPattern` arguments stop the server from navigating to Lt's completion and checkpoint routes:
-`--blockedUrlPattern=*://*/i/*/student/courses/*/runs/*/run/complete*` and `--blockedUrlPattern=*://*/i/*/student/courses/*/runs/*/run/checkpoint*`.
-The server refuses `--blockedUrlPattern` together with `--allowedUrlPattern`, so a configuration uses one or the other.
-Whether Lt's own requests match these patterns is not yet measured on a live run.
-
-Call `navigate_page` with `handleBeforeUnload: "dismiss"`.
-The server's default is `"accept"`, which leaves a page even when Lt warns that a save is still pending.
+`navigate_page` always dismisses a `beforeunload` prompt and refuses `handleBeforeUnload: "accept"`, because Lt uses that prompt when a save is still pending.
 When a dismissed prompt keeps the tab on its page, stop and run the fresh-load verify of that page.
-Never pass `initScript` to `navigate_page`; it runs unrendered JavaScript before Lt loads.
+`initScript` and every other argument are refused.
 
 ### Playwright MCP 0.0.83
 
@@ -213,7 +187,7 @@ python3 "$SKILL_DIR/scripts/_shared/ltcore/ltjs.py" render <name> --form functio
 | Form | Output | Consumer |
 |---|---|---|
 | `expression` | An asynchronous expression ending with top-level `await` | Claude in Chrome or manual DevTools paste |
-| `function` | An `async () => { ... }` function | chrome-devtools-mcp or Playwright MCP |
+| `function` | An `async () => { ... }` function | lt-chrome or Playwright MCP |
 | `--stub` | Gzip base64 script plus a SHA-256 integrity check | Inline tools receiving their first payload |
 | `--cache` | Loader for verified compressed code in origin storage | Claude in Chrome, Playwright text and manual paste |
 | `--chunk-bytes 20000` | Numbered payload files and verified snippets | Inline tools with large first payloads |
@@ -383,7 +357,7 @@ The folder must be a real directory owned by you with mode `0700`; the renderer 
 A symlink, a folder owned by another account, or a folder with group or other permission bits makes `render` exit 2 with `unsafe js_tmp_dir`.
 Each render creates a new file `<name>-<sha8>-<random8>.js` with mode `0600` and never follows or reuses an existing path.
 On a shared machine this stops another account from reading drafts or swapping a script between `render` and `evaluate_script`.
-The folder must also be readable by the MCP server: chrome-devtools-mcp reads `sourcePath` only within its roots or its own `os.tmpdir()`.
+lt-chrome must run as the same account, because it reads `sourcePath` itself.
 The setup skill renders `ping`, evaluates it, and records the folder that worked as `browser.js_tmp_dir`.
 
 ## URL validation and navigation
@@ -578,34 +552,27 @@ The `upload` receipt identifies assigned bytes; fresh-load verification checks t
 | Claude in Chrome `javascript_tool` | A non-awaited promise returns `{}` | Preserve the rendered expression's top-level `await`. |
 | Claude in Chrome native upload | 10 MB per call | lt-suite uses page uploads and retains its own 8 MB check. |
 | Claude in Chrome dialogs | JavaScript alert or confirm dialogs block execution | Hand control to the user. |
-| chrome-devtools-mcp `evaluate_script` | Local `sourcePath` requires version 1.11.0 or later | Use lt-suite's exact 1.12.0 pin. |
-| chrome-devtools-mcp file access | Files must reside within server roots or its own `os.tmpdir()` | Render locally into an accepted directory; pass local paths only. |
-| chrome-devtools-mcp `navigate_page` | Accepts `beforeunload` prompts by default | Pass `handleBeforeUnload: "dismiss"`; never pass `initScript`. |
+| lt-chrome `evaluate_script` | Reads an absolute `.js` path of at most 8 MB; refuses inline text | Pass the path that `render` printed as `sourcePath`. |
+| lt-chrome `navigate_page` | Dismisses a `beforeunload` prompt and reports unsaved work | Run the fresh-load verify; never pass `initScript`. |
 | Playwright MCP `browser_evaluate` | Takes function text; `filename` names an output file | Read the rendered file and pass its text. |
 | Playwright MCP file access | Files use workspace roots or the working directory by default | Keep file operations within those roots. |
 | Antigravity MCP | 180 s per call and 300 s to connect | Keep each browser call within its configured timeout. |
 | Antigravity browser | IDE browsing uses a separate profile; `/browser` profile reuse is not verified | Use the configured `lt-chrome` server. |
 | Codex MCP startup | Default startup timeout is 10 s | Set `startup_timeout_sec = 30` for `lt-chrome`. |
-| Chrome `--allowedUrlPattern` | Requires Chrome 149 or later; also filters subresources; excludes `--blockedUrlPattern` | Include the required Lt page, asset, and API hosts. |
-| Chrome `--autoConnect` | Requires Chrome 144 or later; attaches to every tab of the browser | Prefer a separate Chrome profile for Lt. |
+| Chrome auto-connect | Requires Chrome 144 or later; attaches to every tab of the browser | Prefer a separate Chrome profile for Lt. |
 | Chrome debug switches | Chrome 136 or later ignores them on the default profile | Use the existing-browser connection; never copy a signed-in profile. |
 | Manual paste | The agent cannot execute browser calls directly | The user pastes expressions and returns each JSON receipt. |
 
-Doctor pre-fetches chrome-devtools-mcp 1.12.0 for explicit Chromium and Antigravity adapters.
-Quiet adapters skip npx and pre-fetch; Automatic can opt in with `--prefetch-mcp`.
 Live Lt capture, fill, upload, and boundary compatibility across these adapters remains unverified.
 
 ## Codex configuration example
 
 Approve `setup.py lt-chrome install`, then merge `setup.py lt-chrome snippet --host codex` into your config.
-The snippet keeps the 6-tool allowlist, a 30-second startup timeout and approval prompts.
+The snippet keeps the 5-tool allowlist, a 30-second startup timeout and approval prompts.
 It forwards the config and platform-directory environment variables.
-Use `examples/mcp/codex-config.toml` only for the static fallback, which ignores browser settings.
 
-On Chrome 149 or later, you may add `--allowedUrlPattern` with your Lt host, for example `https://example.lt.app`, in place of the `--blockedUrlPattern` pair.
-That allowlist also blocks subresources, so list the Lt asset and API hosts too.
 Codex reads project configuration only when the project has been trusted.
-The generated client configuration snippets live in the repository's `examples/mcp/` directory.
+Generated Playwright MCP snippets live in the repository's `examples/mcp/` directory.
 
 ## Credentials
 

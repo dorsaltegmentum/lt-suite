@@ -53,7 +53,6 @@ function get(port) {
     }).on('error', reject);
   });
 }
-function listenerPort(plan) { return chrome.listener(plan).port; }
 function sandbox(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ltc-'));
   t.after(() => fs.rmSync(dir, {recursive: true, force: true}));
@@ -76,14 +75,12 @@ async function bridgeSetup(t) {
   return {dir: dir, hosts: hosts, file: file, devtools: devtools};
 }
 
-test('lt-chrome socket: plan resolves the socket path and keeps browserUrl', {skip: !unix}, (t) => {
+test('lt-chrome socket: plan resolves the socket path', {skip: !unix}, (t) => {
   const dir = sandbox(t);
   const plan = planFor(dir, 9, 'run/devtools.sock');
   assert.equal(plan.action, 'start');
   assert.equal(plan.route, 'direct');
   assert.equal(plan.socket_path, path.join(dir, 'run', 'devtools.sock'));
-  assert.ok(plan.argv.includes('--browserUrl=http://127.0.0.1:9'));
-  assert.ok(!plan.argv.includes('--autoConnect'));
 });
 test('lt-chrome socket: needs devtools_url and plain path characters', (t) => {
   const dir = sandbox(t);
@@ -112,7 +109,7 @@ test('lt-chrome socket: direct route when the DevTools port answers', {skip: !un
   assert.equal(plan.action, 'start');
   assert.equal(plan.route, 'direct');
   assert.deepEqual(hosts, ['127.0.0.1:' + port]);
-  assert.ok(plan.argv.includes('--browserUrl=http://127.0.0.1:' + port));
+  assert.equal(plan.bridge_port, undefined);
 });
 test('lt-chrome socket: socket route forwards a free loopback port and leaves the configured port alone', {skip: !unix}, async (t) => {
   const s = await bridgeSetup(t), port = await freePort();
@@ -125,8 +122,7 @@ test('lt-chrome socket: socket route forwards a free loopback port and leaves th
   const own = bridge.address().port;
   assert.notEqual(own, port);
   assert.equal(bridge.address().address, '127.0.0.1');
-  assert.ok(plan.argv.includes('--browserUrl=http://127.0.0.1:' + own), plan.argv.join(' '));
-  assert.ok(!plan.argv.includes('--browserUrl=http://127.0.0.1:' + port));
+  assert.equal(plan.bridge_port, own);
   const answer = await get(own);
   assert.equal(answer.status, 200);
   assert.equal(JSON.parse(answer.body).webSocketDebuggerUrl, 'ws://127.0.0.1:' + own + '/devtools/browser/synthetic');
@@ -152,7 +148,6 @@ test('lt-chrome socket: a browser that stops after the route probe refuses and f
   assert.equal(plan.route, 'socket');
   await close(s.devtools);
   await assert.rejects(chrome.openBridge(plan), /the bridge does not reach DevTools through/);
-  assert.ok(plan.argv.some((a) => a.indexOf('--browserUrl=http://127.0.0.1:' + listenerPort(plan)) === 0));
 });
 test('lt-chrome socket: a normal upstream close keeps the bytes still queued for the client', async () => {
   const {Duplex} = require('node:stream');
@@ -186,7 +181,6 @@ test('lt-chrome socket: missing socket refuses without auto-connect', {skip: !un
   assert.equal(await chrome.prepare(plan, false), null);
   assert.equal(plan.action, 'refuse');
   assert.match(plan.reason, /no socket exists at .*absent\.sock/);
-  assert.deepEqual(plan.argv, []);
 });
 test('lt-chrome socket: a file that is not a socket refuses', {skip: !unix}, async (t) => {
   const dir = sandbox(t), port = await freePort(), file = path.join(dir, 'plain.sock');
@@ -237,7 +231,7 @@ test('lt-chrome socket: --plan reports the route and hides the URL', {skip: !uni
   planFor(s.dir, port, s.file);
   // Asynchronous: the synthetic listeners in this process must keep answering.
   const out = await new Promise((resolve, reject) => {
-    cp.execFile(process.execPath, [LAUNCHER, '--plan', '--redact'], {cwd: s.dir, env: env(s.dir), encoding: 'utf8'},
+    cp.execFile(process.execPath, [LAUNCHER, '--plan'], {cwd: s.dir, env: env(s.dir), encoding: 'utf8'},
       (error, stdout) => (error ? reject(error) : resolve(stdout)));
   });
   const plan = JSON.parse(out);
@@ -283,7 +277,7 @@ test('lt-chrome socket: a kernel-chosen port equal to the configured port is rep
   const bridge = await chrome.openBridge(plan, [port]);
   t.after(() => close(bridge));
   assert.notEqual(bridge.address().port, port);
-  assert.ok(plan.argv.includes('--browserUrl=http://127.0.0.1:' + bridge.address().port));
+  assert.equal(plan.bridge_port, bridge.address().port);
   await close(await listen(net.createServer(), {host: '127.0.0.1', port: port}));
 });
 test('lt-chrome socket: a socket in a folder others can write refuses before any bind', {skip: !unix}, async (t) => {

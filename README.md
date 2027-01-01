@@ -52,8 +52,8 @@ It installs Python dependencies in an external environment and runs `doctor`.
 Use Python 3.11+ and Node.js 22.20+ for the documented installer routes.
 Setup chooses Claude in Chrome or a Chromium browser through lt-chrome.
 For auto-connect, enable remote debugging at `chrome://inspect/#remote-debugging` in Chrome 144+.
-Quiet adapters expose zero lt-chrome tools when the host passes its plugin folder.
-Other hosts retain the 0.1.0 auto-connect fallback; doctor reports it.
+Quiet adapters expose zero lt-chrome tools.
+A host that passes no plugin folder gets an error that names the setup commands.
 Restart the agent after changing browser settings.
 Sign in to Lt yourself, then approve the browser connection.
 The suite uses your existing tab.
@@ -74,14 +74,13 @@ Claude Code 2.1.306 passed local validation, plugin loading and discovery of all
 ```sh
 codex plugin marketplace add dorsaltegmentum/lt-suite
 codex plugin add lt-suite@lt-suite
-# After setup approval, run setup.py lt-chrome install.
-# Merge setup.py lt-chrome snippet --host codex output into your config.
-# Restart Codex and ask: "Set up lt-suite".
+# Start a new session and ask: "Set up lt-suite".
+# If lt-chrome reports no plugin folder, approve setup.py lt-chrome install.
+# Then merge setup.py lt-chrome snippet --host codex output into your config.
 ```
 
 Codex CLI 0.162.1 discovered all 6 skills through plugins, project skills and user skills.
-The generated host snippet restricts 6 tools and keeps action approval enabled.
-Static MCP examples remain a fallback that ignores browser settings.
+The host snippet allows 5 tools and keeps action approval enabled.
 
 ### Gemini CLI
 
@@ -132,7 +131,7 @@ The installer route and Cursor runtime have separate verification steps.
 ```sh
 npx skills add dorsaltegmentum/lt-suite
 # Choose your agent; the installer adds skills.
-# Add a browser adapter from examples/mcp/, or use manual paste.
+# Merge setup.py lt-chrome snippet --host <host> output, or use manual paste.
 # Ask: "Set up lt-suite".
 ```
 

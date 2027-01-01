@@ -18,24 +18,13 @@ OUTPUTS = [
     ".claude-plugin/plugin.json", ".claude-plugin/marketplace.json",
     "plugin.json", "mcp.json", ".mcp.json", "mcp_config.json",
     "gemini-extension.json", "rules/lt-suite-safety.md",
-    "examples/mcp/codex-config.toml", "examples/mcp/cursor-mcp.json",
-    "examples/mcp/vscode-mcp.json", "examples/mcp/antigravity-mcp.json",
-    "examples/mcp/gemini-settings.json", "examples/mcp/copilot-mcp-config.json",
+    "examples/mcp/playwright-codex.toml", "examples/mcp/playwright-gemini.json",
+    "examples/mcp/playwright-antigravity.json",
 ]
 DISABLED = {
     "new_page", "click", "click_at", "drag", "fill", "fill_form", "hover", "press_key",
     "type_text", "upload_file", "handle_dialog",
 }
-ENABLED = {
-    "list_pages", "select_page", "navigate_page", "evaluate_script",
-    "take_screenshot",
-}
-ARGS = [
-    "-y", "chrome-devtools-mcp@1.12.0", "--autoConnect",
-    "--no-usage-statistics", "--no-performance-crux",
-    "--no-category-input", "--no-category-network", "--no-category-memory",
-    "--no-category-performance", "--no-category-emulation", "--redact-network-headers",
-]
 
 
 @pytest.fixture
@@ -162,36 +151,17 @@ def test_icon_reaches_the_claude_manifest_without_closed_schema_fields(source):
 def test_pinned_mcp_commands_and_platform_tool_filters(source):
     # Catches input tools returning through a platform's wrong filter spelling.
     assert run(source).returncode == 0
-    for name in OUTPUTS:
-        if not name.endswith(".json") or "plugin" in name and name != "gemini-extension.json":
-            continue
-        data = read(source, name)
-        key = "servers" if name.endswith("vscode-mcp.json") else "mcpServers"
-        server = data[key]["lt-chrome"]
-        if name.startswith("examples/"):
-            assert server["command"] == "npx"
-            assert server["args"] == ["--no-workspaces", *ARGS]
-            assert server["env"]["CHROME_DEVTOOLS_MCP_NO_CONFIG_DISCOVERY"] == "1"
-        else:
-            assert server["command"] == "node"
-            assert server["args"][0] == "-e"
-            assert server["args"][2] == "--"
-            assert "via=" + name in server["args"]
-    for name in ("gemini-extension.json", "examples/mcp/gemini-settings.json"):
+    for name in ("mcp.json", ".mcp.json", "mcp_config.json", "gemini-extension.json"):
         server = read(source, name)["mcpServers"]["lt-chrome"]
-        assert set(server["excludeTools"]) == DISABLED
+        assert server["command"] == "node"
+        assert server["args"][0] == "-e"
+        assert server["args"][2] == "--"
+        assert "via=" + name in server["args"]
+    server = read(source, "gemini-extension.json")["mcpServers"]["lt-chrome"]
+    assert set(server["excludeTools"]) == DISABLED
     # Gemini's extension reference excludes trust from extension server fields.
     assert "trust" not in read(source, "gemini-extension.json")["mcpServers"]["lt-chrome"]
-    assert read(source, "examples/mcp/gemini-settings.json")["mcpServers"]["lt-chrome"]["trust"] is False
-    for name in ("mcp_config.json", "examples/mcp/antigravity-mcp.json"):
-        assert set(read(source, name)["mcpServers"]["lt-chrome"]["disabledTools"]) == DISABLED
-    codex = tomllib.loads((source / "examples/mcp/codex-config.toml").read_text(encoding='utf-8'))
-    server = codex["mcp_servers"]["lt-chrome"]
-    assert set(server["enabled_tools"]) == ENABLED
-    assert not ENABLED & DISABLED
-    assert server["command"] == "npx" and server["args"] == ["--no-workspaces", *ARGS]
-    assert server["startup_timeout_sec"] == 30
-    assert server["default_tools_approval_mode"] == "prompt"
+    assert set(read(source, "mcp_config.json")["mcpServers"]["lt-chrome"]["disabledTools"]) == DISABLED
 
 
 @pytest.mark.parametrize("metadata", [
@@ -247,10 +217,7 @@ def test_source_changes_reach_manifests_and_safety_rule(source):
 def test_coordinate_click_is_denied_on_each_denylist_platform(source):
     # click_at can appear when vision is enabled; every deny-list client must exclude it.
     assert run(source).returncode == 0
-    for name, field in (("gemini-extension.json", "excludeTools"),
-                        ("examples/mcp/gemini-settings.json", "excludeTools"),
-                        ("mcp_config.json", "disabledTools"),
-                        ("examples/mcp/antigravity-mcp.json", "disabledTools")):
+    for name, field in (("gemini-extension.json", "excludeTools"), ("mcp_config.json", "disabledTools")):
         assert "click_at" in read(source, name)["mcpServers"]["lt-chrome"][field], name
 
 
@@ -333,21 +300,7 @@ def test_playwright_filter_sets_cover_the_observed_runtime_catalog():
 def test_check_reports_stale_pins_block(source):
     assert run(source).returncode == 0
     launcher = source / "shared/lt_chrome/lt-chrome.cjs"
-    launcher.write_text(launcher.read_text(encoding='utf-8').replace('"package":"chrome-devtools-mcp@1.12.0"', '"package":"stale"'), encoding='utf-8', newline="\n")
+    launcher.write_text(launcher.read_text(encoding='utf-8').replace('"min_major":20', '"min_major":1'), encoding='utf-8', newline="\n")
     result = run(source, "--check")
     assert result.returncode == 1
     assert "shared/lt_chrome/lt-chrome.cjs" in result.stdout
-
-
-def test_examples_carry_hardening_env(source):
-    assert run(source).returncode == 0
-    for name in OUTPUTS:
-        if not name.startswith("examples/mcp/"):
-            continue
-        if name.endswith(".toml"):
-            data = tomllib.loads((source / name).read_text(encoding='utf-8'))["mcp_servers"]
-        else:
-            doc = read(source, name)
-            data = doc.get("mcpServers", doc.get("servers"))
-        env = data["lt-chrome"]["env"]
-        assert env == {"CHROME_DEVTOOLS_MCP_NO_CONFIG_DISCOVERY": "1", "CHROME_DEVTOOLS_MCP_NO_UPDATE_CHECKS": "1", "CHROME_DEVTOOLS_MCP_CATEGORY_EXPERIMENTAL_THIRD_PARTY": ""}

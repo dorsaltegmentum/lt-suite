@@ -62,9 +62,8 @@ _req_spec.loader.exec_module(_req_module)
 requirement_applies = _req_module.requirement_applies
 MIN_PYTHON = (3, 11)
 GUARD_ENV = "LT_SUITE_BOOTSTRAPPED"
-MCP_PACKAGE = "chrome-devtools-mcp@1.12.0"
 # BEGIN generated lt-chrome host data from packaging/plugin.toml and shared/schemas/config.schema.json
-CHROME_HOST_DATA = {'browser_keys': ['adapter', 'body_server', 'chromium', 'chromium_user_data_dir', 'devtools_socket', 'devtools_url', 'js_tmp_dir', 'lib_mode', 'lib_port', 'sink_port', 'transport'], 'enabled': ['list_pages', 'select_page', 'navigate_page', 'evaluate_script', 'take_screenshot'], 'disabled': ['new_page', 'click', 'click_at', 'drag', 'fill', 'fill_form', 'hover', 'press_key', 'type_text', 'upload_file', 'handle_dialog'], 'integrity': 'sha512-lAGpH0zXT1ZdaPefP1KK/MvxwihOlu7VGQ7p4wbhD9OhN17vUC4KWk/ImUYR9DE4s+7r4r0ySV4xr2OkTa7ZMA==', 'node_gate': {'min_major': 20, '20': 19, '22': 12}, 'version': '0.2.4', 'fixed_args': ['--no-usage-statistics', '--no-performance-crux', '--no-category-input', '--no-category-network', '--no-category-memory', '--no-category-performance', '--no-category-emulation', '--redact-network-headers']}
+CHROME_HOST_DATA = {'browser_keys': ['adapter', 'body_server', 'chromium', 'chromium_user_data_dir', 'devtools_socket', 'devtools_url', 'js_tmp_dir', 'lib_mode', 'lib_port', 'sink_port', 'transport'], 'enabled': ['list_pages', 'select_page', 'navigate_page', 'evaluate_script', 'take_screenshot'], 'disabled': ['new_page', 'click', 'click_at', 'drag', 'fill', 'fill_form', 'hover', 'press_key', 'type_text', 'upload_file', 'handle_dialog'], 'node_gate': {'min_major': 20, '20': 19, '22': 12}, 'version': '0.2.4'}
 # END generated lt-chrome host data
 KNOWN_SKILLS = ("lt-suite-setup", "lt-module-capture", "lt-module-answer",
                 "lt-module-fill", "lt-module-export", "mechanistic-diagram")
@@ -1129,7 +1128,7 @@ def chrome_plan(config_path=None):
     env = dict(os.environ)
     if config_path:
         env["LT_SUITE_CONFIG"] = str(config_path)
-    rc, output, _ = run([node, chrome_launcher(), "--plan", "--redact"], env=env)
+    rc, output, _ = run([node, chrome_launcher(), "--plan"], env=env)
     if rc:
         raise ValueError("lt-chrome plan failed; reinstall lt-suite and check Node.js")
     try:
@@ -1298,9 +1297,7 @@ def check_browser(ctx):
         major, minor = [int(v) for v in version.split(".")[:2]]
         gate = CHROME_HOST_DATA["node_gate"]
         old = major < gate["min_major"] or (str(major) in gate and minor < gate[str(major)])
-        add("FAIL" if old else "WARN" if major == 21 else "PASS",
-            "node %s%s" % (version, " is too old" if old else
-                " is outside chrome-devtools-mcp's supported range" if major == 21 else ""))
+        add("FAIL" if old else "PASS", "node %s%s" % (version, " is too old" if old else ""))
         if cfg is not None and getattr(cfg, "path", None) and plan["action"] != "refuse":
             for key, value in plan["browser"].items():
                 expected = cfg.get("browser." + key, "")
@@ -1323,51 +1320,34 @@ def check_browser(ctx):
         add("PASS", "adapter %s: lt-chrome serves no tools%s" % (adapter,
             "; setup step 7 checks Claude in Chrome" if adapter == "claude-in-chrome" else ""))
     elif adapter == "auto":
-        add("PASS", "adapter auto: the agent picks Claude in Chrome, then lt-chrome (%s), then Playwright MCP, then manual paste" % MCP_PACKAGE)
-    npx = shutil.which("npx")
-    if not quiet or adapter == "playwright-mcp":
+        add("PASS", "adapter auto: the agent picks Claude in Chrome, then lt-chrome, then Playwright MCP, then manual paste")
+    if adapter == "playwright-mcp":
+        npx = shutil.which("npx")
         add("PASS" if npx else "WARN", "npx found at %s" % npx if npx else "npx not found; install Node.js with npm")
     starts = bool(plan and plan["action"] == "start" and not quiet)
     cache = Path(plan["cache_dir"]) if plan else Path(str(paths.cache_dir()))
     records = []
-    for pattern in ("last-start-*.json", "last-fallback-*.json"):
-        for file in sorted((cache / "lt-chrome").glob(pattern)):
-            try:
-                record = json.loads(file.read_text(encoding="utf-8"))
-            except (OSError, ValueError):
-                add("WARN", "lt-chrome start record cannot be read")
-                continue
-            records.append(record)
-            via, when = record.get("via", "unknown"), record.get("time", "unknown")
-            if record.get("action") == "fallback":
-                matches = starts and plan["browser"] == {"adapter":adapter, "chromium":"chrome", "chromium_user_data_dir":"",
-                                                         "devtools_url":"", "devtools_socket":""}
-                if matches:
-                    add("PASS", "lt-chrome started the 0.1.0 fallback via %s at %s; that matches your browser settings" % (via, when))
-                else:
-                    text = ("lt-chrome started the 0.1.0 fallback via %s at %s: that agent did not pass the plugin folder, "
-                            "so it ignored browser.adapter = %s and browser.chromium = %s and offers up to 15 tools. "
-                            "Run setup.py lt-chrome snippet --host <host>, or turn lt-chrome off in that agent." %
-                            (via, when, adapter, cfg.get("browser.chromium", "chrome") if cfg else "chrome"))
-                    if cfg is not None and cfg.get("browser.devtools_url", ""):
-                        text += " browser.devtools_url is set."
-                    if record.get("reason") == "no lt-chrome launcher under the plugin folder":
-                        text += "; the plugin folder lacks the launcher: reinstall lt-suite"
-                    add("WARN", text)
-            else:
-                route = record.get("route") or "unknown"
-                if record.get("action") == "refuse":
-                    add("WARN", "lt-chrome last start via %s at %s: refused on route %s: %s" % (via, when, route, record.get("reason") or "no reason recorded"))
-                else:
-                    add("PASS", "lt-chrome last start via %s at %s: %s, route %s" % (via, when, record.get("action"), route))
-                current = str(getattr(cfg, "path", None) or config_path or "")
-                if str(record.get("config") or "") != current:
-                    add("WARN", "lt-chrome last started with config %s, but lt-suite reads %s: the agent runs lt-chrome from another folder; set LT_SUITE_CONFIG or use the platform config" % (record.get("config"), current))
+    for file in sorted((cache / "lt-chrome").glob("last-start-*.json")):
+        try:
+            record = json.loads(file.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            add("WARN", "lt-chrome start record cannot be read")
+            continue
+        records.append(record)
+        via, when = record.get("via", "unknown"), record.get("time", "unknown")
+        route = record.get("route") or "unknown"
+        if record.get("action") == "refuse":
+            add("WARN", "lt-chrome last start via %s at %s: refused on route %s: %s" % (via, when, route, record.get("reason") or "no reason recorded"))
+        else:
+            add("PASS", "lt-chrome last start via %s at %s: %s, route %s" % (via, when, record.get("action"), route))
+        current = str(getattr(cfg, "path", None) or config_path or "")
+        if str(record.get("config") or "") != current:
+            add("WARN", "lt-chrome last started with config %s, but lt-suite reads %s: the agent runs lt-chrome from another folder; set LT_SUITE_CONFIG or use the platform config" % (record.get("config"), current))
     if starts and not records:
-        add("WARN", "lt-chrome has no start record: no agent session has started it yet, the agent could not run node, or the cache folder is not writable.")
+        add("WARN", "lt-chrome has no start record: no agent session has started it yet, the agent could not run node, "
+            "the agent did not pass the plugin folder (run setup.py lt-chrome install, then setup.py lt-chrome snippet --host <host>), "
+            "or the cache folder is not writable.")
     if starts:
-        folder = cache / "lt-chrome" / "run"
-        add("WARN" if plan["reason"] else "PASS", "%s cannot be written: lt-chrome's npx runs in the agent's working folder, as in 0.1.0" % folder if plan["reason"] else "npx working folder %s" % folder)
         if plan["route"] == "auto-connect":
             add("PASS", "auto-connect to %s, user data folder %s" % (plan["browser"]["chromium"], plan["profile_dir"]))
             out.extend(check_devtools_file(plan["profile_dir"], plan["browser"]["chromium"]))
@@ -1383,10 +1363,6 @@ def check_browser(ctx):
                 # The socket route's plan already read /json/version through the socket.
                 if ctx.get("probe_devtools") and plan["route"] != "socket":
                     out.append(probe_devtools(url))
-    if plan and any(r.get("action") == "fallback" for r in records):
-        stable = plan["chrome_stable_profile_dir"]
-        if not (starts and plan["profile_dir"] == stable):
-            out.extend(check_devtools_file(stable, "chrome"))
     socket_path = cfg.get("browser.devtools_socket", "") if cfg is not None else ""
     limit = 103 if sys.platform == "darwin" else 107
     if socket_path and not quiet and sys.platform == "win32":
@@ -1412,23 +1388,6 @@ def check_browser(ctx):
                     add("PASS", "browser.devtools_socket %s is a socket" % socket_path)
             else:
                 add("FAIL", "browser.devtools_socket: %s is not a Unix socket" % socket_path)
-    prefetch = not quiet and (adapter in ("chrome-devtools-mcp", "antigravity") or ctx.get("prefetch_mcp"))
-    if prefetch and starts:
-        # The launcher's command contains the hardened npx prefix, without browser flags.
-        prefix = plan["argv"][:plan["argv"].index("-y") + 2]
-        env = dict(os.environ)
-        for key in plan["env_removed"]:
-            env.pop(key, None)
-        env.update(plan["env_set"])
-        rc, _, _ = run(prefix + ["--version"], env=env, timeout=240, cwd=plan["cwd"])
-        add("PASS" if rc == 0 else "WARN", "%s pre-fetched" % MCP_PACKAGE if rc == 0 else "could not pre-fetch %s" % MCP_PACKAGE)
-        npm = shutil.which("npm")
-        if npm:
-            rc, integrity, _ = run([npm, "view", MCP_PACKAGE, "dist.integrity"], env=env, cwd=plan["cwd"], timeout=30)
-            matches = rc == 0 and integrity.strip() == CHROME_HOST_DATA["integrity"]
-            add("PASS" if matches else "WARN", "registry integrity %s the pinned sha512" % ("matches" if matches else "differs from"))
-    elif not quiet:
-        add("PASS", "pre-fetch of %s skipped (use --prefetch-mcp)" % MCP_PACKAGE)
     stable_launcher = Path(str(paths.config_dir())) / "lt-chrome.cjs"
     if stable_launcher.is_file():
         node = shutil.which("node")
@@ -1438,8 +1397,7 @@ def check_browser(ctx):
                 pins = json.loads(output) if rc == 0 else {}
             except ValueError:
                 pins = {}
-            expected = {"browser_keys": CHROME_HOST_DATA["browser_keys"], "lt_suite_version": CHROME_HOST_DATA["version"], "package": MCP_PACKAGE,
-                        "fixed_args": CHROME_HOST_DATA["fixed_args"], "node_gate": CHROME_HOST_DATA["node_gate"]}
+            expected = {"browser_keys": CHROME_HOST_DATA["browser_keys"], "lt_suite_version": CHROME_HOST_DATA["version"], "node_gate": CHROME_HOST_DATA["node_gate"]}
             if pins != expected:
                 add("WARN", "stable launcher %s is %s; run setup.py lt-chrome install" % (stable_launcher, pins.get("lt_suite_version", "unknown version")))
     elif not quiet:
@@ -1488,7 +1446,7 @@ def cmd_doctor(a):
     import_ltcore(a.argv)
     skills_dir = Path(a.skills_dir) if a.skills_dir else SKILL_DIR.parent
     ctx = {"data": data, "data_src": src, "skills_dir": skills_dir, "config": a.config,
-           "prefetch_mcp": a.prefetch_mcp, "probe_devtools": a.probe_devtools}
+           "probe_devtools": a.probe_devtools}
     results = []
     for fn in (check_python, check_packages, check_binaries, check_data, check_config,
                check_fonts, check_palettes, check_browser, check_rat):
@@ -1593,8 +1551,6 @@ def build_parser():
                    help="turn WARN lines of this part into FAIL (repeatable)")
     p.add_argument("--skills-dir", help="folder that holds the installed skill folders")
     p.add_argument("--probe-devtools", action="store_true", help="probe the configured loopback /json/version endpoint")
-    p.add_argument("--prefetch-mcp", action="store_true",
-                   help="run npx -y %s --version now" % MCP_PACKAGE)
     p.add_argument("--verbose", action="store_true", help="also print the PASS lines")
     p.add_argument("--json", action="store_true", help="print every result as JSON")
     return ap

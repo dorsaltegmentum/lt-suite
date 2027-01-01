@@ -17,7 +17,7 @@ def test_standalone_requirements_are_pinned_with_hashes():
         text = path.read_text(encoding="utf-8")
         entries = re.split(r'\n(?=[A-Za-z0-9])', text)
         requirements = [e for e in entries if re.match(r'^[A-Za-z0-9]', e)]
-        assert requirements, path
+        assert requirements or '# No required packages.' in text, path
         for entry in requirements:
             assert re.match(r'^[A-Za-z0-9_.-]+==[^\s;\\]+', entry), path
             assert re.search(r'--hash=sha256:[0-9a-f]{64}', entry), path
@@ -33,23 +33,19 @@ def test_lock_and_updater_cover_runtime_dependencies():
     assert any(u['package-ecosystem'] == 'uv' and u['directory'] == '/' for u in updates)
     assert any(u['package-ecosystem'] == 'pip' and '/skills/*' in u['directories'] for u in updates)
     assert any(u['package-ecosystem'] == 'npm' and u['directory'] == '/packaging' for u in updates)
-    source = tomllib.loads((ROOT / 'packaging/plugin.toml').read_text(encoding="utf-8"))
-    assert source['package_integrity']['chrome_devtools_mcp'].startswith('sha512-')
 
 
-def test_npm_integrity_and_update_metadata_match_manifest_pins():
-    # The dependency bot must update the package whose integrity the manifests declare.
+def test_npm_update_metadata_matches_manifest_pins():
+    # The dependency bot must update the package that the examples start.
     import json
     metadata = json.loads((ROOT / 'packaging/package.json').read_text(encoding="utf-8"))
     lock = json.loads((ROOT / 'packaging/package-lock.json').read_text(encoding="utf-8"))
     source = tomllib.loads((ROOT / 'packaging/plugin.toml').read_text(encoding="utf-8"))
-    pins = [source['lt_chrome']['package'],
-            next(a for a in source['playwright']['args'] if a.startswith('@playwright/mcp@'))]
-    assert all(re.search(r'@\d+\.\d+\.\d+$', pin) for pin in pins)
-    assert metadata['dependencies'] == dict(pin.rsplit('@', 1) for pin in pins)
-    package = lock['packages']['node_modules/chrome-devtools-mcp']
-    assert package['version'] == metadata['dependencies']['chrome-devtools-mcp']
-    assert package['integrity'] == source['package_integrity']['chrome_devtools_mcp']
+    name, version = next(a for a in source['playwright']['args'] if a.startswith('@playwright/mcp@')).rsplit('@', 1)
+    assert re.fullmatch(r'\d+\.\d+\.\d+', version)
+    assert metadata['dependencies'] == {name: version}
+    package = lock['packages']['node_modules/' + name]
+    assert package['version'] == version and package['integrity'].startswith('sha512-')
 
 
 def test_requirement_versions_and_hashes_come_from_the_reviewed_lock():

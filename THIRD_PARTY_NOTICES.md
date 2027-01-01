@@ -107,7 +107,6 @@ The release dependency groups list them in `pyproject.toml`.
 
 ## Browser tools and system programs installed separately
 
-- chrome-devtools-mcp: [ChromeDevTools](https://github.com/ChromeDevTools/chrome-devtools-mcp); Apache-2.0; credit Google LLC and contributors.
 - Playwright MCP, optional adapter: [playwright-mcp](https://github.com/microsoft/playwright-mcp); Apache-2.0; credit Microsoft Corporation.
 - librsvg: [librsvg](https://gitlab.gnome.org/GNOME/librsvg); LGPL-2.1-or-later; credit librsvg contributors.
 - Poppler tools: [Poppler](https://poppler.freedesktop.org/); GPL-2.0-or-later with component-specific notices; credit Poppler contributors.

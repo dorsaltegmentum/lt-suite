@@ -18,7 +18,7 @@ Versions follow [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html)
 
 ### Changed
 
-- Serve the lt-chrome tools in process instead of through npx, with 5 tools.
+- Serve the lt-chrome tools in process, with 5 tools. npx, chrome-devtools-mcp and the static `examples/mcp/` entries for it are gone; a host that passes no plugin folder gets an error that names the setup commands.
 - Validate handoff files with a standard-library JSON Schema checker.
 - Annotate micrographs with Pillow alone, and report an image without tissue.
 - Cache diagram font subsets, and skip PDF packages when an export has no PDFs.

@@ -37,10 +37,9 @@ Replace a pending cell only after recording installation and workflow evidence f
 | Codex registry version reported by research | 0.164.0 |
 | Gemini CLI | 0.65.0 |
 | Antigravity CLI | 1.4.6 |
-| Reference browser MCP | chrome-devtools-mcp 1.12.0 |
+| Reference browser MCP | lt-chrome, part of lt-suite; Node 20.19+ or 22.12+ |
 | Alternative browser MCP | Playwright MCP 0.0.83 |
 | Chrome auto-connect | 144+ |
-| Chrome URL-pattern filtering | 149+ |
 | Skill installer | skills 1.7.4, Node 22.20+ |
 | REUSE | 6.2.0 |
 | Agent Skills validator | skills-ref 0.1.1 |
