@@ -88,8 +88,8 @@ DIST_TO_IMPORT = {
 # manifest counts as damaged.
 NO_PACKAGES = "# No required packages."
 
-# (program, needed for, install hint). "export" programs are needed by
-# lt-module-export and mechanistic-diagram; "optional" ones add features.
+# (program, needed for, install hint). "export" programs are needed by lt-module-export and
+# the full route of mechanistic-diagram; "optional" ones add features.
 BINARIES = (
     ("rsvg-convert", "export", "apt install librsvg2-bin | brew install librsvg"),
     ("pdfinfo", "export", "apt install poppler-utils | brew install poppler"),
@@ -106,8 +106,8 @@ FIXES = {
     "python": "install Python 3.11 or newer, then run setup.py bootstrap",
     "packages": "reinstall lt-suite, then run setup.py bootstrap",
     "binaries": "install the program named here",
-    "fonts": "choose an installed family with setup.py set <key> <family> and empty a stale <key>_path, or run "
-             "setup.py fetch-font <id>; a missing bundled font means an incomplete folder: reinstall lt-suite",
+    "fonts": "set the first font key named here to an installed family with setup.py set, empty a stale _path key "
+             "named here, or run setup.py fetch-font <id>; a missing bundled font means an incomplete folder: reinstall lt-suite",
     "palettes": "choose other palettes: setup.py set style.palettes '[\"<id>\"]', setup.py set style.print_palette <id>",
     "config": "correct the key or line named here in the config file",
     "data": "make the folder writable, or name another one in paths.data_dir",
@@ -1012,8 +1012,9 @@ def cmd_ping(a):
 # ---------------------------------------------------------------------------- doctor
 
 class Result(object):
-    def __init__(self, part, status, text, fix=""):
+    def __init__(self, part, status, text, fix="", optional=False):
         self.part, self.status, self.text, self.fix = part, status, text, fix or FIXES.get(part, "")
+        self.optional = optional  # --require never turns it into a FAIL
 
     def as_dict(self):
         row = {"part": self.part, "status": self.status, "detail": self.text}
@@ -1084,10 +1085,10 @@ def check_binaries(ctx):
         if path:
             out.append(Result("binaries", "PASS", "%s at %s" % (name, path)))
         elif need == "export":
-            out.append(Result("binaries", "WARN", "%s not found; lt-module-export and "
+            out.append(Result("binaries", "WARN", "%s not found; lt-module-export and the full route of "
                               "mechanistic-diagram need it (%s)" % (name, hint), hint))
         else:
-            out.append(Result("binaries", "WARN", "%s not found; optional (%s)" % (name, hint), hint))
+            out.append(Result("binaries", "WARN", "%s not found; optional (%s)" % (name, hint), hint, optional=True))
     return out
 
 
@@ -1504,7 +1505,7 @@ def _report(results, a):
     if "all" in require:
         require = set(PARTS)
     for r in results:
-        if r.status == "WARN" and r.part in require:
+        if r.status == "WARN" and r.part in require and not r.optional:
             r.status = "FAIL"
             r.text += " (required)"
     counts = {"PASS": 0, "WARN": 0, "FAIL": 0}
@@ -1589,7 +1590,7 @@ def build_parser():
     p = sub.add_parser("doctor", parents=[common], help="check the install",
                        epilog="Exit codes: 0 no FAIL line, 1 a FAIL line, 2 usage error or crash")
     p.add_argument("--require", action="append", choices=PARTS + ("all",),
-                   help="turn WARN lines of this part into FAIL (repeatable)")
+                   help="turn WARN lines of this part into FAIL, except optional programs (repeatable)")
     p.add_argument("--skills-dir", help="folder that holds the installed skill folders")
     p.add_argument("--probe-devtools", action="store_true", help="probe the configured loopback /json/version endpoint")
     p.add_argument("--verbose", action="store_true", help="also print the PASS lines")

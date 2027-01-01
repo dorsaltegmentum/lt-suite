@@ -62,11 +62,11 @@ The commands below use `SKILL_DIR`, the absolute path to the installed setup ski
    PASS means the check succeeded; WARN identifies a feature dependency or unset optional setting.
    FAIL stops the affected feature; the line ends with `; fix:` and one action.
    Exit 0 means no FAIL; exit 1 means at least one FAIL; exit 2 means a usage error or a crash.
-   `--require <part>` promotes that part's WARN lines to FAIL, and accepts repeated flags.
+   `--require <part>` promotes that part's WARN lines to FAIL, except optional programs, and accepts repeated flags.
    Parts are python, packages, binaries, fonts, palettes, config, data, and browser.
-   Diagram and export use rsvg-convert, pdfinfo, pdftoppm, pdftotext, and xmllint.
+   Export and the full diagram route use rsvg-convert, pdfinfo, pdftoppm, pdftotext, and xmllint.
    qpdf, exiftool, potrace, and drawio provide optional features.
-   `--require binaries` checks all binary warnings, including optional features.
+   With `--require binaries`, a missing optional program stays a WARN.
 
 8. Check the browser using the skill's guarded ping procedure.
    The `auto` adapter tries Claude in Chrome, lt-chrome, Playwright MCP, then manual paste.

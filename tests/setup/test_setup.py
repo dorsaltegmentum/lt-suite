@@ -966,8 +966,40 @@ def test_doctor_names_the_binary_to_install_when_required(setup, monkeypatch, ca
     monkeypatch.setattr(setup.shutil, "which", lambda n: None)
     assert setup.main(["doctor", "--require", "binaries", "--json"]) == 1
     rows = {r["detail"].split()[0]: r["fix"] for r in json.loads(capsys.readouterr().out)["results"]
-            if r["part"] == "binaries"}
+            if r["part"] == "binaries" and r["status"] == "FAIL"}
     assert rows["pdfinfo"].startswith("apt install poppler-utils") and rows["xmllint"].startswith("apt install libxml2-utils")
+
+
+def test_an_optional_program_is_never_a_fail(setup, monkeypatch, capsys):
+    monkeypatch.setattr(setup.shutil, "which", lambda n: None)
+    optional = {name for name, need, _ in setup.BINARIES if need == "optional"}
+    assert {"qpdf", "exiftool", "potrace", "drawio"} == optional
+    for part in ("binaries", "all"):
+        args = setup.build_parser().parse_args(["doctor", "--json", "--require", part])
+        assert setup._report(setup.check_binaries({}), args) == 1
+        rows = json.loads(capsys.readouterr().out)["results"]
+        assert {r["detail"].split()[0] for r in rows if r["status"] == "WARN"} == optional
+        assert not any("optional" in r["detail"] for r in rows if r["status"] == "FAIL")
+
+
+def test_a_missing_render_program_names_the_full_diagram_route(setup, monkeypatch):
+    monkeypatch.setattr(setup.shutil, "which", lambda n: None)
+    row = setup.check_binaries({})[0]
+    assert "lt-module-export and the full route of mechanistic-diagram need it" in row.text
+
+
+@pytest.mark.parametrize("cfg, keys", [
+    ({"fonts.sans": "Missing Synthetic Family"}, "pdf sans reads fonts.sans, fonts.sans_path"),
+    ({"fonts.sans_path": "missing.ttf"}, "pdf sans reads fonts.sans, fonts.sans_path"),
+    ({"fonts.diagram.mono": "Missing Synthetic Family"}, "diagram mono reads fonts.diagram.mono"),
+    ({"fonts.pdf.sans": "Missing Synthetic Family"}, "labels sans reads fonts.pdf.sans")])
+def test_a_font_problem_names_the_keys_the_check_read(setup, monkeypatch, cfg, keys):
+    from ltcore import fonts
+    monkeypatch.setattr(fonts, "fc_match", lambda *a, **k: None)
+    monkeypatch.setattr(fonts, "scan_family", lambda *a, **k: [])
+    rows = [r for r in setup.check_fonts({"cfg": cfg}) if r.status != "PASS"]
+    assert any(r.text.endswith("; " + keys) for r in rows), [r.text for r in rows]
+    assert all("<key>" not in r.fix for r in rows)
 
 
 def test_doctor_fix_for_a_missing_config_file_writes_one(setup, tmp_path):
