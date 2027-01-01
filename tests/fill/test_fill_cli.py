@@ -645,6 +645,16 @@ def test_a_second_command_on_the_same_run_is_turned_away(rig):
     assert "another fill.py" in second[0].stdout
 
 
+def test_a_tab_on_the_completion_or_a_checkpoint_page_is_not_used(rig):
+    """Chrome lists tabs in any order; the one on a content page is the one to work in."""
+    import fill
+    base = "https://lt.example.invalid/i/inst0001/student/courses/1/runs/101/run"
+    tabs = [{"id": str(i), "url": base + tail} for i, tail in enumerate(("/complete", "/checkpoint/1", "/page/2?x=1#a"))]
+    run = SimpleNamespace(mod={"source_url": base + "/page/1"})
+    assert fill.Run.tab(run, SimpleNamespace(tabs=lambda: tabs)) == "2"
+    assert fill.Run.tab(run, SimpleNamespace(tabs=lambda: tabs[:2])) is None
+
+
 def test_scripts_left_by_a_killed_command_are_deleted(rig, tmp_path):
     js, mine = tmp_path / "js", tmp_path / "notes.js"
     rig.kit.config(f"[browser]\njs_tmp_dir = '{js}'\n")

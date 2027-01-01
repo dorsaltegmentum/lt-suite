@@ -161,7 +161,8 @@ class Run:
         """The id of an open tab on this run, or None."""
         root = re.match(r"https?://[^?#]*/runs/\d+(?=/|$)", self.mod.get("source_url") or "")
         return next((t["id"] for t in browser.tabs()
-                     if root and re.split(r"[?#]", t["url"])[0].startswith(root.group(0) + "/")), None)
+                     if root and re.split(r"[?#]", t["url"])[0].startswith(root.group(0) + "/")
+                     and re.search(r"/run/(?:page/\d+|background)/*$", re.split(r"[?#]", t["url"])[0])), None)
 
     def fill(self, browser) -> None:
         plan = self.out / "plan.json"

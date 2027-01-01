@@ -693,7 +693,6 @@
       /* Another run or site is never the plan's page, whatever Lt painted there. */
       const at = cur ? classify(cur.href, pol) : null;
       if (at && IDENTITY.includes(at.reason)) return at.reason;
-      if (unplannedCheckpoint(pol)) return 'unplanned-checkpoint';
       /* The flow page Lt painted decides, whatever number the URL carries. */
       if (painted) {
         const r = indexRule(painted.idx, pol);
@@ -793,7 +792,7 @@
     if (refused) return stamp({ ok: false, fatal: 'forbidden-route', route: refused });
     const bad = await ready(opts?.render_wait_ms ?? policy?.render_wait_ms);
     if (bad.length) return stamp({ok: false, fatal: 'guard-degraded', unlocked: bad});
-    const late = routeRefusal();
+    const late = routeRefusal() || (policy && policy.mode === 'plan' && unplannedCheckpoint(policy) ? 'unplanned-checkpoint' : null);
     if (late) return stamp({ ok: false, fatal: 'forbidden-route', route: late });
     if (failedParts().length) return stamp({ok: false, fatal: 'guard-install-failed', detail: failedParts().join(',')});
     if (opts && opts.net) {

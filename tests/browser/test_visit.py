@@ -289,3 +289,22 @@ def test_a_checkpoint_the_plan_does_not_know_stops_the_run(run, site, user, seen
     stop = stopped(run.goto, run.base + "/page/2")
     assert "unplanned-checkpoint" in str(stop)
     assert (f"{RUN}/page/2" in site.hits) == (seen_on == 2)
+
+
+def test_the_open_page_is_loaded_again_before_the_first_move(run, site, tmp_path):
+    """Its old document lists no new Checkpoint and holds what the guard blocked before this command."""
+    run.goto(run.base + "/page/1")
+    run.chrome.call("() => { try { ko.contextFor().$root.commitClicked(); } catch (e) {} }")
+    later = Visit(run.chrome, run.cfg, tmp_path / "plan.json", tmp_path / "logs")
+    assert later.goto(run.base + "/page/2")["guard_trips"] == 0
+    site.pages[f"{RUN}/page/2"] = lt_page(2).replace("i === 5 ?", "i === 5 || i === 3 ?")
+    last = Visit(run.chrome, run.cfg, tmp_path / "plan.json", tmp_path / "logs")
+    assert "unplanned-checkpoint" in str(stopped(last.goto, run.base + "/page/4"))
+    assert f"{RUN}/page/4" not in site.hits
+
+
+def test_a_tab_the_user_took_before_the_first_move_stays(run, site):
+    site.pages["/mail"] = "<title>mail</title>"
+    run.chrome.navigate(site.url + "/mail")
+    assert stopped(run.goto, run.base + "/page/2").code == "tab-moved"
+    assert run.chrome.url() == site.url + "/mail" and f"{RUN}/page/2" not in site.hits

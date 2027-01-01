@@ -326,6 +326,9 @@ test('lt_guard: a live uncommitted checkpoint the plan does not know refuses eve
   assert.equal(await route(live(false), { checkpoint_indexes: [3] }), undefined, 'the plan knows it');
   assert.equal(await route(live(false), { stop_before_page: 3 }), undefined, 'the plan stops before it');
   assert.equal(await route(live(true)), undefined, 'already committed');
+  const { G } = setup({ pages: live(false), path: RUN + '/page/1' });
+  assert.equal((await run(G, POLICY)).route, 'unplanned-checkpoint');
+  assert.equal((await run(G, { mode: 'block-all' })).fatal, undefined, 'the new capture runs in the same page');
 });
 
 test('lt_guard: a painted page of another run or site is refused under a plan', async () => {

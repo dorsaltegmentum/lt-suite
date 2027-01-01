@@ -66,13 +66,17 @@ class Visit:
     def goto(self, url: str, fresh_tab: bool = False) -> dict:
         """Open a planned page and return the guard receipt. ``fresh_tab`` loads it in a new
         background tab; the next goto(), or close(), closes that tab and returns to the first.
-        Only the first goto() may start outside the run: later, the user has taken the tab."""
+        A tab that no longer shows the run was taken by the user."""
         self.close()
         start = self.chrome.url()
-        if self._at and _run_of(start) != _run_of(self._at):
+        if _run_of(start) != _run_of(self._at or url):
             raise Stop("tab-moved", f"ask the user to open the run in that tab again; it now shows {ltjs._shown(start)}")
         want = self._check(url, start)
-        if not self._at and _run_of(start) == _run_of(url):  # Lt's page list shows a new Checkpoint on every page
+        if not self._at:  # Lt's page list shows a new Checkpoint on every page, once the page is loaded again
+            here = start.partition("#")[0]
+            at = self._check(here, here)
+            if self._check(self.chrome.navigate(here), here, ended=True) != at:
+                raise Stop("moved", "the open page now leads to another page")
             if self.run("guard", timeout=60).get("route") == "unplanned-checkpoint":
                 raise Stop("unplanned-checkpoint", "the run now holds a Checkpoint that the saved module does not show; "
                                                    "capture the run again")
