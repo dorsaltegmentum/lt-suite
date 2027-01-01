@@ -444,24 +444,40 @@ def pdf_themes(cfg) -> tuple[list[tuple[str, str, dict]], list[str]]:
 
 
 # ------------------------------------------------------------------ markup
-INLINE = re.compile(r'(\*\*.+?\*\*|\*[^*]+?\*|`[^`]*`)')
+# A backslash before punctuation makes that character literal. Emphasis needs its markers
+# at word boundaries, so HLA-B*57:01 and 2**n keep their asterisks without a backslash.
+INLINE = re.compile(r"""(\\[!-/:-@\[-`{-~]
+    |`[^`]*`
+    |(?<![\w*])\*\*(?=\S)(?:\\.|[^\\])+?(?<=\S)\*\*(?![\w*])
+    |(?<![\w*])\*(?=[^\s*])(?:\\.|[^\\*])+?(?<=\S)\*(?![\w*]))""", re.X)
+
+
+def spans(t: str):
+    """(kind, text) runs of the small Markdown subset; kind is "", "code", "b" or "i".
+    The one reader behind the PDF and its QC, and the inverse of ``export_module.literal``."""
+    for i, part in enumerate(INLINE.split(t)):
+        if i % 2 == 0:
+            yield "", part
+        elif part[0] == "\\":
+            yield "", part[1]
+        elif part[0] == "`":
+            yield "code", part[1:-1]
+        elif part.startswith("**"):
+            yield "b", part[2:-2]
+        else:
+            yield "i", part[1:-1]
 
 
 def to_pdf_markup(t: str, theme: dict) -> str:
     """The small Markdown subset (bold, italic, code) as ReportLab inline markup.
     Recurses, so code nested inside bold is still code."""
     out = []
-    for part in INLINE.split(t):
-        if not part:
-            continue
-        if part.startswith("**") and part.endswith("**"):
-            out.append(f'<b>{to_pdf_markup(part[2:-2], theme)}</b>')
-        elif part.startswith("`") and part.endswith("`"):
-            inner = part[1:-1]
-            face = MONO if inner.isascii() else SANS_SB
-            out.append(f'<font face="{face}" color="{theme["peach"]}">{html.escape(inner)}</font>')
-        elif part.startswith("*") and part.endswith("*") and len(part) > 2:
-            out.append(f'<i>{to_pdf_markup(part[1:-1], theme)}</i>')
+    for kind, part in spans(t):
+        if kind == "code":
+            face = MONO if part.isascii() else SANS_SB
+            out.append(f'<font face="{face}" color="{theme["peach"]}">{html.escape(part)}</font>')
+        elif kind:
+            out.append(f"<{kind}>{to_pdf_markup(part, theme)}</{kind}>")
         else:
             out.append(html.escape(part))
     return "".join(out)
@@ -469,9 +485,7 @@ def to_pdf_markup(t: str, theme: dict) -> str:
 
 def plain(t: str) -> str:
     """The same Markdown with its markers removed."""
-    t = re.sub(r'\*\*(.+?)\*\*', r'\1', t)
-    t = re.sub(r'\*([^*]+?)\*', r'\1', t)
-    return re.sub(r'`([^`]*)`', r'\1', t)
+    return "".join(plain(part) if kind in ("b", "i") else part for kind, part in spans(t))
 
 
 # ------------------------------------------------------------------ page

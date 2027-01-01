@@ -54,10 +54,11 @@ QC compares each PDF with the source page and fails on any of:
 
 - a content line missing from the PDF (compared as text, whitespace ignored);
 - a heading or meta line that ends a page;
-- an empty bullet, or literal Markdown (`**`, `[[`, backticks, a raw link);
+- an empty bullet, or literal Markdown (`**`, `[[`, backticks, a raw link) beyond what the page's own text holds;
 - a "continued" label that is not the first line of its page, or a missing or stray label;
 - a paragraph broken across a page;
-- a thin page (under 700 characters and under 15 percent of the frame in images), except the last;
+- a thin page (under 40 percent of the frame filled, although the next page's content would fit);
+  when that content does not fit, QC prints a note and passes;
 - an image count that differs from the page, a wrong footer, or page properties missing
   from the PDF's Subject;
 - palettes that carry different text.

@@ -128,6 +128,8 @@ Proof of ownership: a page carries the stamp for this module id, a whiteboard ca
 
 ## Media
 
+Answer, question and citation text is literal: characters that Markdown or Logseq would act on
+get a backslash (`HLA-B\*57:01`), and a line break stays inside its block. A table cell is one line.
 Captions and alt text are escaped as literal text on one line. PDF image references,
 including palette variants and symlinks, must resolve inside the page's `assets/`
 folder or an asset directory explicitly supplied with `--assets`.

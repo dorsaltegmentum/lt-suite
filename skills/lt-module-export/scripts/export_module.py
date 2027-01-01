@@ -153,6 +153,26 @@ def literal_caption(value: str) -> str:
     return "".join(f"&#{ord(c)};" if c in "\\[]()!`*_{}#|" else c for c in text)
 
 
+def literal(text) -> str:
+    """Escape plain text for the page so that ``pdf_base.spans`` reads the same characters back.
+
+    Only characters that Markdown or Logseq would act on get a backslash. Line breaks stay;
+    ``block`` indents them."""
+    text = "\n".join(line.strip() for line in str(text).strip().splitlines())
+    text = re.sub(r"&#?\w+;?",
+                  lambda m: m[0] if html.unescape(m[0]) == m[0] else "&amp;" + m[0][1:], text)
+    return re.sub(
+        r"[\\`*]|(?<=\[)\[|(?<=\])\(|(?<=:):|(?<![^\W_])_|_(?![^\W_])|(?<!\S)#"
+        r"|<(?=[A-Za-z/!?])|^(?:[>|]|[-+](?=[\s-]|$))",
+        r"\\\g<0>", text, flags=re.M)
+
+
+def block(depth: int, text: str) -> str:
+    """One outline block; further lines of ``text`` stay inside it as continuation lines."""
+    pad = "\t" * depth
+    return f"{pad}- " + text.replace("\n", f"\n{pad}  ")
+
+
 def verify_page_stamp(body: str, prop: str, module_id: str) -> None:
     """Require the exact property line recognized by the shared quarantine scanner."""
     pattern = rf"^{re.escape(prop)}::[^\S\n]*{re.escape(module_id)}[^\S\n]*$"
@@ -450,11 +470,12 @@ def build_autolinker(names: dict[str, Path], cfg=None):
     ]
     if not candidates:
         return lambda text, used: (text, [])
-    candidates.sort(key=len, reverse=True)
-    canonical = {candidate.casefold(): candidate for candidate in candidates}
+    # Answer text arrives escaped, so a name also matches in its escaped form.
+    forms = {form: name for name in candidates for form in (name, literal(name))}
+    canonical = {form.casefold(): name for form, name in forms.items()}
     rx = re.compile(
         r"(?<![\w\[])("
-        + "|".join(re.escape(candidate) for candidate in candidates)
+        + "|".join(re.escape(form) for form in sorted(forms, key=len, reverse=True))
         + r")(?![\w\]])",
         re.IGNORECASE,
     )
@@ -534,13 +555,14 @@ def render_citation(pv: dict, corpus: dict, self_ids: set, cfg) -> str:
         locator = PurePosixPath(local_path).name + separator + rest
     elif re.match(r"^[A-Za-z]:[\\/]", local_path):
         locator = PureWindowsPath(local_path).name + separator + rest
-    title = (pv.get("title") or "").strip()
+    locator = literal(heading(locator))
+    title = literal(heading(pv.get("title")))
     if kind == "link":
-        inner = f"[{title or pv['source_id']}]({value})"
+        inner = f"[{title or literal(pv['source_id'])}]({value})"
     elif kind == "ref":
         inner = f"[[{value}]]"
     else:
-        inner = f"**{value}**" if value != SELF_REFERENCE_TEXT else value
+        inner = f"**{literal(value)}**" if value != SELF_REFERENCE_TEXT else value
     return f"({inner}, {locator})" if locator else f"({inner})"
 
 
@@ -585,11 +607,11 @@ def render_table_cells(ans, item, tags=None) -> list[str]:
     out = [f"**Table as drafted** — {len(cells)} cell(s)."]
     for row in sorted(by_row):
         for cell in sorted(by_row[row], key=lambda value: value["col"]):
-            # Flatten label line breaks so bold delimiters remain valid during rendering.
-            label = " ".join(f"{row_name(row)} · {col_name(cell['col'])}".split())
+            # A cell is one line: the page reader accepts no continuation lines in a grid.
+            label = literal(heading(f"{row_name(row)} · {col_name(cell['col'])}"))
             refs = cell.get("provenance_refs") or []
             citations = " ".join((tags or {}).get(ref, f"(unresolved source {ref})") for ref in refs)
-            out.append(f"**{label}** — {cell['text']} {citations}".rstrip())
+            out.append(f"**{label}** — {literal(heading(cell['text']))} {citations}".rstrip())
     return out
 
 
@@ -601,34 +623,34 @@ def render_answer(
     blocks = []
     links = []
     for segment in ans.get("segments", []):
-        text, made = link(segment.get("text", ""), used)
+        text, made = link(literal(segment.get("text", "")), used)
         links += made
         refs = [
             tags.get(ref, f"(unresolved source {ref})")
             for ref in segment.get("provenance_refs", [])
         ]
         blocks.append(
-            f"*{text}*" if segment.get("kind") == "connective"
+            re.sub(r"(?m)^(.+)$", r"*\1*", text) if segment.get("kind") == "connective"
             else f"{text} {' '.join(refs)}".rstrip()
         )
     for conflict in ans.get("conflicts", []):
         blocks.append(
             f"⚠ **Tier conflict.** {tags.get(conflict['higher_ref'], conflict['higher_ref'])} says "
-            f"“{conflict['higher_claim']}”; {tags.get(conflict['lower_ref'], conflict['lower_ref'])} "
-            f"says “{conflict['lower_claim']}”."
-            + (f" {conflict['note']}" if conflict.get("note") else "")
+            f"“{literal(conflict['higher_claim'])}”; {tags.get(conflict['lower_ref'], conflict['lower_ref'])} "
+            f"says “{literal(conflict['lower_claim'])}”."
+            + (f" {literal(conflict['note'])}" if conflict.get("note") else "")
         )
     for uncertainty in ans.get("uncertainties", []):
         why = (
-            f" — {uncertainty['why_it_matters']}"
+            f" — {literal(uncertainty['why_it_matters'])}"
             if uncertainty.get("why_it_matters") else ""
         )
-        blocks.append(f"⚠ **Uncertain.** {uncertainty['question']}{why}")
+        blocks.append(f"⚠ **Uncertain.** {literal(uncertainty['question'])}{why}")
     for descent in ans.get("tier_descent", []):
-        note = f" {descent['note']}" if descent.get("note") else ""
+        note = f" {literal(descent['note'])}" if descent.get("note") else ""
         blocks.append(
             f"Tier {descent['from_tier']} → {descent['to_tier']}: "
-            f"{descent['reason']}.{note}"
+            f"{literal(descent['reason'])}.{note}"
         )
     return blocks, links
 
@@ -636,8 +658,8 @@ def render_answer(
 def check_state_label(state, item):
     if 'proposed_selection' in state:
         options={o['option_id']:o['text'] for o in item.get('options',[])}
-        return '; '.join(options.get(k,k) for k in state['proposed_selection'])
-    return '; '.join(p['label']+' → '+p['target'] for p in state.get('label_placements',[]))
+        return literal('; '.join(options.get(k,k) for k in state['proposed_selection']))
+    return literal('; '.join(p['label']+' → '+p['target'] for p in state.get('label_placements',[])))
 
 
 def render_check_answer(item, draft, filled, reconciled, corpus, self_ids, cfg, link, used):
@@ -652,16 +674,16 @@ def render_check_answer(item, draft, filled, reconciled, corpus, self_ids, cfg, 
         blocks,made=render_answer(answer,link,used,corpus,self_ids,cfg)
         blocks.insert(0,f"Answer: {state} (accepted by Lt's Check Answer after {n} presses)")
         tags=provenance_tags(answer,corpus,self_ids,cfg)
-        if record.get('note'):blocks.append('Note: '+record['note'])
+        if record.get('note'):blocks.append('Note: '+literal(record['note']))
         dispute=record.get('dispute')
         if record['outcome']=='disputed':
-            evidence=' '.join('“'+e['quote']+'” '+tags.get(e['ref'],e['ref']) for e in dispute['evidence'])
-            blocks.insert(0,"⚠ **Lt's key contradicts the cited sources.** "+dispute['lt_part']+'. Evidence: '+evidence+" The page holds Lt's key.")
+            evidence=' '.join('“'+literal(e['quote'])+'” '+tags.get(e['ref'],e['ref']) for e in dispute['evidence'])
+            blocks.insert(0,"⚠ **Lt's key contradicts the cited sources.** "+literal(dispute['lt_part'])+'. Evidence: '+evidence+" The page holds Lt's key.")
         blocks.append('Cited draft: '+check_state_label(c['draft']['state'],item))
         for drop in record['dropped']:
             seg=draft['segments'][drop['draft_segment']]
             refs=' '.join(tags.get(r,r) for r in seg.get('provenance_refs',[]))
-            blocks.append('Dropped draft segment: '+seg['text']+' '+refs+' Reason: '+drop['reason'])
+            blocks.append('Dropped draft segment: '+literal(seg['text'])+' '+refs+' Reason: '+literal(drop['reason']))
         return blocks,made
     if not final['moved']:
         return None
@@ -674,7 +696,7 @@ def render_check_answer(item, draft, filled, reconciled, corpus, self_ids, cfg, 
     blocks,made=render_answer(draft,link,used,corpus,self_ids,cfg)
     blocks.insert(0,headline)
     blocks.insert(1,'Cited draft: '+check_state_label(c['draft']['state'],item))
-    if c.get('lt_feedback'):blocks.append('Lt feedback (data): '+c['lt_feedback'])
+    if c.get('lt_feedback'):blocks.append('Lt feedback (data): '+literal(c['lt_feedback']))
     return blocks,made
 
 
@@ -729,8 +751,8 @@ def build_module_page(
 
     for page in module.get("pages", []):
         if page.get("_rat_summary"):
-            lines.append(f"- # Page {page['page_index']} - {page.get('title') or 'Readiness test'}")
-            lines.append("\t- " + page["_rat_summary"])
+            lines.append(f"- # Page {page['page_index']} - {literal(heading(page.get('title'))) or 'Readiness test'}")
+            lines.append("\t- " + literal(page["_rat_summary"]))
             continue
         if excluded_page(page):
             continue
@@ -741,7 +763,7 @@ def build_module_page(
         # Unattached page figures remain assets because only item figures enter notes.
         if not items:
             continue
-        lines.append(f"- # Page {page['page_index']} — {page.get('title') or 'Untitled'}")
+        lines.append(f"- # Page {page['page_index']} — {literal(heading(page.get('title'))) or 'Untitled'}")
         for item in items:
             ans = ai[item["item_id"]]
             prompt = heading(item.get("prompt_text"))
@@ -757,7 +779,7 @@ def build_module_page(
                 clause = re.split(r",\s+(?:captured|from)\b|\.\s", first)[0].strip()
                 prompt = (clause[:70] + "…") if len(clause) > 70 else clause
                 prompt = prompt or item["item_id"]
-            lines.append(f"\t- ## {prompt}")
+            lines.append(f"\t- ## {literal(heading(prompt))}")
             meta = [item["item_id"]]
             if ans.get("confidence"):
                 meta.append(f"{ans['confidence']} confidence")
@@ -766,10 +788,8 @@ def build_module_page(
             checked = render_check_answer(item,ans,fi.get(item['item_id']),ri.get(item['item_id']),corpus,self_ids,cfg,link,used)
             blocks, made = checked if checked else render_answer(ans, link, used, corpus, self_ids, cfg)
             all_links += made
-            for block in blocks:
-                lines.append("\t\t- " + block)
-            for block in render_table_cells(ans, item, provenance_tags(ans, corpus, self_ids, cfg)):
-                lines.append("\t\t- " + block)
+            blocks += render_table_cells(ans, item, provenance_tags(ans, corpus, self_ids, cfg))
+            lines += [block(2, text) for text in blocks]
             for row in media_rows.get(item["item_id"], []):
                 role = f" ({row['role']})" if row.get("role") else ""
                 lines.append(f"\t\t- {embed(row)}{role}")
@@ -783,10 +803,10 @@ def build_module_page(
             lines.append(f"\t\t- Fill: **{filled.get('result')}**{verified}")
             todo = filled.get("todo")
             if todo:
-                lines.append(f"\t\t\t- {todo['blocker']}")
-                lines.append(f"\t\t\t- Placement: {todo['placement']}")
+                lines.append(block(3, literal(todo["blocker"])))
+                lines.append(block(3, "Placement: " + literal(todo["placement"])))
                 if todo.get("artefact_path"):
-                    lines.append(f"\t\t\t- Artefact: {todo['artefact_path']}")
+                    lines.append(block(3, "Artefact: " + literal(todo["artefact_path"])))
             conflict = filled.get("lt_conflict")
             if conflict:
                 tags = provenance_tags(ans, corpus, self_ids, cfg)
@@ -794,14 +814,14 @@ def build_module_page(
                     conflict["draft_ref"],
                     f"(unresolved source {conflict['draft_ref']})",
                 )
-                lines.append(
-                    f"\t\t\t- ⚠ **Lt marks this wrong and the answer stands.** The page "
-                    f"holds “{conflict['held_answer']}”; Lt's marking indicates "
-                    f"“{conflict['lt_indicated']}”, seen via {conflict['observed_via']}. The "
+                lines.append(block(3,
+                    f"⚠ **Lt marks this wrong and the answer stands.** The page "
+                    f"holds “{literal(conflict['held_answer'])}”; Lt's marking indicates "
+                    f"“{literal(conflict['lt_indicated'])}”, seen via {literal(conflict['observed_via'])}. The "
                     f"researched answer stands — {ref} — and Lt's marking is evidence "
                     f"about what the unit will accept, not a tier."
-                    + (f" {conflict['note']}" if conflict.get("note") else "")
-                )
+                    + (f" {literal(conflict['note'])}" if conflict.get("note") else "")
+                ))
         lines.append("-")
 
     hidden = set(cfg.get("export.citations.hidden_skip_reasons") or [])
@@ -818,13 +838,13 @@ def build_module_page(
             todo = ans.get("todo") if ans.get("status") == "blocked" else None
             if todo:
                 lines.append(
-                    f"\t- ## TODO **{heading(item.get('prompt_text')) or item['item_id']}**"
+                    f"\t- ## TODO **{literal(heading(item.get('prompt_text'))) or item['item_id']}**"
                 )
                 lines.append(f"\t  *{item['item_id']}*")
-                lines.append(f"\t\t- {todo['blocker']}")
-                lines.append(f"\t\t- Placement: {todo['placement']}")
+                lines.append(block(2, literal(todo["blocker"])))
+                lines.append(block(2, "Placement: " + literal(todo["placement"])))
                 if todo.get("artefact_path"):
-                    lines.append(f"\t\t- Artefact: {todo['artefact_path']}")
+                    lines.append(block(2, "Artefact: " + literal(todo["artefact_path"])))
             else:
                 lines.append(
                     f"\t- {item['item_id']} — "
@@ -882,7 +902,7 @@ def build_ilo_map(module, answers, ilo, week, title, stamp_property="lt-module")
         hits = covered.get(number, [])
         if hits:
             for item_id, prompt in hits:
-                lines.append(f"   - {item_id}: {prompt[:120]}")
+                lines.append(f"   - {item_id}: {literal(prompt[:120])}")
         else:
             lines.append(
                 "   - ⚠ No item in this module cites this outcome. Either the "
@@ -912,7 +932,7 @@ def build_tracker_handoff(module, answers, ilo, week, title, fmt, page_title=Non
                 hits = covered.get(number, [])
                 if hits:
                     lines += [
-                        f"\t\t- {item_id}: {prompt[:120]}"
+                        f"\t\t- {item_id}: {literal(prompt[:120])}"
                         for item_id, prompt in hits
                     ]
                 else:
@@ -928,7 +948,7 @@ def build_tracker_handoff(module, answers, ilo, week, title, fmt, page_title=Non
                 hits = covered.get(number, [])
                 if hits:
                     lines += [
-                        f"  - {item_id}: {prompt[:120]}"
+                        f"  - {item_id}: {literal(prompt[:120])}"
                         for item_id, prompt in hits
                     ]
                 else:
@@ -1023,18 +1043,18 @@ def build_flashcard_source(module, answers, ilo, week, title, cfg) -> str:
         if not items:
             continue
         lines += [
-            f"## {page.get('title') or ('Page %s' % page['page_index'])}",
+            f"## {literal(heading(page.get('title'))) or ('Page %s' % page['page_index'])}",
             "",
         ]
         for item in items:
             ans = ai[item["item_id"]]
             tags = provenance_tags(ans, corpus, self_ids, cfg)
-            lines += [f"### {heading(item.get('prompt_text'))}", ""]
+            lines += [f"### {literal(heading(item.get('prompt_text')))}", ""]
             for segment in ans.get("segments", []):
                 refs = " ".join(
                     tags.get(ref, "") for ref in segment.get("provenance_refs", [])
                 )
-                lines.append(f"{segment.get('text', '')} {refs}".rstrip())
+                lines.append(f"{literal(segment.get('text', ''))} {refs}".rstrip())
             lines.extend(render_table_cells(ans, item, tags))
             lines.append("")
     return "\n".join(lines) + "\n"
