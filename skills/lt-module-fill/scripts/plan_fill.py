@@ -593,7 +593,7 @@ def render(pl: dict) -> None:
 
 
 def load_json(path: str) -> dict:
-    return json.loads(Path(path).read_text(encoding="utf-8"))
+    return json.loads(Path(path).read_text(encoding="utf-8-sig"))
 
 
 def main(argv: list[str] | None = None) -> int:

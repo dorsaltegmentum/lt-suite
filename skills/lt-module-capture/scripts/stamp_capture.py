@@ -253,7 +253,7 @@ def copy_index(p: Path) -> int:
 
 def same_json(a: Path, b: Path) -> bool:
     try:
-        return json.loads(a.read_text(encoding="utf-8")) == json.loads(b.read_text(encoding="utf-8"))
+        return json.loads(a.read_text(encoding="utf-8-sig")) == json.loads(b.read_text(encoding="utf-8-sig"))
     except (OSError, ValueError):
         return False
 
@@ -331,7 +331,7 @@ def main(argv: list[str] | None = None) -> int:
                   file=sys.stderr)
             return 3
     try:
-        doc = json.loads(src.read_text(encoding="utf-8"))
+        doc = json.loads(src.read_text(encoding="utf-8-sig"))
         # A lone surrogate is legal in a JSON escape but cannot be written as UTF-8.
         doc = json.loads(json.dumps(doc, ensure_ascii=False).encode("utf-8", "replace"))
     except (OSError, UnicodeDecodeError, json.JSONDecodeError) as e:
@@ -383,7 +383,7 @@ def main(argv: list[str] | None = None) -> int:
     if ref_in.is_file():
         try:
             reference_raw = ref_in.read_bytes()
-            ref_doc = json.loads(reference_raw.decode("utf-8"))
+            ref_doc = json.loads(reference_raw.decode("utf-8-sig"))
         except (OSError, UnicodeDecodeError, json.JSONDecodeError, RecursionError) as e:
             print(f"REFUSED reference: {ref_in.name} is not JSON ({e.__class__.__name__}); "
                   "incoming files stay untouched.", file=sys.stderr)

@@ -849,7 +849,7 @@ def _read(path: Path, what: str, default=None):
             return default
         raise Refused(f"{what}: {path} not found")
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
+        return json.loads(path.read_text(encoding="utf-8-sig"))
     except (OSError, json.JSONDecodeError) as e:
         raise Refused(f"{what}: {e}")
 

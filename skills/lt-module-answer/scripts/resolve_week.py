@@ -134,7 +134,7 @@ def main(argv=None) -> int:
         if args.module:
             if any(rat.within(args.module, root) for root in rat_roots):
                 raise ValueError("module path is inside a quarantined RAT root")
-            doc = json.loads(args.module.read_text(encoding="utf-8"))
+            doc = json.loads(args.module.read_text(encoding="utf-8-sig"))
             title = doc.get("lesson", {}).get("title", "")
             course = doc.get("lesson", {}).get("course_title", "")
         if not isinstance(title, str) or not isinstance(course, str):

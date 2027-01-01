@@ -118,7 +118,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"error: {e}", file=sys.stderr)
             return 3
     try:
-        module = json.loads(path.read_text(encoding="utf-8"))
+        module = json.loads(path.read_text(encoding="utf-8-sig"))
         mid = store.check_id(module["module_id"])
     except (OSError, ValueError, KeyError, TypeError) as e:
         print(f"error: {path}: {e}", file=sys.stderr)

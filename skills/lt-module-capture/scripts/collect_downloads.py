@@ -163,7 +163,7 @@ def transfer(src: Path, dst: Path, mode: str, dry: bool) -> None:
 def doc_ok(path: Path, module_id: str) -> str | None:
     """None when the file is a JSON object naming ``module_id``, else the reason."""
     try:
-        doc = json.loads(path.read_text(encoding="utf-8"))
+        doc = json.loads(path.read_text(encoding="utf-8-sig"))
     except (OSError, UnicodeDecodeError, json.JSONDecodeError, RecursionError) as e:
         return f"not JSON ({e.__class__.__name__})"
     if not isinstance(doc, dict) or doc.get("module_id") != module_id:
@@ -246,7 +246,7 @@ def collect(module_id: str, downloads: Path, st: "store.Store", mode: str, since
     captures = incoming_copies(st.incoming_dir, module_id)
     capture = cands[0] if dry and cands and got_module else captures[-1] if captures else st.capture_path(module_id)
     if capture.is_file() and doc_ok(capture, module_id) is None:
-        doc = json.loads(capture.read_text(encoding="utf-8"))
+        doc = json.loads(capture.read_text(encoding="utf-8-sig"))
         missing = []
         def exists(path):
             return path.is_file() or (st.incoming_dir / "media" / path.name).is_file() or (

@@ -135,7 +135,7 @@ def main(argv=None) -> int:
             paths = markdown_paths(graph)
             triggers = []
             if args.module:
-                module = json.loads(args.module.read_text(encoding="utf-8"))
+                module = json.loads(args.module.read_text(encoding="utf-8-sig"))
                 triggers = module_triggers(module, args.min_len, args.probe_len)
             findings = scan(graph, triggers, stamp_property=cfg.get("notes.stamp_property"))
             result = {"graph": graph_value, "graph_from": origin, "disabled": False,

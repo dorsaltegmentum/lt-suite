@@ -93,7 +93,7 @@ def sha256_of(path: Path) -> str:
 
 
 def load_json(path: Path):
-    return json.loads(path.read_text(encoding="utf-8"))
+    return json.loads(path.read_text(encoding="utf-8-sig"))
 
 
 def now_iso() -> str:
@@ -1438,7 +1438,7 @@ def export_run(args, cfg, st, validate_mod, scratch, outputs, want_pdf) -> int:
             print('FATAL: --reconciled requires --answers and --fill-report; re-run reconcile',file=sys.stderr)
             return 1
         try:
-            reconciled = json.loads(args.reconciled.read_text(encoding='utf-8'))
+            reconciled = json.loads(args.reconciled.read_text(encoding='utf-8-sig'))
             for field,path in (('source_answers',args.answers),('source_fill_report',args.fill_report)):
                 if reconciled.get(field,{}).get('sha256')!=sha256_of(path):
                     print('FATAL: stale '+field+' pin; re-run reconcile',file=sys.stderr)

@@ -282,7 +282,7 @@ class ConfigRefusal(Refusal):
 
 def load(path: str | Path) -> dict:
     try:
-        return json.loads(Path(path).read_text(encoding="utf-8"))
+        return json.loads(Path(path).read_text(encoding="utf-8-sig"))
     except (OSError, json.JSONDecodeError) as e:
         raise Refusal(f"{path}: {e}")
 

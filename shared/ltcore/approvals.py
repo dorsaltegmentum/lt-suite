@@ -211,7 +211,7 @@ def load(path: str | os.PathLike, module_id: str | None = None, *, missing_ok: b
             return empty(module_id)
         raise ApprovalError(f"no approvals file at {p}")
     try:
-        doc = json.loads(p.read_text(encoding="utf-8"))
+        doc = json.loads(p.read_text(encoding="utf-8-sig"))
     except (OSError, ValueError) as e:
         raise ApprovalError(f"{p}: {e}") from e
     bad = problems(doc)
@@ -392,7 +392,7 @@ def check_waiver(doc: dict | None, module_id: str | None, aid: str, rail: str,
 
 def _read_json(path: str) -> dict:
     try:
-        return json.loads(Path(path).read_text(encoding="utf-8"))
+        return json.loads(Path(path).read_text(encoding="utf-8-sig"))
     except (OSError, ValueError) as e:
         raise ApprovalError(f"{path}: {e}") from e
 
