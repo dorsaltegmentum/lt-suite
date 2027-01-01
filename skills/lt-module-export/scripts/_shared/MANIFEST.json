@@ -210,7 +210,7 @@
   {
    "path": "scripts/_shared/schemas/module.schema.json",
    "source": "shared/schemas/module.schema.json",
-   "sha256": "5da188e75238969485fed2cd540b54c0f24ff63d057a3f4154cf0dc1395faf66"
+   "sha256": "d5aa8884915b9f6071e8620f638feece315c545dcdcca2e63995fc6aeb1dc4c3"
   },
   {
    "path": "scripts/_shared/schemas/page-kinds.schema.json",
