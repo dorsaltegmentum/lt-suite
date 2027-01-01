@@ -371,8 +371,8 @@ def main(argv=None):
             result = rat.roots(policy)
             print(json.dumps(result, indent=1))
             return 0
-        module = json.loads(Path(a.module).read_text(encoding="utf-8"))
-        answers = json.loads(Path(a.answers).read_text(encoding="utf-8")) if a.answers else None
+        module = json.loads(Path(a.module).read_text(encoding="utf-8-sig"))
+        answers = json.loads(Path(a.answers).read_text(encoding="utf-8-sig")) if a.answers else None
         path = store.Store(cfg, data_dir=a.data_dir).run_dir(module["module_id"]) / "page-kinds.json"
         old = json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
         answer_hash = hashlib.sha256(Path(a.answers).read_bytes()).hexdigest() if a.answers else None

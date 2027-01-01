@@ -55,7 +55,7 @@
   {
    "path": "scripts/_shared/ltcore/approvals.py",
    "source": "shared/ltcore/approvals.py",
-   "sha256": "d470eb4864d1932b061694c8dba69e1d2bb6ed153870cff42f82792d0da253c8"
+   "sha256": "d347f7dc208541f4c45c8a2567fdbd33203fe246dc5d047661978da14b99e38d"
   },
   {
    "path": "scripts/_shared/ltcore/boundaries.py",
@@ -90,7 +90,7 @@
   {
    "path": "scripts/_shared/ltcore/page_kinds.py",
    "source": "shared/ltcore/page_kinds.py",
-   "sha256": "c1ce047fdc2a3f144aac5f635ce921727493aaa13088d54e388b71e7b6492e2e"
+   "sha256": "b17ecbbdaf7c1bb5c322ad86a78689ad921186d698dbb3226aa4b12381dc77f0"
   },
   {
    "path": "scripts/_shared/ltcore/palettes.py",
@@ -105,7 +105,7 @@
   {
    "path": "scripts/_shared/ltcore/quarantine.py",
    "source": "shared/ltcore/quarantine.py",
-   "sha256": "a45a5132283c606b5741ca1b7d142c0ec746dd8c9a064595aa34956e30347c0f"
+   "sha256": "b028803827f6e3c09c2dcca15cd4813651045201cb5750e7624d1767bcf075fc"
   },
   {
    "path": "scripts/_shared/ltcore/raster.py",

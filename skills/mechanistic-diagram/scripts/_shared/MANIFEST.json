@@ -75,7 +75,7 @@
   {
    "path": "scripts/_shared/ltcore/page_kinds.py",
    "source": "shared/ltcore/page_kinds.py",
-   "sha256": "c1ce047fdc2a3f144aac5f635ce921727493aaa13088d54e388b71e7b6492e2e"
+   "sha256": "b17ecbbdaf7c1bb5c322ad86a78689ad921186d698dbb3226aa4b12381dc77f0"
   },
   {
    "path": "scripts/_shared/ltcore/palettes.py",
