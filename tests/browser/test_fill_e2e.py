@@ -121,7 +121,8 @@ def run(tmp_path, chromium, lt):
         urlopen(Request(f"http://127.0.0.1:{port}/json/{path}", method="PUT"), timeout=10).close()
 
     def run():
-        return kit.run("fill.py", "--module", "module.json", "--answers", "answers.json", timeout=300)
+        return kit.run("fill.py", "--module", "module.json", "--answers", "answers.json",
+                       "--approval-mode", "manual", timeout=300)
 
     def tabs():
         with chrome.connect(config.load(toml)) as browser:
@@ -141,7 +142,7 @@ def run(tmp_path, chromium, lt):
 def test_eight_pages_are_filled_and_confirmed_by_one_command(run, lt):
     r = run()
     assert r.returncode == 0, r.stdout + r.stderr
-    assert "8 of 8" in r.stdout and len(r.stdout.encode()) <= 1500
+    assert "8 of 8" in r.stdout and "report: " in r.stdout and len(r.stdout.encode()) <= 1500
     assert sorted(lt.answers) == list(range(1, 9)) and "Draft p8-80" in lt.answers[8]
     assert lt.commits == 0
 

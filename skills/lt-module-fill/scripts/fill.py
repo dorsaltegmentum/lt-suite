@@ -3,10 +3,16 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Fill every planned page of one Lt run in the user's Chrome, and confirm each save.
 
-    fill.py --module M --answers A [--pages 4-11] [--exclude ITEM ...] [--manual-pages 7,9]
-            [--approvals F] [--config F] [--data-dir D]
+    fill.py plan --module M --answers A [--approvals F] [--config F] [--data-dir D]
+    fill.py --module M --answers A --approval-mode manual|auto|skip-all [--pages 4-11]
+            [--exclude ITEM ...] [--manual-pages 7,9] [--approvals F] [--config F] [--data-dir D]
 
-Run it after the user approved the plan plan_fill.py prints. It calls emit_fill.py for the
+`plan` reads, prints what the user approves and writes nothing. Exit: 0 something is fillable |
+1 open questions | 2 nothing is fillable | 3 refused input.
+
+Run the fill after the user approved that plan. It classifies the pages when page-kinds.json is
+missing or out of date, records --approval-mode in fill-notes.json, and after the last page builds
+and validates the report through make_fill_report.py. It calls emit_fill.py for the
 payload, the scripts and the records, and ltcore.visit for every page load. Per call: open the
 page, run the fill script, load the page fresh (in a new tab while the save is unconfirmed or
 failed), run the verify script, record both receipts. A page whose verify misses runs once more.
@@ -20,8 +26,8 @@ records stay, and the same command skips the pages they confirm. A payload alrea
 reused when nothing in it changed; otherwise the new one goes to the next fill-js-<N> folder,
 because the earlier one is the record of what was written.
 
-Exit: 0 every planned item confirmed by a fresh load | 1 stopped or unconfirmed | 2 nothing to
-fill, or the user must act | 3 refused input | 4 Chrome cannot be reached.
+Exit: 0 every planned item confirmed by a fresh load | 1 stopped, unconfirmed or report refused |
+2 nothing to fill, or the user must act | 3 refused input | 4 Chrome cannot be reached.
 """
 from __future__ import annotations
 
@@ -32,20 +38,24 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent / "_shared"))
 import ltcore  # noqa: E402
 ltcore.bootstrap([])
-from ltcore import chrome, config, store, visit  # noqa: E402
+from ltcore import chrome, config, page_kinds, rat, store, visit  # noqa: E402
 
 import argparse  # noqa: E402
 import contextlib  # noqa: E402
 import io  # noqa: E402
 import itertools  # noqa: E402
+import json  # noqa: E402
 import os  # noqa: E402
 import re  # noqa: E402
+import shlex  # noqa: E402
 import tempfile  # noqa: E402
+import textwrap  # noqa: E402
 import time  # noqa: E402
 from collections import Counter  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import emit_fill  # noqa: E402
+import make_fill_report  # noqa: E402
 import plan_fill  # noqa: E402
 
 MAX_OUTPUT = 1500
@@ -267,8 +277,13 @@ class Run:
             steps.append(f"RAT pages {','.join(map(str, self.rat))} run last: references/write-paths.md")
         if code is None:
             code = 1 if stopped or waiting or kinds["unconfirmed"] else 2 if steps or not self.page_of else 0
-        if not steps and not code:
-            steps.append("Check Answer if it is enabled, then the report step")
+        told, problems, step = report(self, stopped)
+        head.append(told)
+        lines = problems + lines
+        code = code or int(bool(problems))
+        steps += [step] if step else []
+        if not steps and self.cfg.get("fill.check_answer.enabled", False) is True:
+            steps.append("Check Answer, then build the report again with make_fill_report.py")
         log = self.logs / f"fill-{self.stamp}.txt"
         tail = [f"next: {s}" for s in steps] + [f"log: {log}"]
         log.write_text("\n".join([*head, *lines, *tail, "", *self.trace]), encoding="utf-8", newline="\n")
@@ -280,8 +295,192 @@ class Run:
         return code
 
 
+def page_record(args, cfg, mod, ans) -> tuple[dict, Path | None]:
+    """A page-kinds record that is current for these answers, and the path to write it to, or
+    None when the file on disk is current: that file may be the pinned record of an earlier fill."""
+    policy, st = rat.policy_from_config(cfg), store.Store(cfg, data_dir=args.data_dir)
+    rat.validate_roots(policy, data_dir=st.data_dir)
+    path, sha = st.run_dir(mod["module_id"]) / "page-kinds.json", emit_fill.sha256(args.answers)
+    now = page_kinds.load_current(mod, cfg, ans, data_dir=args.data_dir, answers_sha256=sha)
+    if now:
+        return now, None
+    old = emit_fill.load(path) if path.is_file() else None
+    return page_kinds.classify(mod, policy, old, ans, answers_sha256=sha), path
+
+
+def classify(args, cfg) -> None:
+    """Write a current page-kinds.json. Marks and choices stay while their page is unchanged; a
+    page with no decision stays held. A module with no possible test page gets no record."""
+    mod, ans = emit_fill.load_module(args.module), emit_fill.load(args.answers)
+    emit_fill.check_binding(mod, ans)
+    record, path = page_record(args, cfg, mod, ans)
+    if path and (path.is_file() or record["scan"]["pages"]):
+        page_kinds.atomic_write(path, record)
+
+
+def record_mode(run: Run, mode: str) -> None:
+    """Write --approval-mode into fill-notes.json; the report has one mode for the whole run."""
+    path = run.dir / "fill-notes.json"
+    notes = emit_fill.load(path)
+    had = notes.get("approval_mode") if isinstance(notes, dict) else "no JSON object"
+    if had not in (None, mode):
+        raise emit_fill.Refusal(f"{path} already records approval_mode {had} for this run, not {mode}. Use "
+                                f"--approval-mode {had}, or correct the file if it is wrong")
+    if had is None:
+        emit_fill.write_json(path, dict(notes, approval_mode=mode))
+
+
+def report(run: Run, stopped: str) -> tuple[str, list[str], str]:
+    """Build and validate the report in process: (headline, problems, next step)."""
+    if stopped:
+        return "no report: the run stopped early", [], ""
+    argv = ["--module", run.args.module, "--answers", run.args.answers]
+    for name in ("approvals", "config", "data_dir"):
+        if getattr(run.args, name):
+            argv += ["--" + name.replace("_", "-"), getattr(run.args, name)]
+    out = io.StringIO()
+    try:
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            code = make_fill_report.make(make_fill_report.parser().parse_args(argv))
+    except make_fill_report.Refused as e:
+        run.trace.append(make_fill_report.refusal_text(e))
+        if len(e.problems) > bool(e.missing):
+            return (f"no report: {len(e.problems)} problem(s)", [textwrap.shorten(p, 400, placeholder="...") for p in e.problems],
+                    "fix what the report names, then run the same command")
+        more = f" and {len(e.missing) - 10} more" if len(e.missing) > 10 else ""
+        return (f"no report: {len(e.missing)} item(s) have neither a receipt nor a note: {', '.join(e.missing[:10])}{more}", [],
+                f"fill each of them, or write what happened to it under items in {run.dir / 'fill-notes.json'} "
+                f"(references/fill-notes.md); then run the same command")
+    except (config.ConfigError, OSError, ValueError, KeyError, TypeError, AttributeError) as e:
+        return f"no report: unreadable input ({type(e).__name__})", [str(e)], "run make_fill_report.py for the cause"
+    run.trace.append(out.getvalue())
+    said = out.getvalue().splitlines()
+    if code:
+        return (f"report REJECTED: {run.dir / 'fill-report.rejected.json'}",
+                [textwrap.shorten(x, 400, placeholder="...") for x in said if x.startswith("  ")] or said[-1:],
+                "correct the run or ask the user; never edit the report")
+    return "report: " + said[-1].removeprefix("wrote "), [], ""
+
+
+def plan_lines(mod, ans, pl, cmd) -> tuple[list[str], int]:
+    """What the user must see before approving a fill, and the exit code. cmd(script, subcommand,
+    *words) gives the command line of a reply."""
+    drafts = {a["item_id"]: a for a in ans["items"]}
+    decided = [d for d in pl["rat_pages"] if d["decision"] != "not-rat"]
+    tests, ready = {d["page_index"] for d in decided}, Counter()
+    pages = {p["page_index"]: p for p in mod["pages"]}
+    titles = {i: json.dumps((p.get("title") or "")[:30], ensure_ascii=False) for i, p in pages.items()}
+    fill, own, held, todo, other, count = {}, [], [], [], Counter(), 0
+    for page in pl["pages"]:
+        idx = page["page_index"]
+        for e in page["items"]:
+            iid, skip, draft = e["item_id"], e.get("skip") or {}, drafts.get(e["item_id"], {})
+            by_hand = e.get("todo") or draft.get("todo")
+            if skip.get("class") == "single-attempt-unapproved" and idx not in tests:
+                held.append((iid, idx))
+            elif by_hand and not e["fillable"]:
+                todo.append(f"TODO {iid} page {idx}: {textwrap.shorten(by_hand['blocker'], 100, placeholder='...')}")
+            elif not e["fillable"]:
+                other[skip.get("skip_reason") or "held"] += 1
+            elif e["draft_state"] not in ("drafted", "rat-sheet"):
+                other[e["draft_state"]] += 1
+            elif idx in tests:
+                ready[idx] += 1
+            elif emit_fill.KIND.get(e["type"]) in emit_fill.SET_KINDS:
+                fill.setdefault(idx, []).append(iid)
+                count += 1
+            else:
+                own.append(f"{iid} page {idx} ({'micrographs' if e['type'] in emit_fill.UPLOAD_TYPES else 'placement'}.md)")
+    skipped = {s["page_index"]: s["reason"] for s in pl["skipped_pages"]}
+    for idx, why in skipped.items():
+        if idx not in tests:
+            other[why] += sum(drafts.get(i["item_id"], {}).get("status") == "drafted" for i in pages[idx]["items"])
+    bm, manual = pl["boundary_map"], {r["page_index"] for r in pl["manual_mode_pages"]}
+    alone = sorted((manual | {i for i, p in pages.items() if any(x.get("attempts") != "multi" for x in p["items"])})
+                   .intersection(fill))
+
+    def some(label, parts):
+        return [f"{label}: {', '.join(parts)}"] if parts else []
+    stop = pl["stop_before_page"]
+    lines = [f"{pl['module_id']}: {count} item(s) to fill on {len(fill)} page(s), "
+             + (f"stops before page {stop}" if stop else "no stop page"),
+             "one-way doors: " + (", ".join(f"page {d['page_index']} {d['class']}" for d in bm["doors"]
+                                            if d["severity"] == "stop") or "none in the capture")]
+    lines += some("never opened", [n["route"] for n in bm["never_navigated"]])
+    lines += some("already submitted", [f"{s['item_id']} page {s['page_index']}" for s in bm["single_attempts_passed"]])
+    lines += [f"page {i} {titles[i]}: {', '.join(ids)}" for i, ids in fill.items()]
+    if alone:
+        lines.append(f"ask for each of these pages alone, then add --manual-pages {','.join(map(str, alone))}")
+    if held:
+        lines += some("held, single-attempt, the user checks and submits", [f"{i} page {p}" for i, p in held])
+        lines.append("  to write one the user approves: " + cmd(
+            "emit_fill.py", "approve", "--item", held[0][0] if len(held) == 1 else "<item>", "--quote", "<verbatim reply>"))
+    lines += todo + some("own steps after the fill", own)
+    lines += some("not written", [f"{n} {why}" for why, n in other.items() if n])
+    asks = []
+    for d in decided:
+        idx, sheet = d["page_index"], d.get("sheet")
+        source = ", ".join(d["sources"]) or ("capture hint" if d["rat_candidate"] else "question shape")
+        lines.append(f"possible test: page {idx} {titles[idx]}, {len(pages[idx]['items'])} items, {d['kind'] or 'kind unknown'}, "
+                     f"source {source}: {d['decision']}"
+                     + (f" {sheet['root']}:{sheet['name']}, {ready[idx]} item(s) last, by write-paths.md" if ready[idx] and sheet
+                        else f", {ready[idx]} item(s) last, by write-paths.md" if ready[idx] else ""))
+        if not d.get("question") or skipped.get(idx) != d["decision"]:   # past the stop page nothing is asked
+            continue
+        if d["decision"] == "rat-unclassified":
+            reply = cmd("page_kinds.py", "mark", "--mark", f"{idx}=trat|irat|not-rat", "--answer", "<verbatim reply>")
+        else:
+            reply = cmd("page_kinds.py", "choose", "--page", str(idx), "--fill",
+                        "sheet|draft|leave" if d["kind"] == "trat" else "sheet|leave",
+                        *(["--sheet", f"{sheet['root']}:{sheet['name']}"] if sheet else []), "--answer", "<verbatim reply>")
+        asks.append(f"ask: page {idx}: {d['question']}\n  reply: {reply}")
+    lines += asks
+    if asks:
+        return [*lines, "next: record each reply, then run plan again"], 1
+    if not (fill or own or ready):
+        return [*lines, "nothing is fillable"], 2
+    if fill:
+        mode = "manual" if manual else "manual|auto|skip-all"
+        lines.append("next, after the user approves this plan: " + cmd("fill.py", None, "--approval-mode", mode))
+    return lines, 0
+
+
+def plan_main(argv) -> int:
+    """fill.py plan: read the files, classify in memory, print the plan."""
+    ap = argparse.ArgumentParser(prog="fill.py plan", description="Print what a fill would write, hold and ask.",
+                                 epilog="Exit: 0 something is fillable, 1 open questions, 2 nothing is fillable, 3 refused input.")
+    ap.add_argument("--module", required=True)
+    ap.add_argument("--answers", required=True)
+    ap.add_argument("--approvals", help="approvals.json (default <data>/runs/<module_id>/approvals.json)")
+    emit_fill._common(ap)
+    args = ap.parse_args(argv)
+
+    def cmd(script, sub, *words):
+        given = [(n, getattr(args, n.replace("-", "_"))) for n in ("approvals", "config", "data-dir")
+                 if n != "approvals" or script != "page_kinds.py"]
+        return shlex.join(["python3", str(Path(__file__).resolve().with_name(script)), *([sub] if sub else []),
+                           "--module", args.module, "--answers", args.answers, *words,
+                           *(x for n, v in given if v for x in ("--" + n, v))])
+    cfg = config.load(args.config)
+    mod, ans = emit_fill.load_module(args.module), emit_fill.load(args.answers)
+    emit_fill.check_binding(mod, ans)
+    record, _ = page_record(args, cfg, mod, ans)
+    approvals = emit_fill.check_answers(mod, ans, args, cfg, record)
+    emit_fill.check_approvals(mod, ans, approvals)
+    pl = plan_fill.plan(mod, ans, False, cfg, record=record, data_dir=args.data_dir,
+                        answers_sha256=emit_fill.sha256(args.answers))
+    if pl["route_refusal"]:
+        raise emit_fill.Refusal(pl["route_refusal"])
+    lines, code = plan_lines(mod, ans, pl, cmd)
+    print("\n".join(lines))
+    return code
+
+
 def go(args) -> int:
-    run = Run(args, config.load(args.config))
+    cfg = config.load(args.config)
+    classify(args, cfg)
+    run = Run(args, cfg)
+    record_mode(run, args.approval_mode)
     if not run.todo:
         return run.finish()
     try:
@@ -313,22 +512,26 @@ def go(args) -> int:
 def main(argv=None) -> int:
     from ltcore.streams import configure_utf8
     configure_utf8()
+    argv = sys.argv[1:] if argv is None else argv
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--module", required=True)
     ap.add_argument("--answers", required=True)
+    ap.add_argument("--approval-mode", required=True, choices=["manual", "auto", "skip-all"],
+                    help="manual: the user approved each filled page; auto; skip-all: approvals were off")
     ap.add_argument("--pages", help="e.g. 4-11 or 4,6,7; narrows the plan, never widens it")
     ap.add_argument("--exclude", nargs="*", default=[], metavar="ITEM")
     ap.add_argument("--manual-pages", help="held pages the user approved by number, e.g. 7,9")
     ap.add_argument("--approvals", help="approvals.json (default <data>/runs/<module_id>/approvals.json)")
     emit_fill._common(ap)
-    args = ap.parse_args(argv)
-    for name in ("module", "answers", "approvals"):
+    planning = argv[:1] == ["plan"]
+    args = None if planning else ap.parse_args(argv)
+    for name in () if planning else ("module", "answers", "approvals"):
         if getattr(args, name):
             setattr(args, name, str(Path(getattr(args, name)).resolve()))
     umask = os.umask(0o077)   # answers and receipts are readable by this user only
     try:
-        return go(args)
-    except (emit_fill.Refusal, plan_fill.InventoryRefusal, config.ConfigError) as e:
+        return plan_main(argv[1:]) if planning else go(args)
+    except (emit_fill.Refusal, plan_fill.InventoryRefusal, config.ConfigError, rat.RatError) as e:
         print(f"REFUSED: {e}", file=sys.stderr)
     except (OSError, ValueError, KeyError, TypeError) as e:
         print(f"REFUSED: invalid input ({type(e).__name__})", file=sys.stderr)

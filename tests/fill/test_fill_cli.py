@@ -146,8 +146,9 @@ def rig(kit, monkeypatch, capsys):
         kit.write("module.json", module(pages))
         kit.write("answers.json", answers([drafted(i["item_id"]) for _, its in pages for i in its]))
 
-    def run(*extra):
-        code = fill.main(["--module", "module.json", "--answers", "answers.json", *map(str, extra)])
+    def run(*extra, mode="manual"):
+        flags = ["--approval-mode", mode] if mode else []
+        code = fill.main(["--module", "module.json", "--answers", "answers.json", *flags, *map(str, extra)])
         got = capsys.readouterr()
         return code, got.out + got.err
     return SimpleNamespace(tab=tab, setup=setup, run=run, kit=kit, payload=lambda folder="fill-js":

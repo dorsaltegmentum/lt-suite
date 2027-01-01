@@ -928,8 +928,9 @@ def _write_payload(pay: dict, dest: Path, cfg, force: bool) -> list[str]:
     return notes
 
 
-def cmd_payload(args, cfg) -> int:
-    mod, ans = load_module(args.module), load(args.answers)
+def check_answers(mod: dict, ans: dict, args, cfg, record=None) -> Path:
+    """Refuse answers.json on any problem a fill would meet; return the approvals path. `record`
+    is a fresh page-kinds record that is not on disk, for a caller that writes nothing."""
     ctx = validate._Ctx(base_dir=Path(args.answers).resolve().parent, module=mod,
                         module_path=Path(args.module).resolve())
     errors = validate.source_binding_errors(ans, ctx)
@@ -946,7 +947,8 @@ def cmd_payload(args, cfg) -> int:
         recorded = approvals.load(apath, mod["module_id"], missing_ok=True)
     except approvals.ApprovalError as e:
         raise Refusal("; ".join(e.problems))
-    kinds, answer_hash = current_page_kinds(mod, ans, args, cfg)
+    kinds, answer_hash = ((record, sha256(Path(args.answers))) if record is not None
+                          else current_page_kinds(mod, ans, args, cfg))
     res = validate.validate_doc(ans, "answers", module=mod, config_path=args.config, approvals=recorded,
                                 base_dir=Path(args.answers).resolve().parent,
                                 document_sha256=answer_hash, kinds=kinds,
@@ -954,6 +956,12 @@ def cmd_payload(args, cfg) -> int:
     if res.exit_code:
         raise Refusal("answers.json fails validation: "
                       + "; ".join([res.fatal] if res.fatal else res.schema_errors + res.rail_errors))
+    return apath
+
+
+def cmd_payload(args, cfg) -> int:
+    mod, ans = load_module(args.module), load(args.answers)
+    apath, st = check_answers(mod, ans, args, cfg), _open_store(args, cfg)
     pay = build_jobs(mod, ans, args, cfg, approvals_path=apath)
     out = Path(args.out) if args.out else st.fill_js_dir(mod["module_id"])
     out.mkdir(parents=True, exist_ok=True)
