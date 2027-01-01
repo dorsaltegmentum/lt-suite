@@ -22,4 +22,5 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 9. Captures and answers stay on the user's machine; never paste Lt content into issues or public places.
 <!-- lt-suite safety: end -->
 
+One run at a time, no parallel requests; never enumerate courses or runs (10.4.4, 10.4.5).
 The stricter rule wins. Never write a single-attempt item without the user's approval for that item.

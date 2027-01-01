@@ -10,10 +10,10 @@ follows the same order with $LT_SUITE_CACHE and paths.cache_dir.
     <data>/captures/            module-<id>.json, reference-<id>.json, media/
     <data>/incoming/            sink.py writes here; stamp_capture.py moves files on
     <data>/runs/<module_id>/    run.json, logs/, fill-js/, fill-report.json,
-                                approvals.json, model-answer.json, page-kinds.json,
+                                approvals.json, page-kinds.json,
                                 check-answer.json, reconcile-worklist.json,
                                 fill-report-pre-rat.json, reconciled.json
-    <data>/state/               calibration.json, ledger.json, applied.json
+    <data>/state/               calibration.json, applied.json
     <data>/lexicon/             user lexicon entries proposed by run review
     <data>/fonts/               fonts fetched by setup
     <data>/venv/                Python environment built by setup.py bootstrap
@@ -178,9 +178,6 @@ class Store:
     def fill_report_path(self, module_id: str) -> Path:
         return self.run_dir(module_id) / "fill-report.json"
 
-    def model_answer_path(self, module_id: str) -> Path:
-        return self.run_dir(module_id) / "model-answer.json"
-
     def logs_dir(self, module_id: str) -> Path:
         return self.run_dir(module_id) / "logs"
 
@@ -195,10 +192,6 @@ class Store:
     @property
     def calibration_path(self) -> Path:
         return self.state_dir / "calibration.json"
-
-    @property
-    def ledger_path(self) -> Path:
-        return self.state_dir / "ledger.json"
 
     @property
     def applied_path(self) -> Path:
@@ -273,7 +266,6 @@ class Store:
                 "runs": entry(runs, runs_src),
                 "state": entry(self.state_dir, f"{data_where}, fixed name"),
                 "calibration": entry(self.calibration_path, "state folder"),
-                "ledger": entry(self.ledger_path, "state folder"),
                 "applied": entry(self.applied_path, "state folder"),
                 "lexicon": entry(self.lexicon_dir, f"{data_where}, fixed name"),
                 "fonts": entry(self.fonts_dir, f"{data_where}, fixed name"),

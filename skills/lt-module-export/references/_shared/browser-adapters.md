@@ -14,11 +14,11 @@ Tools differ per host. Run `LTJS adapter <host>` once and read only its output. 
 
 | Verb | Contract | `lt-chrome` |
 |---|---|---|
-| `tab` | Select the open Lt tab; never open one. | `list_pages`, `select_page` |
+| `tab` | Select the open Lt tab; never open one. To verify in a new tab: `check-url` exit 0, ask the user to open that page in a new tab, select it, guard next. | `list_pages`, `select_page` |
 | `navigate` | `check-url` exit 0 first; guard next. | `navigate_page`, `type="url"`, `handleBeforeUnload="dismiss"` |
 | `eval_file` | Run a file `LTJS render` wrote; read its receipt. | `evaluate_script`, `sourcePath`, `format="function"` |
 | `upload` | Rendered `upload` script after `check-upload`. | through `eval_file` |
-| `screenshot` | Optional look at the page. | `take_screenshot(filePath)` |
+| `screenshot` | Optional. | `take_screenshot(filePath)` |
 
 ## One guarded visit
 
@@ -29,11 +29,9 @@ LTJS render <name> --with-guard --brief --form function --no-stub --plan plan.js
 
 1. `check-url`: 0 navigate; 1 forbidden; 2 error. On 1 or 2 stop and tell the user.
    `recapture-needed`: capture again, then rebuild the plan.
-2. Navigate. If the tab did not move, a save is pending: run the fresh-load verify.
+2. Navigate. If the tab did not move, a save is pending: verify in a new tab.
 3. Run the printed `guard` file as the next browser call. Require `ok: true`.
 4. Run the second file. Each line is `<name> <path> <sha12> <next verb>`.
-
-`render guard` alone renders only the guard.
 
 ## Upload
 
@@ -58,6 +56,7 @@ Inline hosts run `calls[].rendered`, then `runner_payload` on a miss.
 
 ## Rules
 
+- One run at a time, no parallel requests; never enumerate courses or runs.
 - Never click, type or press keys in the Lt tab. Never submit, commit or finish.
 - Run only rendered files. Never pass `initScript`, build page code by hand or work around a refusal.
 - Login page or CAPTCHA: ask the user and wait.

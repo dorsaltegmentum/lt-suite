@@ -105,7 +105,7 @@ CACHEABLE_BROWSER_NAMES = frozenset({
 STATUS_NAMES = ("guard", "capture", "fetch_media", "fill_runner", "confirm_dialog", "upload",
                 "model_answer", "ping")
 # Characters of lt-suite entries kept in Lt's localStorage. Lt writes there too, so this stays
-# far below the origin's quota; every shipped body together is about 270,000 characters.
+# far below the origin's quota; the 9 scripts the skills render total about 350,000 characters.
 CACHE_BUDGET = 512 * 1024
 FETCH_MS = 8000                 # the loader's deadline for one body server request
 MAX_SERVED = 1024 * 1024        # longest gzip base64 text the loader accepts from the server
@@ -145,8 +145,8 @@ LEGACY_PLAN = (
 
 # One host's verb mapping, printed by ``adapter <host>`` so an agent reads only its own.
 _LT_CHROME = """lt-chrome
-tab: list_pages, then select_page on the existing Lt tab. Never new_page for Lt.
-navigate: navigate_page type="url" handleBeforeUnload="dismiss". Never pass initScript. Tab did not move: a save is pending; stop and run the fresh-load verify.
+tab: list_pages, then select_page on the existing Lt tab. No tool opens a tab.
+navigate: navigate_page type="url" handleBeforeUnload="dismiss". Never pass initScript. Tab did not move: a save is pending; verify in a new tab.
 eval_file: evaluate_script with sourcePath=<path>, format="function". Render with --form function --no-stub.
 upload: page JavaScript through eval_file.
 screenshot: take_screenshot filePath=<file>.
@@ -156,7 +156,7 @@ _INLINE = """Inline protocol (render --cache sends a loader; the page cache or b
 2. On need:"payload", render again with --stub instead of --cache; keep form, arguments, plan and net flags. For a large payload add --chunk-bytes 20000, run each chunk in order, and compare its {i,len,sha16} receipt with the printed one. Stop on any mismatch and render a fresh set.
 3. Run the stub at the top-level path. Its receipt is the target's receipt.
 4. Start every later call at step 1. A miss ran nothing.
-Fill, verify, check and probe: the loader is calls[].rendered in scripts.json. On a miss, run that call's runner_payload.chunks in order, then runner_payload.path once. check and check-verify print the same under payload.
+Fill, verify, check and probe: the loader is calls[].rendered in scripts.json (calibrate: scripts_calibrate.json). On a miss, run that call's runner_payload.chunks in order, then runner_payload.path once. check and check-verify print the same under payload.
 reason: not-cached, storage-blocked, cache-corrupt (entry removed), not-cacheable (generated code), server-unreachable, server-timeout, server-http-<status>, server-mismatch, server-too-large; policy-<reason> names the plan policy. All continue at step 2.
 fatal stub-no-decompression: render --stub --no-compress. Never drop the SHA-256 check or type page code by hand."""
 ADAPTER_TEXT = {
@@ -187,6 +187,10 @@ Wait for each receipt.
 }
 for _host in ("chrome-devtools-mcp", "codex", "gemini", "copilot", "vscode", "cursor"):
     ADAPTER_TEXT[_host] = _LT_CHROME
+for _host in ADAPTER_TEXT:
+    ADAPTER_TEXT[_host] += """
+Verify in a new tab: check-url exit 0, ask the user to open that page in a new tab, select it, guard next. Reloading the filling tab can cancel its save.
+One run at a time, no parallel requests; never enumerate courses or runs."""
 ADAPTER_TEXT["auto"] = ("Use the first your host offers: claude-in-chrome, lt-chrome, playwright-mcp, manual-paste.\n"
                         "Then run: ltjs.py adapter <that name>")
 
@@ -1198,6 +1202,20 @@ def render_fill_call(target: str, *, args: Mapping[str, Any], **options) -> dict
     return info
 
 
+def _delete_old(folder: Path) -> None:
+    """Delete rendered files older than a day: fill files hold drafted answers."""
+    import time
+    private_dir(folder)
+    with os.scandir(folder) as entries:
+        for e in entries:
+            try:
+                if (re.fullmatch(r".+-[0-9a-f]{8}-[0-9a-f]{8}\.js", e.name) and e.is_file(follow_symlinks=False)
+                        and time.time() - e.stat(follow_symlinks=False).st_mtime > 86400):
+                    os.unlink(e.path)
+            except OSError:
+                pass
+
+
 def _write(out_dir: Path, name: str, text: str) -> tuple[Path, str]:
     """Write a new file ``<name>-<sha8>-<random8>.js`` with mode 0600; never follow or reuse."""
     import hashlib
@@ -1382,6 +1400,8 @@ def render(target: str, *, form: str | None = None, stub: bool | None = None,
                          compress=compress, cache=cache, chunked=chunk_bytes is not None,
                          cacheable=cacheable, server=server or None)
     directory = out_dir_for(cfg, out_dir)
+    if directory == out_dir_for(cfg):  # Files under another --out-dir belong to a run.
+        _delete_old(directory)
     body_hash = None
     chunks = []
     if stub:

@@ -79,30 +79,7 @@
   },
   "selector_events": {
    "type": "array",
-   "items": {
-    "type": "object",
-    "additionalProperties": false,
-    "required": [
-     "selector",
-     "item_type",
-     "outcome"
-    ],
-    "properties": {
-     "selector": {
-      "type": "string"
-     },
-     "item_type": {
-      "type": "string"
-     },
-     "outcome": {
-      "type": "string",
-      "enum": [
-       "hit",
-       "miss"
-      ]
-     }
-    }
-   }
+   "description": "Retired: no script writes or reads it. Kept so that older files validate."
   },
   "diff_classification": {
    "type": "array",

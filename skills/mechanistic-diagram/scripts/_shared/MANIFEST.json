@@ -5,7 +5,7 @@
   {
    "path": "references/_shared/browser-adapters.md",
    "source": "shared/references/browser-adapters.md",
-   "sha256": "6aa82efb6835a2464e5033598532ef8d343f274d20edbeb676f4c66d8c17f7a7"
+   "sha256": "35e52dfa3a0b0265c16f6391662c3d6ad55f0c366868894c0eba7da19287bc44"
   },
   {
    "path": "references/_shared/lexicon/answer-provenance-style.md",
@@ -15,7 +15,7 @@
   {
    "path": "references/_shared/safety.md",
    "source": "shared/references/safety.md",
-   "sha256": "32fbf364935f5d6d938fe88fdcca3e4f739b15e5b5c40907b484cc41918cb45d"
+   "sha256": "3eee6fb6e114f3e8ea59610be79284aa9cc3d90ca2ad6360f9f380e551ec1eec"
   },
   {
    "path": "scripts/_shared/config.defaults.toml",
@@ -65,7 +65,7 @@
   {
    "path": "scripts/_shared/ltcore/digest.py",
    "source": "shared/ltcore/digest.py",
-   "sha256": "9464091e40c85da6ecaa460dafcad111452c18f85743a029672925bec36ad41a"
+   "sha256": "4f1ec84e87b0a76e0f0e25591c7f3c0f95b1d0ef18cb304dc465a337b78b70d1"
   },
   {
    "path": "scripts/_shared/ltcore/fonts.py",
@@ -75,7 +75,7 @@
   {
    "path": "scripts/_shared/ltcore/page_kinds.py",
    "source": "shared/ltcore/page_kinds.py",
-   "sha256": "9a901e73547ca8b41436d7e5e1954856b8be3428d3013a77f6ce87d586e18477"
+   "sha256": "c1ce047fdc2a3f144aac5f635ce921727493aaa13088d54e388b71e7b6492e2e"
   },
   {
    "path": "scripts/_shared/ltcore/palettes.py",
@@ -90,7 +90,7 @@
   {
    "path": "scripts/_shared/ltcore/rat.py",
    "source": "shared/ltcore/rat.py",
-   "sha256": "a3684c94da28ba991e3aced291535fc955ba75278d06d7ded29e874b3f0a3178"
+   "sha256": "d7d45f4687fd1f9bb5a51b89a4da9e99a5d0d72d001d208ab0a4bdc0313a1d06"
   },
   {
    "path": "scripts/_shared/ltcore/requirements.py",
@@ -100,7 +100,7 @@
   {
    "path": "scripts/_shared/ltcore/store.py",
    "source": "shared/ltcore/store.py",
-   "sha256": "8145c3f529ab87715137d7b2da13b64e943aba5245926d8ccb970477cad8034f"
+   "sha256": "4a66b7c25ce7d44c7c64e4af4c7251f05c2f619e0e2c38dc6a1d9dc2b5e4f333"
   },
   {
    "path": "scripts/_shared/ltcore/streams.py",
