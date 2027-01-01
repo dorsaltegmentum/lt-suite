@@ -136,10 +136,6 @@ def rig(kit, monkeypatch, capsys):
     for name, value in kit.env.items():
         if name.startswith("LT_SUITE_"):
             monkeypatch.setenv(name, value)
-    import ltcore
-    for name in ("chrome", "visit"):
-        if not hasattr(ltcore, name):
-            monkeypatch.setattr(ltcore, name, SimpleNamespace(), raising=False)
     import fill
     tab = Tab()
     tab.logs = kit.run_dir() / "logs"
