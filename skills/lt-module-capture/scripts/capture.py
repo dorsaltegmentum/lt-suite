@@ -43,8 +43,9 @@ import sink  # noqa: E402
 import stamp_capture  # noqa: E402
 
 USABLE, FAILED, USER, INPUT, NO_CHROME = range(5)
-# BrowserError codes that need a click or a decision from the user.
-USER_CODES = {"not-allowed", "timeout", "dialog", "save-pending"}
+# Codes of BrowserError and Stop that need a click, a sign-in or a decision from the user. The plan
+# holds run pages only, so the last two mean that Lt sent the tab elsewhere, as a sign-in page does.
+USER_CODES = {"not-allowed", "timeout", "dialog", "save-pending", "other-origin", "not-a-run-page"}
 
 
 class Halt(Exception):
@@ -280,10 +281,11 @@ def capture(a: argparse.Namespace, cfg: config.Config, st: store.Store) -> int:
     except chrome.BrowserError as e:
         if e.code == "no-browser":
             raise Halt(NO_CHROME, f"Chrome cannot be reached from this shell: {e}\n"
-                                  "Next: follow references/tool-route.md.") from None
+                                  "Next: if this shell runs on the user's computer, ask the user to do that, then "
+                                  "run this again. Otherwise follow references/tool-route.md.") from None
         raise Halt(USER if e.code in USER_CODES else FAILED, f"stopped ({e.code}): {e}") from None
     except visit.Stop as e:
-        raise Halt(FAILED, f"stopped ({e.code}): {e.detail}") from None
+        raise Halt(USER if e.code in USER_CODES else FAILED, f"stopped ({e.code}): {e.detail}") from None
 
 
 def capture_tab(a, cfg, st: store.Store, browser, origin: str, modules) -> int:

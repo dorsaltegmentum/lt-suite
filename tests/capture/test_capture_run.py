@@ -68,6 +68,7 @@ class World:
         self.connect_error = self.stop_at = self.edit = None
         self.image = PNG
         self.slow = False
+        self.stop = ("moved", "the tab ended on another page")
         self.cfg = tmp / "lt-suite.toml"
         self.cfg.write_text(f'schema_version = 1\n[lt]\norigin = "{ORIGIN}"\n', encoding="utf-8", newline="\n")
         self.spec = tmp / "view.json"
@@ -111,7 +112,7 @@ class World:
 
             def goto(self, url, fresh_tab=False):
                 if url == world.stop_at:
-                    raise Stop("other-origin", "the tab left the run")
+                    raise Stop(*world.stop)
                 world.moves.append(url)
                 return {"ok": True}
 
@@ -217,9 +218,11 @@ def test_an_image_that_is_not_an_image_is_refused_and_named(world):
 def test_a_stop_on_page_four_keeps_the_module_and_three_images(world):
     world.stop_at = f"{RUN}/page/4"
     code, out, err = world.run()
-    assert code == 1 and "the tab left the run" in err
+    assert code == 1 and "ended on another page" in err
     assert "missing images: page 4 key 104" in out
     assert len(list((world.data / "captures" / "media").iterdir())) == 3
+    world.stop = ("not-a-run-page", "the tab ended on /login")
+    assert world.run()[0] == 2, "a sign-in page goes back to the user"
 
 
 @pytest.mark.requires_bin("node")

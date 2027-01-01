@@ -47,7 +47,7 @@ Also:
 | 1 | A check failed. Give the printed reason and the file it names; do not draft from it. |
 | 2 | Ask the user for the printed action, then run `C` again. |
 | 3 | Fix the printed input or setting. No `lt.origin`: use lt-suite-setup. |
-| 4 | Chrome is out of reach from this shell. Follow `references/tool-route.md`. |
+| 4 | This shell cannot reach Chrome. Do the printed next step; `references/tool-route.md` is the route through a browser tool. |
 
 ## Report to the user
 
