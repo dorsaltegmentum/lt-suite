@@ -559,6 +559,34 @@ def test_text_deleted_at_the_end_of_an_item_stays_with_that_item(workspace, page
     assert _slice(workspace, diff, "p1-2")["after"] == "deleted two"
 
 
+EXPORTED = ["- # Page 1", "\t- ## Question one", "\t  *p1-1 \u00b7 high confidence*", "\t\t- answer one", "-",
+            "- # Page 2", "\t- ## Question two", "\t  *p2-2*", "\t\t- answer two"]
+
+
+@pytest.mark.parametrize("spaced", [False, True])
+def test_an_edited_heading_belongs_to_the_item_below_it(workspace, page_diff, spaced):
+    old = [line for text in EXPORTED for line in ([text, ""] if spaced else [text])]
+    edited = ["\t- ## My question two" if line.endswith("Question two") else line for line in old]
+    diff = page_diff(edited, old)
+
+    entry = _slice(workspace, diff, "p2-2")
+    assert (entry["before"], entry["after"]) == ("\t- ## My question two", "\t- ## Question two")
+    assert "touch: p2-2" in _slice(workspace, diff, "p1-1", expected=2)
+
+
+def test_an_edited_page_heading_belongs_to_no_item(workspace, page_diff):
+    diff = page_diff([line.replace("Page 2", "Renamed") for line in EXPORTED], EXPORTED)
+    for item in ("p1-1", "p2-2"):
+        assert "touch: (none)" in _slice(workspace, diff, item, expected=2)
+
+
+def test_the_page_export_writes_maps_to_its_items(workspace, page_diff):
+    page = (REPO / "tests" / "export" / "data" / "page.md").read_text(encoding="utf-8").splitlines()
+    edited = [line.replace("Targeted mass", "Tandem mass") for line in page]
+    assert edited != page
+    assert "Tandem mass" in _slice(workspace, page_diff(edited, page), "p1-2")["before"]
+
+
 def test_changed_lines_that_look_like_diff_headers_are_evidence(workspace, page_diff):
     diff = page_diff(["item:: p1-1", "-- aside", "item:: p1-2", "answer two"],
                      ["item:: p1-1", "++ drafted", "item:: p1-2", "answer 2"])

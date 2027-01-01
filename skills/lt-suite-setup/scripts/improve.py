@@ -67,9 +67,10 @@ DEFAULT_TAG = r"\[T[1-9]:[^\]]*\]"
 # them before deciding whether a file changed, but it writes the raw diff, so the line
 # is still in the file read here. The diff is for people; the evidence must be clean.
 VOLATILE = re.compile(r"^\s*lt-exported::")
-# Export writes `item:: <id>` under each drafted item's heading, so the rendered page
-# carries the item boundaries the diff does not.
-ITEM_MARK = re.compile(r"^\s*item:: (\S+)\s*$")
+# Export writes `*<id> · <confidence> confidence*` under each item's heading (`item:: <id>` in
+# older pages), so the rendered page carries the item boundaries the diff does not.
+ITEM_MARK = re.compile(r"^\s*(?:item:: |\*(?=p\d+-))([^\s*]+)(?: · [^*]+\*|\*)?\s*$")
+HEADING = re.compile(r"^\s*(?:- )?#{1,6}(?:\s|$)")
 HUNK = re.compile(r"^@@ -(\d+)(?:,\d+)? \+\d+(?:,\d+)? @@")
 OLD_PATH = re.compile(r"^--- (.+?) \(on disk\)\s*$", re.M)
 
@@ -121,12 +122,19 @@ def changed_lines(diff_text):
 def page_item_map(path):
     """1-based line number -> the item_id whose block that line falls in, built from the
     page ON DISK (the side of the diff the person edited and whose line numbers the hunk
-    headers count)."""
+    headers count). The heading above a marker belongs to that item; a page or section
+    heading above it belongs to none."""
     out, cur = {}, None
-    for n, line in enumerate(Path(path).read_text(encoding="utf-8").splitlines(), 1):
+    lines = Path(path).read_text(encoding="utf-8").splitlines()
+    for n, line in enumerate(lines, 1):
         m = ITEM_MARK.match(line)
         if m:
-            cur = m.group(1)
+            owner = cur = m.group(1)
+            for k in range(n - 1, 0, -1):
+                if HEADING.match(lines[k - 1]):
+                    out[k], owner = owner, None
+                elif lines[k - 1].strip(" \t-"):
+                    break
         out[n] = cur
     return out
 
@@ -135,7 +143,7 @@ def slice_by_item(diff_text, item_id, page):
     """The changed lines inside ONE item, or None when the page cannot be read.
 
     A unified diff cannot be sliced alone: three lines of context do not reach the
-    `item::` property above the first segment. The page on disk holds it and the hunk
+    item marker above the first segment. The page on disk holds it and the hunk
     headers count its lines, so the attribution is arithmetic."""
     try:
         line_item = page_item_map(page)
