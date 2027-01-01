@@ -64,7 +64,6 @@ if __name__ == "__main__" and not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import argparse  # noqa: E402
-import hashlib  # noqa: E402
 import json  # noqa: E402
 import os  # noqa: E402
 import re  # noqa: E402
@@ -75,7 +74,7 @@ from urllib.parse import parse_qs, urlsplit  # noqa: E402
 
 from ltcore import __version__  # noqa: E402
 
-if TYPE_CHECKING:  # config, store, gzip and the like load on first use, so start-up stays short
+if TYPE_CHECKING:  # config, store, hashlib, gzip and the like load on first use, so start-up stays short
     from ltcore import config as config_mod
 
 NEEDS = ["browser/lt_guard.js", "browser/lt_net.js", "browser/guard.js", "browser/cache_status.js"]
@@ -809,6 +808,7 @@ def check_upload(path: str | os.PathLike, data_dir: str | os.PathLike, *,
     if mime is None:
         res["reason"] = "not a PNG or JPEG file (magic bytes)"
         return EXIT_REFUSED, res, None
+    import hashlib
     res.update({"ok": True, "reason": "ok", "bytes": len(data), "type": mime,
                 "sha256": hashlib.sha256(data).hexdigest()})
     return EXIT_OK, res, data
@@ -911,6 +911,7 @@ def _payload(inner: str, compress: bool = True) -> tuple[str, str]:
     """Encode rendered bytes without changing their contents before the integrity check."""
     import base64
     import gzip
+    import hashlib
     raw = inner.encode("utf-8")
     packed = gzip.compress(raw, compresslevel=9, mtime=0) if compress else raw
     return base64.b64encode(packed).decode("ascii"), hashlib.sha256(raw).hexdigest()
@@ -1067,6 +1068,7 @@ def _form_text(fn: str, form: str) -> str:
 
 def chunk_text(payload: str, want: str, i: int, form: str) -> str:
     """Append one verified chunk in order and return its measured transfer receipt."""
+    import hashlib
     digest = hashlib.sha256(payload.encode("ascii")).hexdigest()
     fn = "\n".join([
         "async () => {",
@@ -1171,6 +1173,7 @@ def render_fill_call(target: str, *, args: Mapping[str, Any], **options) -> dict
 
 def _write(out_dir: Path, name: str, text: str) -> tuple[Path, str]:
     """Write a new file ``<name>-<sha8>-<random8>.js`` with mode 0600; never follow or reuse."""
+    import hashlib
     import secrets
     data = text.encode("utf-8")
     digest = hashlib.sha256(data).hexdigest()
@@ -1251,6 +1254,7 @@ def publish(directory: Path, b64: str, want: str) -> Path:
 
 def status_expect(names: list[str], *, form: str, cfg: "config_mod.Config | None") -> dict[str, str]:
     """{name: body sha256} for cache_status: what each name's loader in ``form`` asks for."""
+    import hashlib
     out: dict[str, str] = {}
     for n in names:
         if n == "model_answer" and cfg is not None and cfg.get("model_answer.read", True) is False:

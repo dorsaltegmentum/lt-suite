@@ -17,6 +17,7 @@ Tests that execute JavaScript need node and run the output in tests/browser/harn
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shutil
@@ -135,6 +136,16 @@ def test_check_url_needs_the_tabs_current_url(run_py):
     # Without --from the crossing rule cannot run, so a move past a checkpoint would exit 0.
     r = cli(run_py, "check-url", "--plan", str(PLAN), f"{RUN}/page/1")
     assert r.returncode == 2 and "--from" in r.stderr and r.stdout == ""
+
+
+def test_check_url_start_up_loads_no_unused_module(run_py):
+    r = run_py("-X", "importtime", str(SHARED / "ltcore" / "ltjs.py"), "check-url",
+               "--plan", str(PLAN), "--from", f"{RUN}/page/1",
+               f"{RUN}/page/2")
+    assert r.returncode == 0, r.stderr
+    loaded = {line.rpartition("|")[2].strip() for line in r.stderr.splitlines()}
+    assert "ltcore.config" in loaded
+    assert not loaded & {"subprocess", "importlib.util", "inspect", "hashlib", "ltcore.rat", "ltcore.store"}
 
 
 def test_check_url_plan_without_origin_needs_config(run_py, tmp_path):
@@ -926,7 +937,7 @@ def test_with_guard_brief_prints_the_guard_first(run_py, tmp_path, flags):
     assert [x[0] for x in scripts] == ["guard", "cache_status"]
     assert [x[3] for x in scripts] == ["eval_file", "eval_file-if-guard-ok"]
     for x in scripts:
-        assert ltjs.hashlib.sha256(Path(x[1]).read_bytes()).hexdigest()[:12] == x[2]
+        assert hashlib.sha256(Path(x[1]).read_bytes()).hexdigest()[:12] == x[2]
     assert ("--chunk-bytes" in flags) == (rows[0][0] == "chunk")
 
 

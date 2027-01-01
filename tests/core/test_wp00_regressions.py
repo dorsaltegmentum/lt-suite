@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import threading
@@ -40,7 +41,7 @@ def test_bootstrap_config_flag_selects_venv(tmp_path, monkeypatch, flag_style, e
         raise SystemExit(17)
 
     monkeypatch.setattr(os, "execve", reexec)
-    monkeypatch.setattr(ltcore.subprocess, "call", reexec)
+    monkeypatch.setattr(subprocess, "call", reexec)
     with pytest.raises(SystemExit) as exc:
         ltcore.bootstrap(["lt_missing_wp00_xyz"], argv=argv if explicit_argv else None)
     assert exc.value.code == 17

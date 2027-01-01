@@ -44,8 +44,7 @@ import re  # noqa: E402
 import tomllib  # noqa: E402
 import time  # noqa: E402
 from contextlib import contextmanager  # noqa: E402
-from dataclasses import dataclass, field  # noqa: E402
-from typing import Any, Mapping  # noqa: E402
+from typing import Any, Mapping, NamedTuple  # noqa: E402
 
 from ltcore import paths, tomlw  # noqa: E402
 
@@ -79,8 +78,7 @@ class ConfigError(Exception):
 
 # --------------------------------------------------------------------------- locate
 
-@dataclass
-class Location:
+class Location(NamedTuple):  # dataclasses would import inspect at every start
     """Where the config comes from and where a new one would be written."""
     path: Path | None   # file to read; None means no file (defaults only)
     source: str         # flag --config | env LT_SUITE_CONFIG | cwd ./lt-suite.toml | platform | none
@@ -513,15 +511,15 @@ class Config:
 
 
 def _rat_roots_check(doc, errors, warnings):
-    # Import lazily so config remains usable before consumers load RAT helpers.
-    from ltcore import rat
     policy = doc.get("rat") or {}
     pairs = [("rat.answers_dir", policy.get("answers_dir"))]
     pairs += [(f"rat.answers_dirs[{i}]", p) for i, p in enumerate(policy.get("answers_dirs") or [])]
+    pairs = [(key, value) for key, value in pairs if value]
+    if not pairs:
+        return
+    from ltcore import rat
     seen = []
     for key, value in pairs:
-        if not value:
-            continue
         root = Path(value).resolve()
         if root.exists() and not root.is_dir():
             errors.append(f"{key}: root must be a directory")
@@ -641,7 +639,7 @@ def write(doc: dict, path: str | os.PathLike | None = None, *, force: bool = Fal
                     raise
                 except OSError:
                     # exFAT and some network mounts have no hard links: claim the name instead.
-                    with open(target, "x"):
+                    with open(target, "xb"):
                         pass
                     os.replace(tmp, target)
             except FileExistsError:
