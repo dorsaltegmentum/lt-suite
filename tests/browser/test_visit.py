@@ -271,3 +271,9 @@ def test_one_run_in_two_sign_ins_is_a_question_for_the_user(run, tmp_path, monke
         assert stopped(Visit, c, run.cfg, None, tmp_path).code == "two-sign-ins"
     finally:
         c._ask("Target.disposeBrowserContext", {"browserContextId": context})
+
+
+def test_a_page_with_its_own_ltguard_is_not_trusted(run, site):
+    site.pages[f"{RUN}/page/2"] = lt_page(2) + (
+        "<script>globalThis.LtGuard = {version: 2, run: async () => ({ok: true, guard_trips: 0})}</script>")
+    assert stopped(run.goto, run.base + "/page/2").code == "guard-missing"

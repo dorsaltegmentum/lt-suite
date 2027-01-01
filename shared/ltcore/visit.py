@@ -20,6 +20,12 @@ from ltcore import chrome as devtools, ltjs
 NEEDS: list[str] = []
 
 
+# lt_guard.js leaves an LtGuard it finds alone. This tells its own marks from a page's variable of that
+# name; a page that copies the marks can still pass.
+GUARDED = """() => { const own = n => Object.getOwnPropertyDescriptor(globalThis, n) || {};
+  return [own('LtGuard'), own('__ltGuard')].every(d => d.value && d.value.version === 2 && !d.configurable && !d.writable); }"""
+
+
 class Stop(Exception):
     def __init__(self, code: str, detail: str = ""):
         super().__init__(f"{code}: {detail}" if detail else code)
@@ -76,6 +82,8 @@ class Visit:
         receipt = self.run("guard", timeout=60)
         if receipt.get("ok") is not True:
             raise Stop(str(receipt.get("fatal") or "guard-failed"), json.dumps(receipt)[:300])
+        if self.chrome.call(GUARDED, 10) is not True:
+            raise Stop("guard-missing", "the page has an LtGuard of its own, so the guard did not install")
         return receipt
 
     def close(self) -> None:
