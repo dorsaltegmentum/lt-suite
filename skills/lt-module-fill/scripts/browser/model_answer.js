@@ -16,7 +16,7 @@
  *
  * The result is flat (rows of strings) because one browser tool truncates objects nested
  * deeper than four levels and single strings longer than about 950 characters; long text
- * comes back in chunks of 800 characters.
+ * comes back in chunks of 800 characters. A long table cell repeats its 'row,col: ' per chunk.
  * Row: [panel_key, page, kind, status, ...values]. kind: text, select, labels, categories,
  * table, unknown. status: ok, none (no model answer), empty, no-panel, ambiguous.
  */
@@ -120,7 +120,7 @@ const ltModelAnswer = async (args) => {
       grid.forEach((row, r) => {
         const ra = A(row) || {};
         let cs = models(ra.cells); if (!cs.length) cs = models(ra.columns);
-        cs.forEach((cell, ci) => { const t = S(U((A(cell) || {}).content)); if (t.length) out.push(r + ',' + ci + ': ' + t.slice(0, 780)); });
+        cs.forEach((cell, ci) => { const t = S(U((A(cell) || {}).content)); if (t.length) out.push(...chunks(t, 780).map(part => r + ',' + ci + ': ' + part)); });
       });
       rows.push([key, idx, 'table', out.length ? 'ok' : 'empty'].concat(out));
     } else {
