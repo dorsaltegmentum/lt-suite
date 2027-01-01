@@ -62,7 +62,8 @@ def normalise_origin(value: str) -> str | None:
             return None
         if parts.path not in ("", "/") or parts.query or parts.fragment or parts.username is not None:
             return None
-        port = f":{parts.port}" if parts.port else ""
+        default = 443 if parts.scheme == "https" else 80  # browsers leave it out of Origin
+        port = f":{parts.port}" if parts.port and parts.port != default else ""
         return f"{parts.scheme}://{parts.hostname.lower()}{port}"
     except ValueError:
         return None

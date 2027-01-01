@@ -225,6 +225,20 @@ def test_server_refuses_an_unsafe_folder(bodies, tmp_path):
         server_mod.make_server(plain, ORIGIN, 0)
 
 
+@pytest.mark.parametrize("given", ["https://lt.example.invalid:443", "http://lt.example.invalid:80"])
+def test_a_default_port_in_the_origin_still_matches_the_browser(bodies, given):
+    # Browsers leave the default port out of the Origin header.
+    srv = server_mod.make_server(bodies, given, 0, quiet=True)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        status, h, _ = request(srv.server_address[1], "GET", "/b/" + "0" * 64, origin=given.rsplit(":", 1)[0])
+        assert status == 404 and h["access-control-allow-origin"] == given.rsplit(":", 1)[0]
+    finally:
+        srv.shutdown()
+        srv.server_close()
+    assert server_mod.normalise_origin("https://lt.example.invalid:80") == "https://lt.example.invalid:80"
+
+
 def test_server_cli_refuses_bad_arguments(bodies, capsys):
     assert server_mod.main(["--dir", str(bodies), "--origin", ORIGIN, "--port", "80"]) == 2
     assert server_mod.main(["--dir", str(bodies), "--origin", "lt.example.invalid"]) == 2
