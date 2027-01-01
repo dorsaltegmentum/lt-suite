@@ -140,7 +140,7 @@ def report(module: dict, path: Path) -> str:
     facts = {
         "unmapped, left to the user": [f"{token(i['item_id'])} ({token(i['plugin_key'])})" for i in items
                                      if i["type"] == "unmapped"],
-        "possible readiness-test pages, a hint only": [str(p["page_index"]) for p in pages if p.get("rat_candidate")],
+        "possible readiness-test pages, by number; the page's own text decides": [str(p["page_index"]) for p in pages if p.get("rat_candidate")],
         "no image ratio until an upload": [token(i["item_id"]) for i in items if i.get("target_geometry")
                                            and i["target_geometry"].get("presented_ratio") is None],
         "missing images": [f"page {p['page_index']} key {token(k)}" for p in pages for k in missing_images(p)],

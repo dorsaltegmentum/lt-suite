@@ -443,7 +443,8 @@ class Chrome:
         return msg
 
     def _note(self, msg: dict) -> None:
-        if not isinstance(msg.get("result", {}), dict) or not isinstance(msg.get("error", {}), dict):
+        if (not msg.keys() & {"id", "method"} or not isinstance(msg.get("result", {}), dict)
+                or not isinstance(msg.get("error", {}), dict)):
             raise TypeError
         method, p, session = msg.get("method"), msg.get("params") or {}, msg.get("sessionId")
         nav = self._nav if self._nav and self._nav["session"] == session else None

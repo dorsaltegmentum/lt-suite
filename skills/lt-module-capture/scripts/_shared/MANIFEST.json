@@ -65,7 +65,7 @@
   {
    "path": "scripts/_shared/ltcore/chrome.py",
    "source": "shared/ltcore/chrome.py",
-   "sha256": "77f85c6344070c698c16aac498520f8185acdd50d474f74df249e4edbc28c3bc"
+   "sha256": "cb8b6c9357a0abd430f17029e10cf14718b753a4fdaa5986e15d878f97be02e3"
   },
   {
    "path": "scripts/_shared/ltcore/config.py",

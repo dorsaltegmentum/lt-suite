@@ -170,10 +170,10 @@ def test_an_unreadable_frame_closes_the_connection(fake, bad):
 
 
 @pytest.mark.parametrize("event", [
-    b'{"result": {"x": ' + b"[" * 100000 + b"]" * 100000 + b"}}",
+    b'{"result": {"x": ' + b"[" * 100000 + b"]" * 100000 + b"}}", b'{"result": {}}',
     b'{"method": "Page.javascriptDialogOpening", "params": {}}',
     b'{"method": "Target.detachedFromTarget", "params": [1]}',
-    b'{"id": 1, "error": "x"}', b'{"id": 1, "result": [1]}'], ids=["deep", "no-type", "list", "error", "result"])
+    b'{"id": 1, "error": "x"}', b'{"id": 1, "result": [1]}'], ids=["deep", "no-id", "no-type", "list", "error", "result"])
 def test_a_message_of_another_shape_closes_the_connection(fake, event):
     def handler(peer):
         peer.conn.sendall(peer.welcome)

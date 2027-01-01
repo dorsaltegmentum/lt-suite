@@ -7,6 +7,7 @@
 |---|---|
 | `answers.json answers different questions than this capture asks` | A prompt, type, option or authored constraint changed after the draft. Re-draft; do not re-point the draft. `python3 "$SKILL_DIR/scripts/_shared/ltcore/digest.py" <old.json> --diff <new.json>` names the items. |
 | `answers.json is bound to a different capture` | The draft has no question digest, so only the file hash binds, and the capture moved. Re-draft against the current capture. |
+| `does not resolve to the supplied --module file` | `source_module.path` in answers.json names another copy of the capture. Pass that file to `--module`, or copy both files and keep their relative folders. |
 | `ltcore.validate is not available` | The skill folder lacks its `_shared` copy. Reinstall the skill or run the sync tool. Exit 3, nothing exported. |
 | `cannot read a week number out of lesson.title` | The title has no match for `curriculum.week_number_pattern`. Ask the user for the week and pass `--week`. |
 | The ILO map says no section matched | The outcomes file has no unique section for this week and title. A person picks; the script never guesses. Check `curriculum.patterns.ilo_heading`. |

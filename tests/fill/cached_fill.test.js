@@ -172,7 +172,7 @@ test('cached-fill: a page outside this call plan refuses with the existing guard
   const a=args(); a.cfg.run_id=102;
   const bad=render(a,{...policy(),run_id:102});
   const result=await execute(e,bad.loader);
-  assert.equal(result.fatal,'wrong-run',JSON.stringify(result));
+  assert.deepEqual([result.fatal,result.route],['forbidden-route','wrong-run'],JSON.stringify(result));
   assert.equal(e.writes.length,0);
 });
 

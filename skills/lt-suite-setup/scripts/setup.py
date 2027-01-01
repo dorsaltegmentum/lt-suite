@@ -106,7 +106,8 @@ FIXES = {
     "python": "install Python 3.11 or newer, then run setup.py bootstrap",
     "packages": "reinstall lt-suite, then run setup.py bootstrap",
     "binaries": "install the program named here",
-    "fonts": "choose an installed family with setup.py set <key> <family>, or run setup.py fetch-font <id>",
+    "fonts": "choose an installed family with setup.py set <key> <family> and empty a stale <key>_path, or run "
+             "setup.py fetch-font <id>; a missing bundled font means an incomplete folder: reinstall lt-suite",
     "palettes": "choose other palettes: setup.py set style.palettes '[\"<id>\"]', setup.py set style.print_palette <id>",
     "config": "correct the key or line named here in the config file",
     "data": "make the folder writable, or name another one in paths.data_dir",

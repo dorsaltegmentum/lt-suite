@@ -347,7 +347,7 @@ def test_report_answers_for_a_saved_module_without_a_browser(world):
     code, out, err = world.run("report", FIXTURES / "module-demo.json")
     assert (code, err) == (0, "")
     for part in ("pages: 2", "items: 8, 7 answerable", "3 multiple-choice", "of their own: p1-13", "answered: 0",
-                 "no one-way door", "p1-16 (notebook)", "a hint only: 2", "until an upload: p1-12"):
+                 "no one-way door", "p1-16 (notebook)", "own text decides: 2", "until an upload: p1-12"):
         assert part in out
     code, out, _ = world.run("report", FIXTURES / "module-c1-r101.json")
     assert "single-attempt items p2-13, p4-32; a completion page" in out and "no one-way door" not in out

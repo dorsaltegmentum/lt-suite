@@ -24,7 +24,7 @@ Read `pools`, never nested `evidence` fields, which browser tools can truncate.
 
 `labelIndex` is the live array position whose string exactly equals the draft's `label`.
 
-If no exact match exists, skip that item and request a new capture.
+If no label matches exactly, or more than one does, skip that item and request a new capture.
 Do not choose a similar label or infer an index from option order.
 
 ## Resolve a location
