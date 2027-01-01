@@ -136,7 +136,7 @@ def _overview(module):
                 f"{kind} {len(on)} (pages {', '.join(map(str, dict.fromkeys(on)))})"
                 for kind, on in kinds.items()),
             f"First stop: page {stop['page_index']}, {stop['class']}; the fill ends before it" if stop
-            else "First stop: none (no Checkpoint page)"]
+            else "First stop: none (the capture shows no Checkpoint page)"]
 
 
 def brief(module, media_dir: Path) -> str:
