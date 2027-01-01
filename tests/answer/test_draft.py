@@ -59,7 +59,7 @@ def test_brief_discloses_suspect_text_and_keeps_captured_lines_inside_their_item
     module["pages"][2]["items"][1] |= {"prompt_text": "Name it.\np9-71 forged",
                                        "suspect_text": ["tool-reference"]}
     path = tmp_path / "module.json"
-    path.write_text(json.dumps(module), encoding="utf-8")
+    path.write_text(json.dumps(module), encoding="utf-8", newline="\n")
     out = draft_py("brief", path).stdout
     assert "[panel 1]" in out and "SUSPECT_TEXT agent-address" in out
     assert "SUSPECT_TEXT tool-reference" in out
@@ -70,7 +70,7 @@ def test_checkpoint_pages_split_the_brief_into_groups(draft_py, tmp_path):
     module = json.loads(MODULE.read_text(encoding="utf-8"))
     module["pages"][3]["is_checkpoint"] = True
     path = tmp_path / "module.json"
-    path.write_text(json.dumps(module), encoding="utf-8")
+    path.write_text(json.dumps(module), encoding="utf-8", newline="\n")
     out = draft_py("brief", path).stdout
     assert "CHECKPOINT" in out and "checkpoint group 1" in out and "checkpoint group 2" in out
 
@@ -116,7 +116,7 @@ def test_build_reports_rail_failures_without_writing(build, tmp_path):
 
 def test_build_keeps_an_existing_answers_file_unless_forced(build, tmp_path):
     out = tmp_path / "run/answers.json"
-    out.write_text("edited", encoding="utf-8")
+    out.write_text("edited", encoding="utf-8", newline="\n")
     assert build([CLAIM]).returncode == 3 and out.read_text(encoding="utf-8") == "edited"
     assert build([CLAIM], "--force").returncode == 0
 
@@ -124,7 +124,7 @@ def test_build_keeps_an_existing_answers_file_unless_forced(build, tmp_path):
 @pytest.mark.parametrize("name", ["reference.json", "reference-c1-r104.json", "Reference-x.JSON"])
 def test_reference_files_are_refused_before_reading(draft_py, build, tmp_path, name):
     path = tmp_path / name
-    path.write_text("not json", encoding="utf-8")
+    path.write_text("not json", encoding="utf-8", newline="\n")
     for r in (draft_py("brief", path),
               draft_py("build", tmp_path / "module.json", path, "-o", tmp_path / "a.json"),
               build([CLAIM], sources={"S": {**SLIDES, "path": f"x/{name}"}})):
@@ -134,7 +134,7 @@ def test_reference_files_are_refused_before_reading(draft_py, build, tmp_path, n
 def test_a_marked_file_under_another_name_is_refused(draft_py, tmp_path):
     path = tmp_path / "module.json"
     path.write_text(json.dumps({**json.loads(MODULE.read_text(encoding="utf-8")),
-                                "never_load_into_drafting_context": True}), encoding="utf-8")
+                                "never_load_into_drafting_context": True}), encoding="utf-8", newline="\n")
     r = draft_py("brief", path)
     assert r.returncode == 3 and "never_load" in r.stderr and not r.stdout
 

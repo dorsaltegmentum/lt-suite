@@ -339,7 +339,7 @@ def test_style_modules_import_no_unused_heavy_modules():
     code = ("import sys; from ltcore import config, palettes, fonts, cleaners, raster; "
             "heavy = {'numpy', 'PIL', 'fontTools', 'urllib.request', 'ssl', 'socket', 'difflib', "
             "'decimal', 'tempfile'}; print(sorted(heavy & set(sys.modules)))")
-    r = subprocess.run([sys.executable, "-S", "-c", code], capture_output=True, text=True,
+    r = subprocess.run([sys.executable, "-S", "-c", code], capture_output=True, encoding="utf-8",
                        env={**os.environ, "PYTHONPATH": str(REPO / "shared")}, check=True)
     assert r.stdout.strip() == "[]"
 

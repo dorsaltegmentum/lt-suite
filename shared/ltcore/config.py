@@ -666,7 +666,7 @@ def _read_answers(src: str) -> dict:
         text = sys.stdin.read()
     else:
         try:
-            text = Path(src).read_text(encoding="utf-8-sig")
+            text = Path(src).read_bytes().decode("utf-8-sig")
         except UnicodeDecodeError:
             raise ConfigError(f"{src}: not UTF-8 text; save the file as UTF-8") from None
         except OSError as exc:

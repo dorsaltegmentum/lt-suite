@@ -40,7 +40,7 @@ def test_waiver_never_covers_more_than_its_items(tmp_path, scope):
 def test_bound_approval_dies_when_the_answer_changes(tmp_path):
     answer = {"item_id": "p1-1", "segments": [{"text": "first"}]}
     af, pf = tmp_path / "answers.json", tmp_path / "approvals.json"
-    af.write_text(json.dumps({"module_id": "m1", "items": [answer]}), encoding="utf-8")
+    af.write_text(json.dumps({"module_id": "m1", "items": [answer]}), encoding="utf-8", newline="\n")
     assert approvals.main(["add", "--approvals", str(pf), "--module-id", "m1", "--item", "p1-1",
                            "--quote", "Yes.", "--question-digest", QD, "--answers", str(af)]) == 0
     aid = approvals.load(pf)["approvals"][0]["approval_id"]
@@ -70,7 +70,7 @@ def test_declared_single_attempt_item_is_a_door():
 
 def test_failed_replace_keeps_the_old_file(tmp_path, monkeypatch):
     p = tmp_path / "run.json"
-    p.write_text("old", encoding="utf-8")
+    p.write_text("old", encoding="utf-8", newline="\n")
 
     def fail(*_):
         raise PermissionError("in use")

@@ -54,7 +54,7 @@ def test_unimplemented_schema_parts_raise_even_when_unreached(schema, text):
 
 
 def test_validate_exits_3_on_an_unimplemented_keyword(tmp_path):
-    (tmp_path / "run.schema.json").write_text('{"multipleOf": 2}', encoding="utf-8")
+    (tmp_path / "run.schema.json").write_text('{"multipleOf": 2}', encoding="utf-8", newline="\n")
     res = validate.validate_doc({}, "run", schemas_dir=tmp_path)
     assert res.exit_code == 3 and "unsupported keyword 'multipleOf'" in res.fatal
 

@@ -35,9 +35,9 @@ def blocked(tmp_path, labels):
     if not node:
         pytest.skip("node is not installed")
     probe = tmp_path / "probe.js"
-    probe.write_text(GUARD_PROBE, encoding="utf-8")
+    probe.write_text(GUARD_PROBE, encoding="utf-8", newline="\n")
     p = subprocess.run([node, str(probe), str(ltjs.GUARD_JS), json.dumps(labels)],
-                       capture_output=True, text=True, timeout=30)
+                       capture_output=True, encoding="utf-8", timeout=30)
     assert p.returncode == 0, p.stderr
     return json.loads(p.stdout)
 

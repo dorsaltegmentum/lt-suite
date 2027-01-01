@@ -18,7 +18,7 @@ def test_page_export_loads_no_pdf_package():
             "import pdf_base; assert m.SELF_REFERENCE_TEXT == pdf_base.SELF_REFERENCE_TEXT; "
             "print(sorted(loaded))")
     done = subprocess.run([sys.executable, "-c", code, str(SCRIPTS)],
-                          capture_output=True, text=True, check=True)
+                          capture_output=True, encoding="utf-8", check=True)
     assert done.stdout.strip() == "[]"
 
 
@@ -34,7 +34,7 @@ def test_report_omits_a_pdf_left_by_an_earlier_export(
     def build(page, folder, cfg, assets):
         fresh.write_bytes(b"new")
         (folder / ".build.json").write_text(
-            json.dumps({"tol-bright": {"path": str(fresh)}}), encoding="utf-8")
+            json.dumps({"tol-bright": {"path": str(fresh)}}), encoding="utf-8", newline="\n")
         return 0
 
     monkeypatch.setattr(module_pdf, "build_pdfs", build)
