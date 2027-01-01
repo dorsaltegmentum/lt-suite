@@ -63,6 +63,11 @@
    "sha256": "8f38494299ab8a08a07798207b56b0fb8933d8c59d5e1cc5acee3e5f712b0148"
   },
   {
+   "path": "scripts/_shared/ltcore/chrome.py",
+   "source": "shared/ltcore/chrome.py",
+   "sha256": "573d04cbdcd12c6843232dd678183e7b21103cbfa74f70ac7ca6ea645cdc4614"
+  },
+  {
    "path": "scripts/_shared/ltcore/config.py",
    "source": "shared/ltcore/config.py",
    "sha256": "5ea46a5544b049947ad9b3d3bbc6a1863428861d2743f947aeb27d75e11ce2ca"
@@ -75,7 +80,7 @@
   {
    "path": "scripts/_shared/ltcore/ltjs.py",
    "source": "shared/ltcore/ltjs.py",
-   "sha256": "2aca175fd8f10ec187a98e7a46571f55a13b7db0e0523c22fe4613a7c6a17589"
+   "sha256": "1447dbd4fd25246f8ba2c45901f29341d2f05e8f72f763c1b34501d102bff0e7"
   },
   {
    "path": "scripts/_shared/ltcore/page_kinds.py",
@@ -126,6 +131,11 @@
    "path": "scripts/_shared/ltcore/validate.py",
    "source": "shared/ltcore/validate.py",
    "sha256": "f7e3fc96fece65b78d18bacee5661b65ed61866a35699c85be643527aee3d0ff"
+  },
+  {
+   "path": "scripts/_shared/ltcore/visit.py",
+   "source": "shared/ltcore/visit.py",
+   "sha256": "9407de5f31aef42c483e22b45b38ae1893ef36fb4b91df5354f71e241d661a50"
   },
   {
    "path": "scripts/_shared/schemas/answers.schema.json",

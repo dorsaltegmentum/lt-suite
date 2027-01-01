@@ -1439,6 +1439,9 @@ def _parse_args(a: argparse.Namespace) -> dict:
             out[k] = json.loads(v)
         except ValueError as exc:
             raise RenderRefused(EXIT_USAGE, f"--arg-json {k}: not JSON: {exc}") from None
+    if out.get("transport") == "return":
+        raise RenderRefused(EXIT_REFUSED, "transport=return hands the submitted answers to the caller; "
+                                          "only capture.py uses it")
     return out
 
 

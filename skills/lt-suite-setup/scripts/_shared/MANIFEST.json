@@ -115,7 +115,7 @@
   {
    "path": "scripts/_shared/ltcore/ltjs.py",
    "source": "shared/ltcore/ltjs.py",
-   "sha256": "2aca175fd8f10ec187a98e7a46571f55a13b7db0e0523c22fe4613a7c6a17589"
+   "sha256": "1447dbd4fd25246f8ba2c45901f29341d2f05e8f72f763c1b34501d102bff0e7"
   },
   {
    "path": "scripts/_shared/ltcore/page_kinds.py",
