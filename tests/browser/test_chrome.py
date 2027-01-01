@@ -507,3 +507,55 @@ def test_fifty_megabytes(c, site):
 def test_large_script(c, site):
     c.navigate(site.url + "/one")
     assert c.call("() => '" + "x" * (12 * 1024 * 1024) + "'.length") == 12 * 1024 * 1024
+@pytest.fixture
+def private_window(c, site, monkeypatch):
+    """A tab in a browser context of its own, as an Incognito window or a second profile has one."""
+    monkeypatch.setattr(chrome, "METHODS", chrome.METHODS | {"Target.createBrowserContext", "Target.disposeBrowserContext"})
+    c.navigate(site.url + "/one")
+    c.call("() => { document.cookie = 'who=first; path=/'; }")
+    first = c.tab
+    context = c._ask("Target.createBrowserContext")["browserContextId"]
+    tab = c._ask("Target.createTarget", {"url": site.url + "/one", "browserContextId": context})["targetId"]
+    c.use(tab)
+    c.navigate(site.url + "/one")
+    c.call("() => { document.cookie = 'who=second; path=/'; }")
+    yield tab
+    c.use(first)
+    c._ask("Target.disposeBrowserContext", {"browserContextId": context})
+
+
+def test_a_new_tab_has_the_sign_in_of_the_current_one(c, site, private_window):
+    fresh = c.open_tab()
+    c.navigate(site.url + "/two")
+    assert c.call("() => document.cookie") == "who=second"
+    c.close_tab(fresh)
+
+
+def test_a_new_tab_in_another_profile_is_closed_again(c, private_window, monkeypatch):
+    """Chrome may refuse the id of a context that DevTools did not create."""
+    ask, before = c._ask, c.tabs()
+
+    def no_context(method, params=None, *rest, **kw):
+        if method == "Target.createTarget" and "browserContextId" in params:
+            raise chrome._Refused("Failed to find browser context")
+        return ask(method, params, *rest, **kw)
+    monkeypatch.setattr(c, "_ask", no_context)
+    refused("other-profile", c.open_tab)
+    assert c.tab == private_window
+    time.sleep(0.3)
+    assert len(c.tabs()) == len(before)
+
+
+def test_an_interrupt_leaves_no_blank_tab(c, monkeypatch):
+    first, before = c.tab, c.tabs()
+
+    def interrupted(tab):
+        raise KeyboardInterrupt
+    with monkeypatch.context() as m:
+        m.setattr(c, "use", interrupted)
+        with pytest.raises(KeyboardInterrupt):
+            c.open_tab()
+    time.sleep(0.3)
+    assert c.tab == first and len(c.tabs()) == len(before)
+
+

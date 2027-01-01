@@ -52,7 +52,7 @@ REMOTE = "chrome://inspect/#remote-debugging"
 
 class BrowserError(Exception):
     """One line for the user; ``code`` is one of no-browser, not-allowed, closed, timeout, dialog,
-    save-pending, navigation, script-error, refused-method."""
+    save-pending, navigation, script-error, other-profile, refused-method."""
 
     def __init__(self, code: str, message: str):
         # The text can quote the page, so control characters never reach the terminal.
@@ -478,6 +478,11 @@ class Chrome:
         return [{"id": t["targetId"], "url": t["url"], "title": t["title"]} for t in found
                 if t["type"] == "page" and not t["url"].startswith(("devtools:", "chrome-extension:"))]
 
+    def context(self, tab_id: str | None) -> str:
+        """The browser context of a tab: a profile, or an Incognito window, with its own sign-in."""
+        found = self._ask("Target.getTargets").get("targetInfos", [])
+        return next((t.get("browserContextId", "") for t in found if t["targetId"] == tab_id), "")
+
     def use(self, tab_id: str) -> None:
         """Make ``tab_id`` the current tab."""
         if tab_id not in self._sessions:
@@ -500,8 +505,21 @@ class Chrome:
         self.tab = tab_id
 
     def open_tab(self) -> str:
-        """A new background tab on about:blank. It becomes the current tab."""
-        tab = self._ask("Target.createTarget", {"url": "about:blank", "background": True})["targetId"]
+        """A new background tab on about:blank, with the sign-in of the current tab. It becomes the
+        current tab."""
+        blank, home = {"url": "about:blank", "background": True}, self.context(self.tab)
+        try:
+            tab = self._ask("Target.createTarget", {**blank, "browserContextId": home} if home else blank)["targetId"]
+        except _Refused:  # Chrome may take only the ids of contexts that DevTools made
+            tab = self._ask("Target.createTarget", blank)["targetId"]
+        try:
+            if home and self.context(tab) != home:
+                raise BrowserError("other-profile", "a new tab does not open in the profile or window of the Lt tab; "
+                                                    "ask the user to open the run in a normal window, then retry")
+            self.use(tab)
+        except BaseException:  # the tab is blank, so closing it loses nothing
+            self._post("Target.closeTarget", {"targetId": tab})
+            raise
         self._opened.add(tab)
         self.use(tab)
         return tab
