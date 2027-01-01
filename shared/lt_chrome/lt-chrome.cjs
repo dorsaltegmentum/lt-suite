@@ -8,7 +8,6 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const cp = require('child_process');
-const readline = require('readline');
 const net = require('net');
 const http = require('http');
 const crypto = require('crypto');
@@ -20,6 +19,7 @@ const BRIDGE_MAX = 16;
 const HANDSHAKE_MS = 50000, CALL_MS = 30000, EVALUATE_MS = 180000;
 const SCRIPT_MAX = 8 * 1024 * 1024, MESSAGE_MAX = 256 * 1024 * 1024;
 function SUN_PATH_MAX(platform) { return platform === 'darwin' ? 103 : 107; }
+const TAB_GONE = 'the tab was closed or crashed during the call';
 const QUIET = ['claude-in-chrome', 'playwright-mcp', 'manual-paste'];
 const START = ['auto', 'chrome-devtools-mcp', 'antigravity'];
 const BROWSERS = ['chrome', 'chrome-beta', 'chrome-dev', 'chrome-canary', 'chromium', 'edge', 'brave', 'vivaldi', 'other'];
@@ -370,7 +370,7 @@ function cdpConnect(host, port, wsPath, onEvent, onClose) {
       if (ended) return;
       ended = true; clearTimeout(timer); sock.destroy();
       pending.forEach(function(p) { clearTimeout(p.timer); p.reject(new Error(why)); });
-      if (open) onClose(); else reject(new Error(why));
+      if (open) onClose(why); else reject(new Error(why));
     }
     function frame(opcode, payload) {
       const n = payload.length, head = Buffer.alloc(n < 126 ? 6 : n < 65536 ? 8 : 14), at = head.length - 4;
@@ -386,13 +386,19 @@ function cdpConnect(host, port, wsPath, onEvent, onClose) {
         if (ended) { bad(new Error('the browser closed the DevTools connection')); return; }
         const id = nextId++, wait = ms || CALL_MS;
         const t = setTimeout(function() { pending.delete(id); bad(new Error(method + ' gave no answer in ' + wait / 1000 + ' s')); }, wait);
-        pending.set(id, {resolve: ok, reject: bad, timer: t});
+        pending.set(id, {resolve: ok, reject: bad, timer: t, session: sessionId});
         frame(1, Buffer.from(JSON.stringify({id: id, method: method, params: params || {}, sessionId: sessionId})));
       });
     }
     function message(text) {
       const m = JSON.parse(text), p = pending.get(m.id);
-      if (!p) { if (m.method) onEvent(m); return; }
+      if (!p) {
+        // Chrome never answers a call whose tab has closed or crashed.
+        const gone = m.method === 'Target.detachedFromTarget' ? m.params.sessionId : m.method === 'Inspector.targetCrashed' ? m.sessionId : '';
+        if (gone) pending.forEach(function(q, id) { if (q.session === gone) { pending.delete(id); clearTimeout(q.timer); q.reject(new Error(TAB_GONE)); } });
+        if (m.method) onEvent(m);
+        return;
+      }
       pending.delete(m.id); clearTimeout(p.timer);
       if (m.error) p.reject(new Error(m.error.message)); else p.resolve(m.result);
     }
@@ -404,7 +410,7 @@ function cdpConnect(host, port, wsPath, onEvent, onClose) {
       const got = /^sec-websocket-accept:[ \t]*(\S+)/im.exec(head);
       if (!/^HTTP\/1\.1 101 /.test(head) || !got || got[1] !== accept) { end('the browser refused the DevTools connection (' + head.split('\r\n')[0].slice(0, 80) + ')'); return buf; }
       open = true; clearTimeout(timer);
-      resolve({send: send, close: function() { end('closed'); }});
+      resolve({send: send, ended: function() { return ended; }, close: function() { end('closed'); }});
       return buf.subarray(at + 4);
     }
     function frames(buf) {
@@ -492,16 +498,17 @@ function browserTools(plan) {
     if (m.method === 'Target.detachedFromTarget') {
       sessions.forEach(function(s, t) { if (s === m.params.sessionId) sessions.delete(t); });
       dialogs.delete(m.params.sessionId);
+      if (watch && m.params.sessionId === watch.session) watch.end(TAB_GONE);
     } else if (m.method === 'Page.javascriptDialogOpening') dialogs.set(m.sessionId, m.params.type);
     else if (m.method === 'Page.javascriptDialogClosed') dialogs.delete(m.sessionId);
     if (watch && m.sessionId === watch.session) watch.on(m);
   }
   async function pages() {
-    if (!conn) {
+    if (!conn || conn.ended()) {
       const at = await endpoint(plan);
-      conn = await cdpConnect(at.host, at.port, at.path, onEvent, function() { conn = null; sessions.clear(); dialogs.clear(); });
+      conn = await cdpConnect(at.host, at.port, at.path, onEvent, function(why) { sessions.clear(); dialogs.clear(); if (watch) watch.end(why); });
     }
-    const all = (await conn.send('Target.getTargets')).targetInfos.filter(function(t) { return t.type === 'page' && !/^(devtools|chrome-extension):/.test(t.url); });
+    const all = (await conn.send('Target.getTargets')).targetInfos.filter(function(t) { return t.type === 'page' && !t.subtype && !/^(devtools|chrome-extension):/.test(t.url); });
     all.forEach(function(t) { if (!ids.has(t.targetId)) ids.set(t.targetId, nextPage++); });
     all.sort(function(a, b) { return ids.get(a.targetId) - ids.get(b.targetId); });
     if (!selected && all.length) selected = all[0].targetId;
@@ -542,8 +549,9 @@ function browserTools(plan) {
       try { url = new URL(a.url); } catch (_) { throw new Error('url is not a valid URL'); }
       if (url.protocol !== 'http:' && url.protocol !== 'https:') throw new Error('url must use http or https');
       const s = await session(), loaded = new Set();
-      let blocked = false, wake = function() {};
-      watch = {session: s, on: function(m) {
+      let blocked = false, over = '', timer, wake = function() {};
+      const end = function(why) { over = why; wake(); };
+      watch = {session: s, end: end, on: function(m) {
         if (m.method === 'Page.lifecycleEvent' && m.params.name === 'load') { loaded.add(m.params.loaderId); wake(); }
         if (m.method === 'Page.javascriptDialogOpening' && m.params.type === 'beforeunload') {
           blocked = true;
@@ -551,16 +559,19 @@ function browserTools(plan) {
         }
       }};
       try {
-        const r = await conn.send('Page.navigate', {url: url.href}, s);
+        const r = await conn.send('Page.navigate', {url: url.href}, s).catch(function(e) {
+          // A server that answers late must not move the tab under a later call.
+          conn.send('Page.stopLoading', {}, s).catch(function() { /* The navigation error is reported. */ });
+          throw e;
+        });
         if (blocked) throw new Error('Navigation cancelled: the page has unsaved work. Dismissed a beforeunload dialog; the user decides what happens next.');
         if (r.errorText) throw new Error('Unable to navigate in the selected page: ' + r.errorText + '.');
-        if (r.loaderId && !loaded.has(r.loaderId)) {
-          await new Promise(function(ok, bad) {
-            const t = setTimeout(function() { bad(new Error('The page did not finish loading in ' + CALL_MS / 1000 + ' s.')); }, CALL_MS);
-            wake = function() { if (loaded.has(r.loaderId)) { clearTimeout(t); ok(); } };
-          });
+        timer = setTimeout(function() { end('The page did not finish loading in ' + CALL_MS / 1000 + ' s.'); }, CALL_MS);
+        while (r.loaderId && !loaded.has(r.loaderId)) {
+          if (over) throw new Error(over);
+          await new Promise(function(ok) { wake = ok; });
         }
-      } finally { watch = null; }
+      } finally { clearTimeout(timer); watch = null; }
       return 'Successfully navigated to ' + a.url + '.\n' + await listing();
     },
     evaluate_script: async function(a) {
@@ -575,7 +586,7 @@ function browserTools(plan) {
         const e = r.exceptionDetails.exception || {};
         throw new Error(e.description || (e.value === undefined ? r.exceptionDetails.text : JSON.stringify(e.value)));
       }
-      return 'Script ran on page and returned:\n```json\n' + JSON.stringify(r.result.value) + '\n```';
+      return 'Script ran on page and returned:\n```json\n' + JSON.stringify(r.result.value === undefined ? null : r.result.value) + '\n```';
     },
     take_screenshot: async function(a) {
       const format = {'.png': 'png', '.jpg': 'jpeg', '.jpeg': 'jpeg', '.webp': 'webp'}[path.extname(a.filePath).toLowerCase()];
@@ -593,10 +604,10 @@ function browserTools(plan) {
 // Newline-delimited JSON-RPC over stdio. Without a browser it serves zero tools.
 function serve(reason, browser, onEnd) {
   const versions = ['2024-11-05', '2025-03-26', '2025-06-18', '2025-11-25'], tools = browser ? TOOLS : [];
-  const input = readline.createInterface({input: process.stdin});
-  let queue = Promise.resolve();
+  const input = process.stdin.setEncoding('utf8');
+  let queue = Promise.resolve(), rest = '';
   function send(id, body) { process.stdout.write(JSON.stringify(Object.assign({jsonrpc: '2.0', id: id}, body)) + '\n'); }
-  input.on('line', function(line) {
+  function handle(line) {
     let msg;
     try { msg = JSON.parse(line); } catch (_) { send(null, {error: {code: -32700, message: 'Parse error'}}); return; }
     if (!msg || typeof msg !== 'object' || !Object.prototype.hasOwnProperty.call(msg, 'id')) return;
@@ -616,8 +627,17 @@ function serve(reason, browser, onEnd) {
         function(text) { send(msg.id, {result: {content: [{type: 'text', text: text}]}}); },
         function(e) { send(msg.id, {result: {content: [{type: 'text', text: e.message}], isError: true}}); });
     } else send(msg.id, {error: {code: -32601, message: 'Method not found'}});
+  }
+  // Not readline: from Node 24 it also splits at U+2028, which JSON allows inside a string.
+  input.on('data', function(chunk) {
+    const lines = (rest + chunk).split('\n');
+    rest = lines.pop();
+    lines.forEach(handle);
   });
-  input.on('close', function() { queue.then(function() { if (browser) browser.close(); if (onEnd) onEnd(); }); });
+  input.on('end', function() {
+    if (rest) handle(rest);
+    queue.then(function() { if (browser) browser.close(); if (onEnd) onEnd(); });
+  });
 }
 function refusePlan(plan, reason) { plan.action = 'refuse'; plan.reason = reason; return plan; }
 function listener(plan) {
