@@ -239,3 +239,39 @@ def test_build_does_not_ask_for_report_page_items(build, capture):
     capture(lambda m: m["pages"][9].update(items=[{**m["pages"][2]["items"][1], "item_id": "p10-12"}]))
     r = build([CLAIM])
     assert r.returncode == 0 and "p9-72" in r.stdout and "p10-12" not in r.stdout, r.stdout + r.stderr
+
+
+def test_a_label_copied_from_the_brief_matches_its_captured_option(build, capture, tmp_path):
+    def change(m):
+        item = next(i for p in m["pages"] for i in p["items"] if i["type"] == "image-labeling")
+        item["options"][0]["text"] = item["options"][0]["text"].replace(" ", "\u00a0", 1) + "\n"
+    path = capture(change, FIX / "modules/module-c1-r101.json")
+    module = json.loads(path.read_text(encoding="utf-8"))
+    item = next(i for p in module["pages"] for i in p["items"] if i["type"] == "image-labeling")
+    texts = [o["text"] for o in item["options"]]
+    r = build([{"id": item["item_id"], "confidence": "medium", "answer": [["See the image.", "S@slide 2"]],
+                "labels": [[" ".join(t.split()), f"structure {n}"] for n, t in enumerate(texts)]}])
+    assert r.returncode == 0, r.stdout + r.stderr
+    doc = json.loads((tmp_path / "run/answers.json").read_text(encoding="utf-8"))
+    drafted = next(i for i in doc["items"] if i["status"] == "drafted")
+    assert [p["label"] for p in drafted["label_placements"]] == texts
+
+
+def test_build_creates_the_output_folder(draft_py, build, tmp_path):
+    assert build([CLAIM]).returncode == 0
+    r = draft_py("build", tmp_path / "module.json", tmp_path / "draft.json", "-o", tmp_path / "new/run/answers.json")
+    assert r.returncode == 0 and (tmp_path / "new/run/answers.json").is_file(), r.stdout + r.stderr
+
+
+def test_brief_accepts_the_config_flag_the_skill_tells_agents_to_add(draft_py, tmp_path):
+    r = draft_py("brief", MODULE, "--config", tmp_path / "c.toml")
+    assert r.returncode == 0, r.stderr
+
+
+def test_help_example_shows_a_diagram_brief_the_schema_accepts(build, draft_py):
+    text = draft_py("--help").stdout
+    example, _ = json.JSONDecoder().raw_decode(text[text.index('{"sources"'):])
+    shown = [i["diagram_brief"] for i in example["items"] if "diagram_brief" in i]
+    assert shown
+    r = build([{**CLAIM, "diagram_brief": shown[0]}])
+    assert r.returncode == 0, r.stdout + r.stderr

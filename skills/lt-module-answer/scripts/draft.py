@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Print a compact brief of a capture, or build answers.json from a minimal draft.
 
-    draft.py brief MODULE
+    draft.py brief MODULE [--config FILE]
     draft.py build MODULE DRAFT -o answers.json [--config FILE] [--force]
 
 DRAFT is JSON. A claim is [text, "source@locator", ...]; a bare string is connective text.
@@ -16,7 +16,9 @@ Texts are joined exactly as written, so include the spaces between them.
                 "descent": {"1": "absent", "2": ["insufficient-depth", "why"]},
                 "select": ["o2"], "cells": [[1, 0, "text"]],
                 "labels": [["label", "target", "medium", "competing reading"]]},
-               {"id": "p1-2", "todo": ["blocker", "where it goes"]}]}
+               {"id": "p1-2", "todo": ["blocker", "where it goes"],
+                "diagram_brief": {"intent": "what it shows", "nodes": ["A", "B"], "edges": [
+                    {"from": "A", "to": "B", "role": "stimulation"}]}}]}
 
 Source keys: tier, id (default: the alias), path (required for tier 1), kind, issuer, topic,
 title, accessed. Any other item key uses its answers.schema.json name; conflicts cite
@@ -229,7 +231,13 @@ def _segments(iid, answer, ref):
     return out
 
 
-def _item(src, sources, templates):
+def _captured_label(label, options):
+    """The captured spelling of a label: brief shows option text with its whitespace collapsed."""
+    same = {o["text"] for o in options if normalise_text(o["text"]) == normalise_text(label)}
+    return same.pop() if len(same) == 1 else label
+
+
+def _item(src, sources, templates, options):
     src = dict(src)
     iid = src.pop("id")
     out = {"item_id": iid}
@@ -258,8 +266,10 @@ def _item(src, sources, templates):
         out["table_cells"] = [dict(zip(("row", "col", "text"), c, strict=True))
                               for c in src.pop("cells")]
     if "labels" in src:
-        out["label_placements"] = [dict(zip(("label", "target", "confidence", "alternative"), p))
-                                   for p in src.pop("labels")]
+        out["label_placements"] = [
+            dict(zip(("label", "target", "confidence", "alternative"),
+                     (_captured_label(label, options), *rest)))
+            for label, *rest in src.pop("labels")]
     if "conflicts" in src:
         out["conflicts"] = [{**c, "higher_ref": ref(c["higher_ref"]), "lower_ref": ref(c["lower_ref"])}
                             for c in src.pop("conflicts")]
@@ -293,7 +303,8 @@ def build(module, raw, draft, module_path: Path, out: Path, cfg, record):
     for src in draft.get("items") or []:
         if not src.get("id"):
             raise Refused("every draft item needs an id")
-        add(src["id"], _item(src, sources, templates))
+        add(src["id"], _item(src, sources, templates,
+                             items.get(src["id"], {}).get("options") or []))
     for iid, item in items.items():
         if item.get("mirror_of") and iid not in done:
             add(iid, {"item_id": iid, "status": "skipped", "skip_reason": "read-only-mirror"})
@@ -334,6 +345,7 @@ def _build_command(a) -> int:
     # The final file's hash makes a pre-draft classification stale, so load it once, here.
     record = page_kinds.load_current(module, cfg)
     doc, missing = build(module, raw, draft, a.module, a.out, cfg, record)
+    a.out.parent.mkdir(parents=True, exist_ok=True)  # the binding path resolves through it
     data = (json.dumps(doc, ensure_ascii=False, indent=1) + "\n").encode("utf-8")
     result = validate.validate_doc(doc, "answers", module=module, config_path=a.config,
                                    base_dir=a.out.parent, module_path=a.module,
@@ -358,6 +370,7 @@ def main(argv=None) -> int:
     sub = ap.add_subparsers(dest="command", required=True)
     p = sub.add_parser("brief", help="print what drafting needs")
     p.add_argument("module", type=Path)
+    p.add_argument("--config", help="accepted for uniform calls; brief reads no config")
     p = sub.add_parser("build", help="expand a draft into a validated answers.json")
     p.add_argument("module", type=Path)
     p.add_argument("draft", type=Path)
