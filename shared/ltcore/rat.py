@@ -388,7 +388,7 @@ def decide(page, policy, record, answers=None) -> dict:
     if not status["candidate"]:
         return result("not-rat")
     if not page_kinds.page_current(page, record):
-        return result("rat-record-stale", question="Run page_kinds.py classify --json")
+        return result("rat-record-stale", question="Run page_kinds.py classify")
     if status["rat"] is False:
         return result("not-rat")
     kind = status["kind"]

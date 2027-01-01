@@ -59,7 +59,7 @@ def test_disabled_and_missing_stale_classification_exit_codes(kit):
          'answers':{'path':str(kit.tmp/'answers.json'),'sha256':hashlib.sha256((kit.tmp/'answers.json').read_bytes()).hexdigest()},'pages':{}}
     kit.write('data/runs/c1-r101/fill-js/fill-payload.json',pay)
     r=check(kit)
-    assert r.returncode==3 and 'page_kinds.py classify --json' in r.stderr
+    assert r.returncode==3 and 'run page_kinds.py classify' in r.stderr
 
 
 def test_three_unflagged_quiz_pages_use_one_store_and_only_not_rat_emits(kit):
@@ -201,7 +201,7 @@ def test_classification_edits_force_check_refresh(kit,change):
     else:mod['pages'][1]['items'][0][change]='single' if change=='attempts' else 'graded'
     kit.write('module.json',mod)
     r=check(kit)
-    assert r.returncode==3 and 'classify --json' in r.stderr
+    assert r.returncode==3 and 'run page_kinds.py classify' in r.stderr
 
 
 def test_default_plan_grants_no_check_keys_and_has_no_check_script(kit):

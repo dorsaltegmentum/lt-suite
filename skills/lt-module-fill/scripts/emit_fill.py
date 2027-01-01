@@ -327,7 +327,7 @@ def stale_page_kinds(path: Path, answers_sha256: str) -> str | None:
     path = Path(path)
     if not path.is_file():
         return None
-    fix = "run page_kinds.py classify --module <module.json> --answers <answers.json> --json"
+    fix = "run page_kinds.py classify --module <module.json> --answers <answers.json>"
     try:
         scan = json.loads(path.read_text(encoding="utf-8")).get("scan") or {}
         got = scan.get("answers_sha256")
@@ -498,7 +498,7 @@ def build_jobs(mod: dict, ans: dict, args, cfg, *, approvals_path: Path | None,
                          f"written through the model only, never submitted")
     record, answer_hash = current_page_kinds(mod, ans, args, cfg)
     if record is None and any(page_kinds.is_candidate(p, rat.policy_from_config(cfg)) for p in mod["pages"]):
-        raise Refusal("rat-record-stale: run page_kinds.py classify --json")
+        raise Refusal("rat-record-stale: run page_kinds.py classify")
     pl = plan_fill.plan(mod, ans, bool(getattr(args, "include_rat", False)), cfg, record=record,
                         data_dir=getattr(args, "data_dir", None), answers_sha256=answer_hash)
     # The capture as it is: the plan check-url reads, and the submitted single-attempt items
@@ -1572,7 +1572,7 @@ def cmd_check(args,cfg):
         raise Refusal('check payload binding is stale')
     record=page_kinds.load_current(mod,cfg,ans,data_dir=args.data_dir,answers_sha256=sha256(apath))
     if record is None and any(page_kinds.is_candidate(p,rat.policy_from_config(cfg)) for p in mod['pages']):
-        raise Refusal('rat-record-stale: run page_kinds.py classify --json')
+        raise Refusal('rat-record-stale: run page_kinds.py classify')
     statuses={s['page_index']:s for s in page_kinds.page_status(mod,record,policy=rat.policy_from_config(cfg))}
     pl=plan_fill.plan(mod,ans,False,cfg,record=record,data_dir=args.data_dir,answers_sha256=sha256(apath))
     singles=(mod.get('commit_boundaries') or {}).get('single_attempt_items',[])

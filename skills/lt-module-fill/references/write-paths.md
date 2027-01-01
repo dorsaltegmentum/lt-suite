@@ -36,7 +36,7 @@ for an explicit calibration: `EMIT calibrate --module M --answers A --item <id>`
 Requires `fill.check_answer.enabled = true` and a valid save calibration. Never press by another
 route and never edit a script.
 
-1. Show the `page_kinds.py classify --json` list. Ask about each unknown page alone: "Is page N
+1. Show the `page_kinds.py classify` list. Ask about each unknown page alone: "Is page N
    (<title>, K items) a team test, an individual test or an ordinary page?" Options: Team test;
    Individual test; Not a test. Record the verbatim reply with
    `python3 "$SKILL_DIR/scripts/page_kinds.py" mark --module M --answers A --mark N=trat|irat|not-rat --answer "<reply>"`.

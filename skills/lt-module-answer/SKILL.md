@@ -37,7 +37,7 @@ reconcile, logs). Decline requests to match their style unread.
 python3 "$S/draft.py" brief M
 python3 "$S/_shared/ltcore/config.py" show
 python3 "$S/resolve_week.py" --module M
-python3 "$S/page_kinds.py" classify --module M --json
+python3 "$S/page_kinds.py" classify --module M
 python3 "$S/scan_quarantine.py" --module M --json   # if notes.graph_path is set
 ```
 

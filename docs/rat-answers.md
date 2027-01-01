@@ -88,12 +88,13 @@ Run the answer or fill skill's `scripts/page_kinds.py`:
 
 ```sh
 python3 page_kinds.py roots --config config.toml --json
-python3 page_kinds.py classify --module module.json --answers answers.json --json
+python3 page_kinds.py classify --module module.json --answers answers.json
 python3 page_kinds.py mark --module module.json --answers answers.json --mark 5=not-rat --answer "Practice quiz"
 python3 page_kinds.py choose --module module.json --answers answers.json --page 3 --fill sheet --sheet rat.answers_dir:1.2-team.md --answer "Use this sheet"
 ```
 
-All commands accept `--config`, `--data-dir` and `--json`. Choices are `sheet`,
+All commands accept `--config`, `--data-dir` and `--json`.
+`classify`, `mark` and `choose` print one line per candidate page, and every field with `--json`. Choices are `sheet`,
 `draft` (team only) and `leave`. A sheet choice without a name grants reading
 under `ask`; a named choice confirms a current full or partial match. Replies are
 stored verbatim. Classification exits 0 when decided, 1 with questions, 2 without
