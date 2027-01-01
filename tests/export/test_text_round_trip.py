@@ -184,3 +184,91 @@ def test_a_page_cut_short_without_cause_is_thin(build_page, monkeypatch):
     monkeypatch.setattr(module_pdf, "make_story", cut)
     rc, _, report = build_page("\t\t- One.\n\t\t- Two.\n")
     assert rc == 1 and report["thin"][0][0] == 1
+
+
+def shown_text(markup):
+    return html.unescape(re.sub(r"<[^>]*>", "", markup))
+
+
+@pytest.mark.parametrize("page,want,tag", [
+    ("*So [[Vorlase]] is missing here.*", "So Vorlase is missing here.", "<i>So <i>Vorlase</i>"),
+    ("**See [the (new) guide](https://example.org/a_(b)) now**", "See the (new) guide now", "<b>See <a "),
+    ("*Test [[HLA-B*57:01]] first.*", "Test HLA-B*57:01 first.", "<i>Test "),
+    ("*a* and [[b]] and *c*", "a and b and c", "<i>a</i> and <i>b</i>"),
+])
+def test_emphasis_may_hold_a_link(need_fonts, page, want, tag):
+    import module_pdf
+    import pdf_base
+
+    markup = module_pdf._mk(page, pdf_base.LIGHT)
+    assert shown_text(markup) == module_pdf.plain(page) == want
+    assert tag in markup
+
+
+@pytest.mark.parametrize("title", [
+    "[Article in German] Title", "Title [erratum]", "[[Two]] deep", "a](b) [c", "x\\] y", "2**n [*]",
+])
+def test_a_citation_title_with_brackets_is_a_link(export_module, make_config, need_fonts, title):
+    import module_pdf
+    import pdf_base
+    from ltcore import config
+
+    cited = export_module.render_citation(
+        {"source_id": "PMID:12345", "title": title, "locator": "p. 2"}, {}, set(), config.load(make_config()))
+    markup = module_pdf._mk(cited, pdf_base.LIGHT)
+    assert shown_text(markup) == module_pdf.plain(cited) == f"({title}, p. 2)"
+    assert markup.count('<a href="https://pubmed.ncbi.nlm.nih.gov/12345/"') == 1
+
+
+def test_entities_are_decoded_after_the_markdown_is_read(export_module, need_fonts):
+    import module_pdf
+    import pdf_base
+
+    link = "[x](https://example.org/?a=1&copy=2&lt=3&amp;d=4)"
+    assert 'href="https://example.org/?a=1&amp;copy=2&amp;lt=3&amp;d=4"' in module_pdf._mk(link, pdf_base.LIGHT)
+    for caption in ("dose \\* weight", "*not italic*", "[[no page]]", "A &amp; B"):
+        text = export_module.literal_caption(caption)
+        assert shown_text(module_pdf._mk(text, pdf_base.LIGHT)) == module_pdf.plain(text) == caption
+
+
+def test_a_caption_with_a_backslash_passes_qc(build_page, export_module, tmp_path):
+    from PIL import Image
+
+    (tmp_path / "assets").mkdir()
+    Image.new("RGB", (300, 200), (200, 220, 240)).save(tmp_path / "assets" / "a.png")
+    caption = export_module.literal_caption("Dose \\* weight, see [*] and [[x]]")
+    rc, out, _ = build_page(f"\t\t- ![{caption}](assets/a.png)\n")
+    assert rc == 0, out
+
+
+@pytest.mark.parametrize("script", ["module_pdf", "module_pdf_qc"])
+def test_a_usage_error_exits_3(monkeypatch, capsys, need_fonts, script):
+    import importlib
+    import sys
+
+    monkeypatch.setattr(sys, "argv", [script, "--no-such-option"])
+    with pytest.raises(SystemExit) as stop:
+        importlib.import_module(script).main()
+    assert stop.value.code == 3
+    assert "error:" in capsys.readouterr().err
+
+
+def test_a_byte_order_mark_changes_nothing(build_page, export_module, tmp_path, monkeypatch):
+    from pathlib import Path
+
+    import module_pdf
+    import module_pdf_qc
+
+    path = tmp_path / "marked.json"
+    path.write_text('{"a": 1}', encoding="utf-8-sig")
+    assert export_module.load_json(path) == {"a": 1}
+    write = Path.write_text
+    monkeypatch.setattr(Path, "write_text", lambda self, text, encoding=None, **kw: write(
+        self, text, encoding="utf-8-sig" if self.name == "page.md" else encoding, **kw))
+    rc, out, _ = build_page("\t\t- One.\n")
+    assert rc == 0, out
+    page = tmp_path / "page.md"
+    assert page.read_bytes().startswith(b"\xef\xbb\xbf")
+    assert module_pdf.parse(page)[0]["title"] == module_pdf_qc.wants(page)[0]["title"] == "Lt/2**n and 5` [[1, 2]"
+    page.write_text("title:: Marked\n\n- a\n", encoding="utf-8")
+    assert export_module.graph_page_names(tmp_path, "logseq") == {"Marked": page}

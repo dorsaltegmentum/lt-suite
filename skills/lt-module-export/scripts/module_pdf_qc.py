@@ -54,7 +54,7 @@ def page_title(props, namespace):
 
 def wants(page, namespace="Lt"):
     """Collect expected content directly from source lines to detect renderer omissions."""
-    lines = Path(page).read_text(encoding="utf-8").split("\n")
+    lines = Path(page).read_text(encoding="utf-8-sig").split("\n")
     props, i = {}, 0
     while i < len(lines) and not lines[i].startswith("-"):
         m = B.PROP.match(lines[i])
@@ -259,7 +259,7 @@ def check(page, out, report, render=None, namespace="Lt", stamp_property="lt-mod
     """Audit each palette PDF, print results, and write .qc.json for later inspection."""
     page, out = Path(page), Path(out)
     props, W = wants(page, namespace=namespace)
-    n_images = sum(1 for x in page.read_text(encoding="utf-8").split("\n")
+    n_images = sum(1 for x in page.read_text(encoding="utf-8-sig").split("\n")
                    if (m := B.NODE.match(x)) and B.IMG.match(m[2] or ""))
     heads = heading_lines(page)
     title = page_title(props, namespace)
@@ -310,7 +310,7 @@ def main() -> int:
     from ltcore.streams import configure_utf8
     configure_utf8()
 
-    ap = argparse.ArgumentParser(description=__doc__,
+    ap = B.PW.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("page", type=Path)
     ap.add_argument("out", type=Path)

@@ -137,8 +137,6 @@ TIER = re.compile(r"^Tier \d → \d:")
 TAG = re.compile(r"^T[1-4]:")
 PIPE_SEP = re.compile(r"^\|?(\s*:?-{2,}:?\s*\|)+\s*(:?-{2,}:?\s*)?$")
 ITALIC = re.compile(r"^\*([^*].*[^*]|[^*])\*$")
-# Link targets accept one balanced parenthesis level for DOI addresses.
-LINK = re.compile(r"\[\[([^\]]+)\]\]|\[([^\]]+)\]\((https?://(?:[^()\s]|\([^()\s]*\))+)\)")
 
 
 def peel(text):
@@ -187,7 +185,7 @@ class Node:
 
 def outline(path):
     """Read Logseq blocks, initial properties, and continuation bodies into a tree."""
-    lines = Path(path).read_text(encoding="utf-8").split("\n")
+    lines = Path(path).read_text(encoding="utf-8-sig").split("\n")
     props, i = {}, 0
     while i < len(lines) and not lines[i].startswith("-"):
         m = PROP.match(lines[i])
@@ -358,25 +356,12 @@ def image_parts(t, page_dir, flavour=None, *, print_copy=False):
     return m[1], approved(flavour_variant(path, flavour, print_copy=print_copy)), note
 
 
+_mk, plain = PW.to_pdf_markup, PW.plain
+
+
 def mk(t, theme):
     """Paragraph markup for a line of page text, with the glyph fallback applied."""
     return PW.fallback(_mk(t, theme))
-
-
-def _mk(t, theme):
-    """Decode captured entities and convert Logseq links into paragraph markup."""
-    t = html.unescape(t)
-    out, pos = [], 0
-    for m in LINK.finditer(t):
-        out.append(PW.to_pdf_markup(t[pos:m.start()], theme))
-        if m[1] is not None:
-            out.append(f"<i>{PW.to_pdf_markup(m[1], theme)}</i>")
-        else:
-            out.append(f'<a href="{html.escape(m[3], quote=True)}" color="{theme["blue"]}">'
-                       f"{PW.to_pdf_markup(m[2], theme)}</a>")
-        pos = m.end()
-    out.append(PW.to_pdf_markup(t[pos:], theme))
-    return "".join(out)
 
 
 def mono_runs(t):
@@ -384,11 +369,6 @@ def mono_runs(t):
     return PW.fallback("".join(
         f'<font face="{PW.MONO if r.isascii() else PW.SANS}">{html.escape(r)}</font>'
         for r in re.findall(r"[\x00-\x7f]+|[^\x00-\x7f]+", html.unescape(t))))
-
-
-def plain(t):
-    t = LINK.sub(lambda m: m[1] or m[2], html.unescape(t))
-    return PW.plain(t)
 
 
 def xstyles(theme):
@@ -1189,7 +1169,7 @@ def build_pdfs(page, out, cfg, *, assets=(), render=None, qc=True, final=True) -
         print(f"note: {note}")
     try:
         PW.register_fonts(faces)
-        text = page.read_text(encoding="utf-8")
+        text = page.read_text(encoding="utf-8-sig")
         plan = PW.plan_glyphs(
             {c for c in html.unescape(text) if ord(c) > 127} | set("⚠—–·…"), faces, cfg)
     except ModuleNotFoundError as e:
@@ -1250,7 +1230,7 @@ def main() -> int:
     from ltcore.streams import configure_utf8
     configure_utf8()
 
-    ap = argparse.ArgumentParser(
+    ap = PW.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument(
         "page", type=Path,

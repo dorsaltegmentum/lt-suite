@@ -93,7 +93,7 @@ def sha256_of(path: Path) -> str:
 
 
 def load_json(path: Path):
-    return json.loads(path.read_text(encoding="utf-8-sig"))
+    return json.loads(path.read_text(encoding="utf-8-sig"))      # Windows editors add the mark
 
 
 def now_iso() -> str:
@@ -363,7 +363,7 @@ def parse_ilo_section(ilo_path, week, title, cfg) -> dict | None:
         return None
     if any(rat.within(ilo_path, root) for _, root in rat.effective_roots(rat.policy_from_config(cfg))):
         raise ValueError("learning_outcomes_file is inside a quarantined RAT root")
-    lines = ilo_path.read_text(encoding="utf-8", errors="replace").splitlines()
+    lines = ilo_path.read_text(encoding="utf-8-sig", errors="replace").splitlines()
     h_re = re.compile(cfg.get("curriculum.patterns.ilo_heading"))
     kind_pattern = cfg.get("curriculum.patterns.ilo_kind")
     kind_re = re.compile(kind_pattern) if kind_pattern else None
@@ -450,7 +450,7 @@ def graph_page_names(pages_dir, fmt) -> dict[str, Path]:
             names.setdefault(path.stem, path)
             continue
         try:
-            head = path.read_text(encoding="utf-8", errors="replace")[:2000]
+            head = path.read_text(encoding="utf-8-sig", errors="replace")[:2000]
         except OSError:
             continue
         match = re.search(r"^title::\s*(.+?)\s*$", head, re.MULTILINE)
@@ -558,7 +558,10 @@ def render_citation(pv: dict, corpus: dict, self_ids: set, cfg) -> str:
     locator = literal(heading(locator))
     title = literal(heading(pv.get("title")))
     if kind == "link":
-        inner = f"[{title or literal(pv['source_id'])}]({value})"
+        # Brackets are escaped here alone: Logseq reads \[...\] outside a link as a formula.
+        text = re.sub(r"(\\.)|([\[\]])", lambda m: m[1] or "\\" + m[2],
+                      title or literal(pv["source_id"]))
+        inner = f"[{text}]({value})"
     elif kind == "ref":
         inner = f"[[{value}]]"
     else:
@@ -1438,7 +1441,7 @@ def export_run(args, cfg, st, validate_mod, scratch, outputs, want_pdf) -> int:
             print('FATAL: --reconciled requires --answers and --fill-report; re-run reconcile',file=sys.stderr)
             return 1
         try:
-            reconciled = json.loads(args.reconciled.read_text(encoding='utf-8-sig'))
+            reconciled = load_json(args.reconciled)
             for field,path in (('source_answers',args.answers),('source_fill_report',args.fill_report)):
                 if reconciled.get(field,{}).get('sha256')!=sha256_of(path):
                     print('FATAL: stale '+field+' pin; re-run reconcile',file=sys.stderr)
