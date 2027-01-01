@@ -381,8 +381,7 @@ def test_page_text_is_quoted_on_one_line(world):
 @pytest.mark.requires_bin("node")
 def test_keys_from_the_page_cannot_forge_a_line(world):
     spec = view_model(2)
-    image, question = spec["pages"][0]["allPanels"]
-    image["panelKey"] = question["panelKey"] = image["panelState"]["content"]["imageResourceKey"] = EVIL
+    spec["pages"][0]["allPanels"][0]["panelState"]["content"]["imageResourceKey"] = EVIL
     spec["pages"][1]["allPanels"] += [
         {"pluginKey": EVIL, "panelKey": "99", "panelState": {"content": {"q": 1}, "input": {"a": 1}}},
         {"pluginKey": EVIL, "panelKey": "98", "panelState": {"content": {"q": 1}}}]
@@ -392,6 +391,17 @@ def test_keys_from_the_page_cannot_forge_a_line(world):
     for part in ('unmapped, left to the user: p2-99 ("x question', 'missing images: page 1 key "x question',
                  'content without a reader: "x question'):
         assert part in out
+
+
+@pytest.mark.requires_bin("node")
+@pytest.mark.parametrize("panel", [0, 1])
+def test_a_panel_key_that_forges_a_line_is_refused(world, panel):
+    spec = view_model(2)
+    spec["pages"][0]["allPanels"][panel]["panelKey"] = EVIL
+    world.spec.write_text(json.dumps(spec), encoding="utf-8", newline="\n")
+    code, out, err = world.run()
+    assert code == 1 and "panel_key" in err and "does not match" in err and forged(out + err) == []
+    assert not (world.data / "captures" / f"module-{MID}.json").exists()
 
 
 @pytest.mark.requires_bin("node")
@@ -418,10 +428,10 @@ def test_a_check_failure_cannot_forge_a_line(world):
         return r
     world.edit = edit
     code, out, err = world.run()
-    assert code == 1 and "single-attempt" in err and forged(out + err) == []
+    assert code == 1 and "does not match" in err and forged(out + err) == []
     kept = re.search(r"(?m)^kept: (.*)$", err)[1]
     code, out, err = world.run("report", kept)
-    assert code == 1 and "single-attempt" in err and forged(out + err) == []
+    assert code == 1 and "does not match" in err and forged(out + err) == []
 
 
 @pytest.mark.requires_bin("node")
