@@ -3,6 +3,7 @@
 """Size ceilings for the text hosts load into a session, and the rails that text must keep."""
 from __future__ import annotations
 
+import re
 import sys
 from pathlib import Path
 
@@ -50,3 +51,12 @@ def test_always_loaded_text_keeps_all_nine_rails(name):
     assert [line[:2] for line in rails] == [f"{n}." for n in range(1, 10)]
     text = (REPO / name).read_text(encoding="utf-8")
     assert [line for line in rails if line not in text.splitlines()] == []
+
+
+@pytest.mark.parametrize("name", SKILLS)
+def test_a_quoted_section_exists_in_the_file_it_points_to(name):
+    skill = (REPO / name).parent
+    for doc in [skill / "SKILL.md", *skill.glob("references/*.md")]:
+        for title, target in re.findall(r'"([^"\n]+)" in `(references/[^`]+\.md)`', doc.read_text(encoding="utf-8")):
+            headings = re.findall(r"^#+ (.+)$", (skill / target).read_text(encoding="utf-8"), re.M)
+            assert title in headings, f"{doc.name} names a section {title!r} that {target} does not have"

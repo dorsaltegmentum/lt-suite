@@ -33,7 +33,7 @@ Also:
 
 ## Browser calls
 
-`FLAGS` is `--form function --no-stub` for lt-chrome or chrome-devtools: run `evaluate_script` with `sourcePath` = the printed `path`, `format="function"`. For any other tool, read "Render and run" in `references/_shared/browser-adapters.md`.
+`FLAGS` is `--form function --no-stub` for lt-chrome or chrome-devtools: run `evaluate_script` with `sourcePath` = the printed `path`, `format="function"`. For any other tool, run `LTJS adapter <host>` (`auto` lists the hosts) and use the flags it prints.
 
 ## Steps
 
