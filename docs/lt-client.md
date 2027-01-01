@@ -63,7 +63,7 @@ Inspect three independent boundary classes:
 
 1. Checkpoint pages, including `showPageMenuPageRemaining`.
 2. Single-attempt items. Only a literal `content.singleAttempt` false reads as multi-attempt; any other value is held like single-attempt. Whether Lt ever omits the flag is unmeasured.
-3. Run completion, including `onCompletionPage` and the run-level commit control.
+3. Run completion, including `hasCompletionPage` and the run-level commit control.
 
 A checkpoint message can be an untranslated template. Do not depend on its displayed wording.
 

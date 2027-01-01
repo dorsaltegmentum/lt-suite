@@ -92,8 +92,8 @@ End states, in `save_signal`:
 | `error` | any key failed |
 
 `unconfirmed` and `error` stop the call without navigation. The next step is a fresh-load
-verify of that call's pages. Open a new tab when a save may remain in flight; reloading the
-filling tab could cancel it. Every timeout counts from the last write, on `performance.now()`.
+verify of that call's pages. While a save may remain in flight, the agent asks you to open the
+page in a new tab and verifies there; reloading the filling tab could cancel the save. Every timeout counts from the last write, on `performance.now()`.
 
 The dialog wait works the same way: with a dialog record, it waits for one request matching
 the recorded write method and path template, carrying this upload's file, started after the
@@ -232,7 +232,7 @@ one-text-item-per-page fill fixture for fill and verify (`--form expression --ca
 The server-on loader carries about 940 bytes of fetch code, 190 more than before its miss
 reasons became a fixed set. With the 22-page plan it drops about 1,900 bytes of policy text,
 so the guard and `fetch_media` loaders shrink by 893 bytes; loaders with a short or no policy
-grow. A miss then costs one local request, never a 13 to 65 KB resend. `render cache_status`
+grow. A miss then costs one local request, never a resend of the whole body. `render cache_status`
 lists which bodies the cache holds, so a miss can be expected before it happens.
 
 Not measured yet: a live run with the server, the browser's local-network prompt on the Lt

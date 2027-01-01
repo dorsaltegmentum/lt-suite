@@ -104,7 +104,7 @@ CACHEABLE_BROWSER_NAMES = frozenset({
 STATUS_NAMES = ("guard", "capture", "fetch_media", "fill_runner", "confirm_dialog", "upload",
                 "model_answer", "ping")
 # Characters of lt-suite entries kept in Lt's localStorage. Lt writes there too, so this stays
-# far below the origin's quota; every shipped body together is about 270,000 characters.
+# far below the origin's quota; the 9 scripts the skills render total about 350,000 characters.
 CACHE_BUDGET = 512 * 1024
 FETCH_MS = 8000                 # the loader's deadline for one body server request
 MAX_SERVED = 1024 * 1024        # longest gzip base64 text the loader accepts from the server

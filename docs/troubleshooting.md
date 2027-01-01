@@ -20,7 +20,7 @@ Stop navigation when a save, target or boundary remains uncertain.
 | Rendered JavaScript path is refused | MCP and shell temporary directories differ | Repeat setup's browser check and record the working `browser.js_tmp_dir` |
 | Script hash check fails | Copied or served bytes differ from the rendered file | Regenerate and transfer the complete file |
 | Returned JSON is truncated | Browser tool limits large return strings | Use capture transport and short receipts |
-| Save is `unconfirmed` | Expected acknowledgements did not arrive before the cap | Remain on the page and perform fresh-load verification |
+| Save is `unconfirmed` | Expected acknowledgements did not arrive before the cap | Keep that tab as it is, open the same page in a new tab and verify there |
 | Save reports an error | A matching save failed | Stop, preserve the receipt and inspect persisted state |
 | Batch returns to one page | Calibration or cross-page verification failed | Review the recorded reason and repeat safe calibration |
 | Verification succeeds only before reload | Values may exist only in client memory | Treat persistence as unverified and inspect the fresh load |

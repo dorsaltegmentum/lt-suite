@@ -88,7 +88,7 @@ If capture requires a browser local-network permission, return that site permiss
 
 ## Named modules only
 
-Capture only modules the human names. Do not enumerate accounts, courses or runs.
+Capture only modules the human names, one run at a time. Do not enumerate accounts, courses or runs.
 
 Do not bulk-download image tiles or issue parallel bulk requests. Run media retrieval sequentially.
 

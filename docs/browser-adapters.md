@@ -14,7 +14,7 @@ The user reviews saved answers and performs any submission through their own bro
 
 | Verb | Input | Result | Rule |
 |---|---|---|---|
-| `tab` | None | Tab identifier | Select your existing Lt tab; ask you to open it when absent. |
+| `tab` | None | Tab identifier | Select your existing Lt tab; ask you to open it when absent, and to open a page in a new tab when an unconfirmed save needs a verify there. |
 | `navigate` | Checked URL | None | Validate the URL first; execute the guard immediately after navigation. |
 | `eval_file` | Rendered JavaScript file | Small JSON receipt | Execute page code only through the renderer's output. |
 | `upload` | Panel key and checked image | Upload receipt | Run page JavaScript through `eval_file`; never use an agent-side upload tool. |
@@ -60,7 +60,10 @@ The folder names for browsers other than Chrome remain unverified until doctor f
 
 | Browser value | Linux folder under config home | macOS folder under ~/Library/Application Support | Windows folder under %LOCALAPPDATA% |
 |---|---|---|---|
-| `chrome`, `chrome-beta`, `chrome-dev`, `chrome-canary` | Chrome resolves its channel folder | Chrome resolves its channel folder | Chrome resolves its channel folder |
+| `chrome` | `google-chrome` | `Google/Chrome` | `Google/Chrome/User Data` |
+| `chrome-beta` | `google-chrome-beta` | `Google/Chrome Beta` | `Google/Chrome Beta/User Data` |
+| `chrome-dev` | `google-chrome-unstable` | `Google/Chrome Dev` | `Google/Chrome Dev/User Data` |
+| `chrome-canary` | `google-chrome-canary` | `Google/Chrome Canary` | `Google/Chrome SxS/User Data` |
 | `chromium` | `chromium` | `Chromium` | `Chromium/User Data` |
 | `edge` | `microsoft-edge` | `Microsoft Edge` | `Microsoft/Edge/User Data` |
 | `brave` | `BraveSoftware/Brave-Browser` | `BraveSoftware/Brave-Browser` | `BraveSoftware/Brave-Browser/User Data` |
@@ -139,7 +142,7 @@ Keep Gemini's user MCP configuration at `trust: false` so tool confirmations rem
 Gemini extension server declarations do not support the user configuration's `trust` field.
 
 `navigate_page` always dismisses a `beforeunload` prompt and refuses `handleBeforeUnload: "accept"`, because Lt uses that prompt when a save is still pending.
-When a dismissed prompt keeps the tab on its page, stop and run the fresh-load verify of that page.
+When a dismissed prompt keeps the tab on its page, stop and verify that page in a new tab that you open.
 `initScript` and every other argument are refused.
 
 ### Playwright MCP 0.0.83
@@ -210,14 +213,6 @@ On `need:'payload'`, send the listed runner chunks, verify their receipts, then 
 Later calls on that origin need only their own loader, including verification after a fresh load.
 `emit_fill.py scripts` records fallback paths in `scripts.json`; check commands print render metadata.
 
-A synthetic 5-page fixture measures fill loaders at 3,047 to 3,153 bytes, previously 45,595 to 45,631 bytes.
-Per-page verify loaders measure 2,905 to 3,050 bytes, previously 45,401 to 45,469 bytes.
-Eligible check loaders measure 4,258 to 4,379 bytes, previously 59,464 to 59,536 bytes.
-The aggregate verify loader measures 3,871 bytes for 5 pages, previously 45,766 bytes.
-The shared runner uses 63,672 base64 bytes and 4 chunks at 20,000 bytes each.
-The first text call transfers 71,394 bytes across chunk snippets and its 3,810-byte final stub.
-The fixture contains 1 text, table, MCQ, category and labeling item on separate pages.
-
 Every `need:'payload'` reply carries a `reason`, such as `not-cached`, `cache-corrupt` or `not-cached,server-timeout`.
 The page cache keeps entries in least-recently-used order within 524,288 characters; a hit refreshes its entry.
 `ltjs.py render cache_status` reports which of the skill's scripts the cache holds, without running them.
@@ -265,7 +260,7 @@ With intact page globals, only verified compressed code enters `localStorage` un
 The `lt-suite:js:index` key orders entries from least to most recently used.
 Every cache hit moves its entry to the end.
 Entries past 524,288 characters in total are pruned, least recently used first; the entry in use always stays.
-All shipped bodies together measure about 270,000 characters, far below Lt's own `localStorage` quota.
+The 9 scripts the skills render total about 350,000 characters, below that limit and far below Lt's own `localStorage` quota.
 Each body excludes arguments and policy; every call supplies deeply frozen current inputs.
 Bodies carry no version string, so a release that leaves a script unchanged keeps its cached entry.
 The wrapper clears input bindings after completion so published closures cannot reuse a completed run's token.
@@ -356,6 +351,8 @@ A blocked cache repeats the chunk fallback, while a miss executes no page code.
 The folder must be a real directory owned by you with mode `0700`; the renderer creates it that way.
 A symlink, a folder owned by another account, or a folder with group or other permission bits makes `render` exit 2 with `unsafe js_tmp_dir`.
 Each render creates a new file `<name>-<sha8>-<random8>.js` with mode `0600` and never follows or reuses an existing path.
+Each render deletes files of that name pattern older than 24 hours from folder 2 or 3, because fill files hold drafted answers.
+It leaves every other file, and a different `--out-dir`, alone.
 On a shared machine this stops another account from reading drafts or swapping a script between `render` and `evaluate_script`.
 lt-chrome must run as the same account, because it reads `sourcePath` itself.
 The setup skill renders `ping`, evaluates it, and records the folder that worked as `browser.js_tmp_dir`.
@@ -509,8 +506,8 @@ A receipt with `guard_degraded` names a guard part that could not install, such 
 For any fatal refusal or positive `guard_trips`, stop and tell the user.
 Ask the user and wait for the answer.
 
-The fresh-load verification workflow reloads the tab before the user's own review.
-The user's submission happens in a document with no installed lt-suite guard.
+Reload the Lt tab before you review and submit.
+The guard stays in every document where an lt-suite script ran, the fresh-load verify included, and blocks commit controls there.
 
 ### What the guard cannot do
 
@@ -553,7 +550,7 @@ The `upload` receipt identifies assigned bytes; fresh-load verification checks t
 | Claude in Chrome native upload | 10 MB per call | lt-suite uses page uploads and retains its own 8 MB check. |
 | Claude in Chrome dialogs | JavaScript alert or confirm dialogs block execution | Hand control to the user. |
 | lt-chrome `evaluate_script` | Reads an absolute `.js` path of at most 8 MB; refuses inline text | Pass the path that `render` printed as `sourcePath`. |
-| lt-chrome `navigate_page` | Dismisses a `beforeunload` prompt and reports unsaved work | Run the fresh-load verify; never pass `initScript`. |
+| lt-chrome `navigate_page` | Dismisses a `beforeunload` prompt and reports unsaved work | Verify that page in a new tab; never pass `initScript`. |
 | Playwright MCP `browser_evaluate` | Takes function text; `filename` names an output file | Read the rendered file and pass its text. |
 | Playwright MCP file access | Files use workspace roots or the working directory by default | Keep file operations within those roots. |
 | Antigravity MCP | 180 s per call and 300 s to connect | Keep each browser call within its configured timeout. |
