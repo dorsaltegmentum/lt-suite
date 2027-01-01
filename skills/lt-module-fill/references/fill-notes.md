@@ -38,7 +38,6 @@ Edit that file as the run goes; never move a note to another file.
 | `items` | `{item_id: note}`. See below. |
 | `connection_events` | `{at, kind, detail}`. `kind` is one of `worker-idle`, `modal-block`, `navigation-timeout`, `screenshot-timeout`, `content-filter-block`. |
 | `user_decisions` | Waivers, each with its `approval_id` from `approvals.json`. |
-| `selector_events` | Selector ledger rows: `selector`, `item_type`, `outcome` (`hit` or `miss`), `recorded_at`. |
 | `boundary_reached`, `pages_filled`, `never_navigated` | Optional overrides of the plan's values. |
 | `run_notes` | Free text, one string per note. Every other key is refused. |
 

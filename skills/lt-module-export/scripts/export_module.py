@@ -1184,16 +1184,6 @@ def build_run_record(module, answers, fill, diagrams, notes, cfg) -> dict:
         "tool_version": ltcore.__version__,
         "config_digest": cfg.digest(),
     }
-    if fill and fill.get("selector_events"):
-        # Run records retain only selector fields accepted by their own schema.
-        record["selector_events"] = [
-            {
-                key: event[key]
-                for key in ("selector", "item_type", "outcome")
-                if key in event
-            }
-            for event in fill["selector_events"]
-        ]
     if cfg.get("institution.profile"):
         record["institution_profile"] = cfg.get("institution.profile")
     if cfg.get("institution.unit_code"):

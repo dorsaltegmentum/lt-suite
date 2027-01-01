@@ -107,7 +107,7 @@ Linux `${XDG_DATA_HOME:-~/.local/share}/lt-suite`, macOS
                             page-kinds.json, check-answer.json, reconcile-worklist.json,
                             fill-report-pre-rat.json, reconciled.json,
                             model-answer.json
-<data>/state/               calibration.json, ledger.json, applied.json
+<data>/state/               calibration.json, applied.json
 <data>/lexicon/             lexicon entries proposed by run review
 <data>/fonts/               fonts fetched by setup
 <data>/venv/                Python environment when the directory is outside git work trees

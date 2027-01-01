@@ -78,7 +78,7 @@ The commands below use `SKILL_DIR`, the absolute path to the installed setup ski
    A failed reply leaves the directory setting unchanged.
    Ping reads client presence and origin; it verifies no answer saves or course permissions.
 
-The [run review guide](../skills/lt-suite-setup/references/run-review.md) describes local diff classification and selector ledgers.
+The [run review guide](../skills/lt-suite-setup/references/run-review.md) describes local diff classification.
 Proposals stay under `<data>/lexicon/proposals/`; a human reviews and applies changes separately.
 The [configuration reference](configuration.md) lists every config key.
 

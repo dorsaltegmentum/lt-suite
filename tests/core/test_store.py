@@ -74,7 +74,6 @@ def test_layout(tmp_path):
     assert st.capture_path("c1-r101") == d / "captures" / "module-c1-r101.json"
     assert st.reference_path("c1-r101") == d / "captures" / "reference-c1-r101.json"
     assert st.calibration_path == d / "state" / "calibration.json"
-    assert st.ledger_path == d / "state" / "ledger.json"
     assert st.applied_path == d / "state" / "applied.json"
     assert st.lexicon_dir == d / "lexicon" and st.fonts_dir == d / "fonts" and st.venv_dir == d / "venv"
     assert st.themes_cache_dir == tmp_path / "cache" / "themes"

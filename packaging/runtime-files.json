@@ -352,7 +352,6 @@
   "skills/lt-suite-setup/scripts/_shared/schemas/run.schema.json",
   "skills/lt-suite-setup/scripts/_shared/style.defaults.toml",
   "skills/lt-suite-setup/scripts/browser/ping.js",
-  "skills/lt-suite-setup/scripts/build_ledger.py",
   "skills/lt-suite-setup/scripts/improve.py",
   "skills/lt-suite-setup/scripts/preview.py",
   "skills/lt-suite-setup/scripts/setup.py",

@@ -474,3 +474,14 @@ def test_repin_reports_nothing_to_do_and_checks_the_question_digest(run):
     kit.write("module.json", mod)
     r = repin(kit)
     assert r.returncode == 3 and "question digest" in r.stderr
+
+
+def test_older_notes_with_selector_events_are_accepted_and_not_copied(run):
+    kit, _, _, report = run
+    events = [{"selector": ".x", "item_type": "text", "outcome": "hit", "recorded_at": "2000-01-01T00:00:00Z"}]
+    result = report(notes={"approval_mode": "manual", "selector_events": events})
+    assert result.returncode == 0, result.stdout + result.stderr
+    made = kit.read("report.json")
+    assert "selector_events" not in made
+    res = validate.validate_doc({**made, "selector_events": events}, "fill-report")
+    assert not res.schema_errors

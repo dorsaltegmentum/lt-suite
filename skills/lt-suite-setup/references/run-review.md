@@ -26,7 +26,3 @@ For an explicit config, pass `--config <path>` before the `improve.py` subcomman
 
 4. After the user applies a change, re-run the named evals, then record it:
    `python3 "$SKILL_DIR/scripts/improve.py" applied --skill <name> --class <class> --decision <approval-record> --measured <measurement-record>`
-
-Selector ledger: `python3 "$SKILL_DIR/scripts/build_ledger.py" --dry-run`.
-Without `--dry-run` it writes `<data>/state/ledger.json`; `--fill-report <fill-report.json>` adds one report.
-CSS-only selectors are flagged because they can match another panel. No selector is tested live or changed.

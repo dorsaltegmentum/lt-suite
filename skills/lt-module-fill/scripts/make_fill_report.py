@@ -80,7 +80,7 @@ template) carry what only the operator saw:
     never_navigated          optional extra routes, after plan_fill.py's own
     items                    {item_id: note}, below
     user_decisions           copied as given; the validator checks each approval_id
-    selector_events, connection_events    copied as given; connection_events kinds:
+    connection_events        copied as given; kinds:
                              worker-idle, modal-block, navigation-timeout,
                              screenshot-timeout, content-filter-block
     run_notes                free-text strings, copied into the report
@@ -134,7 +134,8 @@ WRITTEN = {"filled", "filled-unverified", "failed"}
 WRITE_METHODS = {"url", "selector", "view-model"}
 APPROVAL_MODES = {"manual", "auto", "skip-all"}
 TOP_KEYS = {"started_at", "ended_at", "times_reason", "approval_mode", "boundary_reached",
-            "pages_filled", "never_navigated", "items", "user_decisions", "selector_events",
+            "pages_filled", "never_navigated", "items", "user_decisions",
+            "selector_events",  # retired: accepted in older notes and ignored
             "connection_events", "run_notes"}
 # Written through a file input. Every other type is written through its view model.
 SELECTOR_TYPES = {"upload-and-annotate", "image-annotation"}
@@ -789,7 +790,7 @@ def build(mod, ans, raw_receipts, notes, answers_path, receipts_path, *, save_wa
     if receipts_path is not None and receipts_path.is_file():
         rep["source_receipts"] = {"path": str(receipts_path.resolve()),
                                   "sha256": hashlib.sha256(receipts_path.read_bytes()).hexdigest()}
-    for k in ("user_decisions", "selector_events", "connection_events"):
+    for k in ("user_decisions", "connection_events"):
         if notes.get(k):
             rep[k] = notes[k]
     if run_notes and (not schema_props or "run_notes" in schema_props):
