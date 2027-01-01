@@ -7,8 +7,8 @@
  * is on by default; `model_answer.read = false` in the config turns it off, and then
  * ltjs.py refuses to render this file (exit 4). This file is the body of an async function.
  * Render it with `ltjs.py render model_answer --arg keys=<k1,k2> [--arg page=<n>]`, run it in the Lt tab
- * with the browser tool's evaluate-file action, and save the JSON it returns with
- * `emit_fill.py save-model-answer`, which writes <data>/runs/<module_id>/model-answer.json.
+ * with the browser tool's evaluate-file action, and save the JSON it returns unchanged under
+ * <data>/runs/<module_id>/logs/.
  *
  * It writes nothing, clicks nothing and reads no student answer. A panel key can repeat
  * across pages (the report page mirrors real panels), so report pages are skipped, and a

@@ -85,7 +85,7 @@ SCHEMA_BY_PREFIX = [
 
 # Rail module-has-no-answer-key. Keys that would carry Lt's answer key. The capture
 # stays free of them so it can be shared as an eval fixture; reading the model answer
-# is governed by model_answer.read and stored only in model-answer.json.
+# is governed by model_answer.read and its result stays in the run's logs folder.
 DENIED_KEYS = {"modelanswer", "modelanswers", "answerkey", "iscorrect", "correctanswer", "checked"}
 MODEL_ANSWER_SOURCE = "lt-model-answer"
 CONNECTIVE_SHARE_MAX = 0.25

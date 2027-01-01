@@ -16,7 +16,6 @@
     emit_fill.py repin     --module M --answers A [--payload F] [--anchors F]
     emit_fill.py calibrate --module M --answers A --item ITEM
     emit_fill.py dialog-args --module M --panel KEY
-    emit_fill.py save-model-answer --module M --from RESULT
     emit_fill.py serve     [--port N] [--allow-origin URL ...]
     emit_fill.py djb2 TEXT ...
 Every subcommand takes --config F and --data-dir D. DIR defaults to <data>/runs/<module_id>/fill-js.
@@ -2529,33 +2528,6 @@ def cmd_dialog_args(args, cfg) -> int:
     return 0
 
 
-# ---- model answer ----------------------------------------------------------------------------------
-def cmd_save_model_answer(args, cfg) -> int:
-    if not cfg.get("model_answer.read"):
-        raise ConfigRefusal("model_answer.read is false in the config: Lt's model answer is not read or stored")
-    mod = load_module(args.module)
-    st = _open_store(args, cfg)
-    res = _receipt(getattr(args, "from"))
-    if res.get("ok") is not True or not isinstance(res.get("rows"), list):
-        raise Refusal(f"{getattr(args, 'from')}: not a model_answer.js result ({res.get('fatal')})")
-    answers: dict[str, dict] = {}
-    for row in res["rows"]:
-        if not (isinstance(row, list) and len(row) >= 4):
-            raise Refusal("a model-answer row is not [panel_key, page, kind, status, ...]")
-        key, page, kind, status = row[:4]
-        values = row[4:]
-        if kind == "text":
-            values = ["".join(values)] if values else []
-        answers[str(key)] = {"page": page, "kind": kind, "status": status, "values": values}
-    dest = Path(args.out) if args.out else st.model_answer_path(mod["module_id"])
-    doc = {"schema_version": 1, "module_id": mod["module_id"], "read_at": res.get("read_at") or now_utc(),
-           "source": "lt-model-answer", "answers": answers}
-    write_json(dest, doc)
-    ok = sum(1 for a in answers.values() if a["status"] == "ok")
-    print(f"{dest}: {len(answers)} panel(s), {ok} with a model answer")
-    return 0
-
-
 # ---- serve (served lib mode) ----------------------------------------------------------------------------
 def cmd_serve(args, cfg) -> int:
     """Serve fill_lib.js and probe_panels.js, GET only, on 127.0.0.1, to allowed origins only."""
@@ -2727,11 +2699,6 @@ def main(argv=None) -> int:
     d.add_argument("--panel", required=True, help="the panel key upload.js wrote")
     d.add_argument("--out", help="default <data>/runs/<module_id>/logs/dialog-args-<panel>.json")
     _common(d)
-    m = sub.add_parser("save-model-answer", help="store model_answer.js output as model-answer.json")
-    m.add_argument("--module", required=True)
-    m.add_argument("--from", required=True, help="the JSON model_answer.js returned")
-    m.add_argument("--out", help="default <data>/runs/<module_id>/model-answer.json")
-    _common(m)
     v = sub.add_parser("serve", help="served mode: fill_lib.js and probe_panels.js on 127.0.0.1")
     v.add_argument("--port", type=int)
     v.add_argument("--allow-origin", action="append", help="an origin besides lt.origin (repeatable)")
@@ -2749,7 +2716,7 @@ def main(argv=None) -> int:
         return {"check":cmd_check,"check-verify":cmd_check_verify,"payload": cmd_payload, "scripts": cmd_scripts, "approve": cmd_approve,
                 "record": cmd_record, "repin": cmd_repin, "calibrate": cmd_calibrate,
                 "dialog-args": cmd_dialog_args,
-                "save-model-answer": cmd_save_model_answer, "serve": cmd_serve,
+                "serve": cmd_serve,
                 "djb2": cmd_djb2}[args.cmd](args, cfg)
     except ConfigRefusal as e:
         print(f"REFUSED: {e}", file=sys.stderr)

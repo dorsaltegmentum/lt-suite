@@ -9,7 +9,7 @@ follows the same order with $LT_SUITE_CACHE and paths.cache_dir.
     <data>/captures/            module-<id>.json, reference-<id>.json, media/
     <data>/incoming/            sink.py writes here; stamp_capture.py moves files on
     <data>/runs/<module_id>/    run.json, logs/, fill-js/, fill-report.json,
-                                approvals.json, model-answer.json, page-kinds.json,
+                                approvals.json, page-kinds.json,
                                 check-answer.json, reconcile-worklist.json,
                                 fill-report-pre-rat.json, reconciled.json
     <data>/state/               calibration.json, applied.json
@@ -176,9 +176,6 @@ class Store:
 
     def fill_report_path(self, module_id: str) -> Path:
         return self.run_dir(module_id) / "fill-report.json"
-
-    def model_answer_path(self, module_id: str) -> Path:
-        return self.run_dir(module_id) / "model-answer.json"
 
     def logs_dir(self, module_id: str) -> Path:
         return self.run_dir(module_id) / "logs"

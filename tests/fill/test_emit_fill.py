@@ -927,19 +927,6 @@ def test_serve_without_an_origin_refuses(kit):
     assert kit.emit("serve").returncode == 3
 
 
-# ---- model answer ---------------------------------------------------------------------------------------
-def test_save_model_answer_and_the_config_switch(eight):
-    res = eight.write("r/ma.json", {"ok": True, "rows": [["10", 1, "text", "ok", "alpha ", "beta"],
-                                                         ["20", 2, "select", "none"]]})
-    r = eight.emit("save-model-answer", "--module", "module.json", "--from", str(res))
-    assert r.returncode == 0, r.stderr
-    doc = json.loads((eight.run_dir() / "model-answer.json").read_text(encoding="utf-8"))
-    assert doc["answers"]["10"] == {"page": 1, "kind": "text", "status": "ok", "values": ["alpha beta"]}
-    assert doc["source"] == "lt-model-answer"
-    cfg(eight, "[model_answer]\nread = false\n")
-    assert eight.emit("save-model-answer", "--module", "module.json", "--from", str(res)).returncode == 4
-
-
 def test_dialog_args_carry_the_config_waits_and_the_dialog_record(eight):
     r = eight.emit("dialog-args", "--module", "module.json", "--panel", "15", "--out", "r/args.json")
     assert r.returncode == 0, r.stderr
