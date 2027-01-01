@@ -17,7 +17,7 @@ Each skill hands its work to the next as one JSON file. These schemas define the
 | `reference.schema.json` | eval ground truth | `lt-module-capture` on a completed module | the eval grader only |
 | `approvals.schema.json` | the user's recorded approvals for one run | `ltcore.approvals` (`emit_fill.py approve`) | `lt-module-fill`, the validator |
 | `page-kinds.schema.json` | the user's decision on each possible test page of one run | `ltcore.page_kinds` | `lt-module-answer`, `lt-module-fill`, `lt-module-export`, the validator |
-| `reconciled.schema.json` | the user's own choices on the test sheets, compared after the test | `ltcore.reconcile` | the human, the validator |
+| `reconciled.schema.json` | the user's own choices on the test sheets, compared after the test | `ltcore.reconcile` | the human, `lt-module-export`, the validator |
 | `config.schema.json` | the config file | `lt-suite-setup` | every script (see `docs/configuration.md`) |
 
 Validate any file:
@@ -29,7 +29,7 @@ python3 -m ltcore.validate fill-report.json --module module.json --approvals app
 python3 -m ltcore.validate reference.json --model-answer-read false
 ```
 
-Run it from a skill folder as `python3 scripts/_shared/ltcore/validate.py <file.json>`, or from the repository with `PYTHONPATH=shared`. The file name picks the schema: `module*`, `answers*`, `reference*`, `fill-report*`, `fill-notes*`, `run*`, `approvals*`, `page-kinds*`, `reconciled*`. Exit codes: `0` valid, `1` rail violation, `2` schema violation, `3` usage, file or config error, or `jsonschema` not installed.
+Run it from a skill folder as `python3 scripts/_shared/ltcore/validate.py <file.json>`, or from the repository with `PYTHONPATH=shared`. The file name picks the schema: `module*`, `answers*`, `reference*`, `fill-report*`, `fill-notes*`, `run*`, `approvals*`, `page-kinds*`, `reconciled*`. Exit codes: `0` valid, `1` rail violation, `2` schema violation, `3` usage, file or config error.
 
 ## Two capture files: `module.json` and `reference.json`
 
