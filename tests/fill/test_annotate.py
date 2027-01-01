@@ -502,3 +502,14 @@ def test_annotation_scripts_import_only_pillow(repo_root):
     for name in ("annotate_micrograph.py", "gridref.py"):
         text = (repo_root / SCRIPT_DIR / name).read_text(encoding="utf-8")
         assert "numpy" not in text and "scipy" not in text
+        # bootstrap() accepts any installed Pillow, and ImageMath changes between releases.
+        assert "ImageMath" not in text
+
+
+def test_probe_of_a_greyscale_image_leaves_tissue_unknown(tmp_path, config_path, run_script, image_modules):
+    image, _ = image_modules
+    image.new("RGB", (200, 150), (90, 90, 90)).save(tmp_path / "grey.png")
+    result = run_script("annotate_micrograph.py", config_path(), tmp_path / "grey.png", "--probe", tmp_path / "probe",
+                        "--point", "a:100,70")
+    assert_success(result)
+    assert json.loads(result.stdout[result.stdout.index("\n{"):])["probes"][0]["on_tissue"] is None

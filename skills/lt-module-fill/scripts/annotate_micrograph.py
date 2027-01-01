@@ -320,11 +320,8 @@ def anchor_report(im, pts):
     Greyscale images return unknown membership because saturation cannot separate regions.
     px_to_tissue is None when the image holds no tissue.
     """
-    mx, mn = _channel_extremes(im)
-    # Division by zero gives 0 in ImageMath, so black pixels count as unsaturated.
-    saturation = ImageMath.lambda_eval(
-        lambda v: (v["float"](v["mx"]) - v["float"](v["mn"])) / v["float"](v["mx"]), mx=mx, mn=mn)
-    if saturation.resize((1, 1), Image.Resampling.BOX).getpixel((0, 0)) < 0.06:
+    saturation = im.convert("RGB").convert("HSV").getchannel("S").histogram()
+    if sum(v * n for v, n in enumerate(saturation)) / sum(saturation) / 255 < 0.06:
         return [{"label": lbl, "anchor": [int(x), int(y)], "on_tissue": None,
                  "px_to_tissue": None, "local_tissue_pct": None}
                 for _, (x, y), lbl in pts]
@@ -715,7 +712,7 @@ def main() -> int:
     from ltcore.streams import configure_utf8
     configure_utf8()
 
-    global Image, ImageChops, ImageDraw, ImageFilter, ImageMath, ImageOps, CASING, INK, MARGIN_FILL
+    global Image, ImageChops, ImageDraw, ImageFilter, ImageOps, CASING, INK, MARGIN_FILL
 
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("src", nargs="?")
@@ -777,7 +774,7 @@ def main() -> int:
         ap.error("--copy-max must be nonnegative")
 
     try:
-        from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageMath, ImageOps
+        from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageOps
     except ImportError:
         print(ltcore.missing_hint(["PIL"]), file=sys.stderr)
         return 3
