@@ -559,3 +559,30 @@ def test_an_interrupt_leaves_no_blank_tab(c, monkeypatch):
     assert c.tab == first and len(c.tabs()) == len(before)
 
 
+def test_a_crashed_tab_can_be_closed(c):
+    first, tab = c.tab, c.open_tab()
+    refused("navigation", c._go, "chrome://crash", 10)
+    c.use(first)
+    start = time.monotonic()
+    c.close_tab(tab)
+    assert time.monotonic() - start < 5
+    assert c.tab == first and tab not in [t["id"] for t in c.tabs()]
+
+
+def test_a_crashed_tab_that_the_user_reloaded_keeps_its_work(c, site, connect):
+    tab = c.open_tab()
+    c.navigate(site.url + "/one")
+    refused("navigation", c._go, "chrome://crash", 10)
+    refused("closed", c.call, "() => 1")
+    with connect() as user:
+        session = user._ask("Target.attachToTarget", {"targetId": tab, "flatten": True})["sessionId"]
+        user._post("Page.navigate", {"url": site.url + "/two"}, session)
+        for _ in range(50):
+            if "/two" in site.hits:
+                break
+            time.sleep(0.1)
+        user.use(tab)
+        user.navigate(site.url + "/two")
+        user.call(UNSAVED)
+    refused("save-pending", c.close_tab, tab)
+    assert tab in [t["id"] for t in c.tabs()]

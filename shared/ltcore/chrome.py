@@ -378,6 +378,7 @@ class Chrome:
         self._sessions: dict[str, str] = {}   # tab id -> DevTools session
         self._dialogs: dict[str, str] = {}    # session -> type of the dialog open in it
         self._opened: set[str] = set()
+        self._crashed: dict[str, str] = {}    # session -> tab id, until the user reloads the tab
         self._nav: dict[str, Any] | None = None
         self._dead: BrowserError | None = None
         self.tab: str | None = None
@@ -424,8 +425,12 @@ class Chrome:
         nav = self._nav if self._nav and self._nav["session"] == session else None
         if method in ("Target.detachedFromTarget", "Inspector.targetCrashed"):
             gone = p.get("sessionId", session)
+            if method == "Inspector.targetCrashed":
+                self._crashed.update({s: t for t, s in self._sessions.items() if s == gone})
             self._dialogs.pop(gone, None)
             self._sessions = {t: s for t, s in self._sessions.items() if s != gone}
+        elif method == "Inspector.targetReloadedAfterCrash":
+            self._crashed.pop(session, None)
         elif method == "Page.javascriptDialogOpening":
             if nav and p["type"] == "beforeunload":
                 nav["blocked"] = True
@@ -529,8 +534,15 @@ class Chrome:
         if tab_id not in self._opened:
             raise BrowserError("refused-method", "only a tab that this command opened may be closed")
         before = self.tab
-        self.use(tab_id)
-        self._go("about:blank", CALL_S)  # closeTarget skips beforeunload; a navigation does not
+        try:
+            self.tabs()  # reads what the browser said since the last command, a crash or a reload
+            if tab_id not in self._crashed.values():
+                self.use(tab_id)
+                self._go("about:blank", CALL_S)  # closeTarget skips beforeunload; a navigation does not
+        except BrowserError:
+            if tab_id not in self._crashed.values():  # a crashed page holds no work
+                self.tab = before
+                raise
         end = time.monotonic() + CALL_S
         self._ask("Target.closeTarget", {"targetId": tab_id})
         while tab_id in self._sessions:  # the answer comes before the tab has gone
