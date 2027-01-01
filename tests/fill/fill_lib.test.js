@@ -983,9 +983,6 @@ test('emit_fill.py end to end: the scripts it writes run, both builds', async t 
   const drafted = (id, extra) => Object.assign({ item_id: id, status: 'drafted', confidence: 'high', segments: [seg('Draft for ' + id)], provenance: [{ ref: 'p1', tier: 1, source_id: 'X', locator: 'slide 1' }] }, extra || {});
   fs.writeFileSync(path.join(tmp, 'module.json'), JSON.stringify(mod));
   const py = args => cp.spawnSync('python3', [F.EMIT].concat(args), { encoding: 'utf8', cwd: tmp, env: pyEnv(tmp) });
-  let r = py(['approve', '--module', 'module.json', '--item', 'p5-20', '--quote', 'Yes, write p5-20 as drafted.', '--approvals', 'approvals.json', '--recorded-at', '2000-01-01T00:00:00Z']);
-  await check(t, 'approve: exit 0 and an approval id', [r.status, /^A-[0-9a-f]{8}$/.test(r.stdout.trim())], [0, true]);
-  const aid = r.stdout.trim();
   const ans = {
     schema_version: 2, module_id: 'c1-r101', run_id: 101, drafted_at: '2000-01-01T00:00:00Z',
     source_module: { path: 'module.json', sha256: '0'.repeat(64) },
@@ -999,12 +996,17 @@ test('emit_fill.py end to end: the scripts it writes run, both builds', async t 
         { label: 'mid', target: 'the middle, anchor 1 at 50.0% across, 50.0% down' }] }),
       drafted('p4-14', { label_placements: [{ label: 'alpha', target: 'Bin A' }, { label: 'beta', target: 'Bin B', target_index: 1 }] }),
       drafted('p4-15', { needs_external_image: true, asset_refs: ['x.jpg'] }),
-      drafted('p5-20', { single_attempt_approval: { approved_by: 'user', approval_id: aid } }),
-      drafted('p5-21'), drafted('p6-30'), drafted('p6-31')
+      drafted('p5-20'), drafted('p5-21'), drafted('p6-30'), drafted('p6-31')
     ]
   };
   ans.source_module = {path: 'module.json', sha256: require('node:crypto').createHash('sha256').update(fs.readFileSync(path.join(tmp, 'module.json'))).digest('hex')};
-  fs.writeFileSync(path.join(tmp, 'answers.json'), JSON.stringify(ans));
+  const writeAnswers = () => fs.writeFileSync(path.join(tmp, 'answers.json'), JSON.stringify(ans));
+  writeAnswers();
+  let r = py(['approve', '--module', 'module.json', '--answers', 'answers.json', '--item', 'p5-20', '--quote', 'Yes, write p5-20 as drafted.', '--approvals', 'approvals.json', '--recorded-at', '2000-01-01T00:00:00Z']);
+  await check(t, 'approve: exit 0 and an approval id', [r.status, /^A-[0-9a-f]{8}$/.test(r.stdout.trim())], [0, true]);
+  const aid = r.stdout.trim();
+  ans.items.find(a => a.item_id === 'p5-20').single_attempt_approval = { approved_by: 'user', approval_id: aid };
+  writeAnswers();
   r = py(['payload', '--module', 'module.json', '--answers', 'answers.json', '--out', 'out', '--approvals', 'approvals.json']);
   await check(t, 'payload: exit 0', r.status, 0);
   if (r.status !== 0) console.log(r.stdout, r.stderr);

@@ -448,9 +448,9 @@ def test_repin_and_the_report_refuse_a_draft_with_a_colliding_hash(kit, emit_mod
 
 
 def test_repin_and_the_report_refuse_a_table_cell_moved_to_another_row(kit, emit_mod):
-    cell = {"row": 0, "col": 0, "text": "Left", "provenance_refs": ["p1"]}
+    cell = {"row": 0, "col": 0, "text": "Left"}
     mod = module([(1, [item("p1-10", "10", "table-completion", "table")])])
-    payload, job = one_job_run(kit, emit_mod, mod, answers([drafted("p1-10", table_cells=[cell], segments=[])]))
+    payload, job = one_job_run(kit, emit_mod, mod, answers([drafted("p1-10", table_cells=[cell])]))
     moved = dict(job, cells=[dict(job["cells"][0], row=1)])
     assert emit_mod.expected_hash(moved) == emit_mod.expected_hash(job)
     assert emit_mod.job_digest("1", moved) != emit_mod.job_digest("1", job)
