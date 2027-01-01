@@ -8,6 +8,7 @@ import io
 import os
 from pathlib import Path
 import subprocess
+import tempfile
 
 import pytest
 
@@ -160,7 +161,7 @@ def test_font_download_has_bounded_reads_and_private_staging(tmp_path, monkeypat
         {'url': 'https://example.org/font.ttf', 'sha256': hashlib.sha256(data).hexdigest(), 'file': 'font.ttf'}]}}
     monkeypatch.setattr(F, 'catalog', lambda: {'test-font': entry})
     sizes, staged = [], []
-    mkstemp = F.tempfile.mkstemp
+    mkstemp = tempfile.mkstemp
     def private_file(*args, **kwargs):
         fd, name = mkstemp(*args, **kwargs)
         path = Path(name)
@@ -168,7 +169,7 @@ def test_font_download_has_bounded_reads_and_private_staging(tmp_path, monkeypat
         assert path.parent.stat().st_mode & 0o777 == 0o700
         staged.append(path)
         return fd, name
-    monkeypatch.setattr(F.tempfile, 'mkstemp', private_file)
+    monkeypatch.setattr(tempfile, 'mkstemp', private_file)
     class Response(io.BytesIO):
         def read(self, size=-1):
             sizes.append(size)
