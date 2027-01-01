@@ -46,7 +46,7 @@ The `browser.adapter = "auto"` setting chooses the first available adapter in th
 
 ### Configurable lt-chrome startup
 
-`browser.adapter` controls lt-chrome when the host passes its plugin folder.
+`browser.adapter` controls lt-chrome.
 `auto`, `chrome-devtools-mcp` and `antigravity` make lt-chrome serve its 5 tools; the three values differ only in the script form that setup renders.
 `claude-in-chrome`, `playwright-mcp` and `manual-paste` serve zero tools.
 Restart the agent after changing the config.

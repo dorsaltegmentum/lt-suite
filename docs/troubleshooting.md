@@ -68,6 +68,9 @@ Report security weaknesses through [private reporting](../SECURITY.md).
 | `this agent did not pass the plugin folder` | lt-chrome serves no tools; approve `lt-chrome install`, merge `lt-chrome snippet --host <host>`, restart. |
 | `no lt-chrome launcher under the plugin folder` | Reinstall lt-suite or use the stable launcher snippet. |
 | `no DevToolsActivePort` | Start the selected browser and enable remote debugging. |
+| `did not accept the DevTools connection` | Allow remote debugging in the browser's prompt within 50 s, then retry the call. |
+| `the tab was closed or crashed during the call` | Reload or reopen the tab, then call `list_pages` and `select_page`. |
+| `Page.enable gave no answer` | The tab has crashed or hangs; reload it in the browser. |
 | `unexpected second line` | Stop attaching and restart the browser with remote debugging; doctor refuses the malformed file. |
 | `Node too old` | Install Node 20.19+ or 22.12+. |
 | `stable launcher ... run setup.py lt-chrome install` | Approve installing the current launcher again after upgrading the skill. |
