@@ -1,0 +1,386 @@
+# SPDX-FileCopyrightText: 2026 dorsaltegmentum
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""fill.py against a fake tab: which scripts run on which page in which order, what is held, where
+a run stops and what the next run skips. The fake answers with the receipt shapes of fill_lib.js."""
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import sys
+from collections import Counter
+from types import SimpleNamespace
+
+import pytest
+from fillkit import ORIGIN, SCRIPTS, answers, drafted, item, module, text_pages
+
+RUN = f"{ORIGIN}/i/inst0001/student/courses/1/runs/101/run"
+SIG = "c2-3-0a0a0a0a"
+
+
+class Stop(Exception):
+    def __init__(self, code, detail=""):
+        super().__init__(f"{code}: {detail}")
+        self.code, self.detail = code, detail
+
+
+class BrowserError(Exception):
+    def __init__(self, code, text):
+        super().__init__(text)
+        self.code = code
+
+
+class Tab:
+    """One Lt run: what the server holds, and how the next fills of an item end."""
+
+    def __init__(self):
+        self.server, self.calls, self.doc = {}, [], 0
+        self.results = {}       # item -> results of its next fills, first one first
+        self.lost = Counter()   # item -> how many of its writes never reach the server
+        self.signal = {}        # page -> save_signal
+        self.fatal = {}         # page -> fatal
+        self.error = {}         # page -> exception the next fill there raises
+        self.refused = None     # exception connect() raises
+        self.tabs_open = [{"id": "t1", "url": RUN + "/page/1", "title": "x"}]
+        self.connects = 0
+
+    # chrome.py
+    def connect(self, cfg, timeout=90):
+        self.connects += 1
+        if self.refused:
+            raise self.refused
+        return self
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def tabs(self):
+        return self.tabs_open
+
+    def use(self, tab_id):
+        self.calls.append(("use", tab_id))
+
+    # visit.py
+    def goto(self, url, fresh_tab=False):
+        self.calls.append(("goto", int(url.rsplit("/", 1)[1]), fresh_tab))
+        self.doc += 1
+        return {"ok": True, "guard_trips": 0}
+
+    def run(self, target, args=None, save_as=None, timeout=180, **render):
+        with open(target, encoding="utf-8") as fh:
+            text = fh.read()
+        m = re.search(r"return await LtFillLib\.(fillPages|fillPage|verify)\(", text)
+        cfg, end = json.JSONDecoder().raw_decode(text, m.end())
+        jobs, _ = json.JSONDecoder().raw_decode(text, end + 2)
+        head = {"ok": True, "module": cfg["module_id"], "run": cfg["run_id"], "client_sig": SIG,
+                "doc_id": f"doc{self.doc:08}", "source_payload_sha16": cfg["source_payload_sha16"]}
+        doc = (self.verify if m.group(1) == "verify" else self.fill)(cfg, jobs, head)
+        (self.logs / save_as).write_text(json.dumps(doc), encoding="utf-8")
+        return doc
+
+    def fill(self, cfg, jobs, head):
+        batch = cfg.get("batch_pages")
+        pages = batch or [cfg["page"]]
+        self.calls.append(("fill", pages, cfg.get("ticket") is not None))
+        if pages[0] in self.error:
+            raise self.error.pop(pages[0])
+        head.update({"batch": batch} if batch else {"page": cfg["page"]}, guard_trips=0)
+        if cfg.get("ticket"):
+            head["ticket"] = cfg["ticket"]
+        if pages[0] in self.fatal:
+            return dict(head, ok=False, fatal=self.fatal[pages[0]], writes=0)
+        rows = []
+        for page, job in ([(p["page"], j) for p in jobs for j in p["jobs"]] if batch else [(None, j) for j in jobs]):
+            iid, planned = job["item"], self.results.get(job["item"])
+            held = self.server.get(iid)
+            result = (planned.pop(0) if planned else "already-new" if held == job["h"]
+                      else "occupied-skipped" if held else "written")
+            if result == "written":
+                if self.lost[iid]:
+                    self.lost[iid] -= 1
+                else:
+                    self.server[iid] = job["h"]
+            rows.append({"item": iid, "result": result, **({"page": page} if batch else {}),
+                         **({"h": job["h"]} if result == "written" else {})})
+        calibrated = bool(cfg["save_wait"]["calibration"])
+        signal = self.signal.get(pages[0]) or ("model" if calibrated else "fallback")
+        n = len(rows)
+        return dict(head, items=rows, writes=n, save_signal=signal, calibrated=calibrated, keys_total=n,
+                    keys_saved=n, keys_pending=0, ack_source="model", ack_method="PUT",
+                    ack_path_template="/x/:id", ack_endpoints=["PUT /x/:id"],
+                    next="verify first" if signal in ("unconfirmed", "error") else None)
+
+    def verify(self, cfg, pages, head):
+        self.calls.append(("verify", sorted(map(int, pages))))
+        rows = [[j["item"], "ok" if self.server.get(j["item"]) == j["h"] else "BAD", 3,
+                 self.server.get(j["item"], 5381)] for js in pages.values() for j in js]
+        # Later than any payload's generated_at, as in a real run.
+        at = f"2999-01-01T00:{self.doc // 60:02}:{self.doc % 60:02}Z"
+        return dict(head, fresh_load=True, observed_at=at, items=rows)
+
+    def did(self, name):
+        return [c[1:] for c in self.calls if c[0] == name]
+
+
+@pytest.fixture
+def rig(kit, monkeypatch, capsys):
+    """setup(pages) writes a module with every item drafted; run(*flags) is fill.py in process."""
+    monkeypatch.syspath_prepend(str(SCRIPTS))
+    monkeypatch.chdir(kit.tmp)
+    for name, value in kit.env.items():
+        if name.startswith("LT_SUITE_"):
+            monkeypatch.setenv(name, value)
+    import ltcore
+    for name in ("chrome", "visit"):
+        if not hasattr(ltcore, name):
+            monkeypatch.setattr(ltcore, name, SimpleNamespace(), raising=False)
+    import fill
+    tab = Tab()
+    tab.logs = kit.run_dir() / "logs"
+    monkeypatch.setattr(fill, "chrome", SimpleNamespace(connect=tab.connect, BrowserError=BrowserError))
+    monkeypatch.setattr(fill, "visit", SimpleNamespace(Visit=lambda c, cfg, plan, logs: tab, Stop=Stop))
+
+    def setup(pages):
+        kit.write("module.json", module(pages))
+        kit.write("answers.json", answers([drafted(i["item_id"]) for _, its in pages for i in its]))
+
+    def run(*extra):
+        code = fill.main(["--module", "module.json", "--answers", "answers.json", *map(str, extra)])
+        got = capsys.readouterr()
+        return code, got.out + got.err
+    return SimpleNamespace(tab=tab, setup=setup, run=run, kit=kit, payload=lambda folder="fill-js":
+                           kit.run_dir() / folder / "fill-payload.json")
+
+
+def receipts(rig):
+    return rig.kit.read(rig.kit.run_dir() / "receipts.json")["receipts"]
+
+
+def test_one_command_fills_verifies_and_records_eight_pages(rig):
+    rig.setup(text_pages(8))
+    code, out = rig.run()
+    assert code == 0, out
+    # The save ticket runs alone, the 2-page trial next, then one batch of up to five.
+    assert rig.tab.did("fill") == [([1], True), ([2, 3], True), ([4, 5, 6, 7, 8], False)]
+    assert rig.tab.did("verify") == [([1],), ([2, 3],), ([4, 5, 6, 7, 8],)]
+    assert rig.tab.did("goto") == [(1, False), (1, False), (2, False), (2, False), (4, False), (4, False)]
+    assert len(receipts(rig)) == 8 and all(r["expected_hash"] == r["observed_hash"] for r in receipts(rig))
+    assert "8 of 8" in out and len(out.encode()) <= 1500
+    assert "Draft p" not in out
+
+
+def test_the_same_command_again_opens_no_browser(rig):
+    rig.setup(text_pages(3))
+    assert rig.run()[0] == 0
+    before = rig.payload().read_bytes()
+    code, out = rig.run()
+    assert (code, rig.tab.connects) == (0, 1) and "3 of 3" in out
+    assert rig.payload().read_bytes() == before
+
+
+def test_private_files_and_no_rendered_script_left(rig, tmp_path):
+    js = tmp_path / "js"
+    rig.kit.config(f"[browser]\njs_tmp_dir = '{js}'\n")
+    rig.setup(text_pages(2))
+    assert rig.run()[0] == 0
+    assert list(js.iterdir()) == []
+    if sys.platform != "win32":
+        run = rig.kit.run_dir()
+        assert [p for p in [run, *run.rglob("*")] if p.stat().st_mode & 0o077] == []
+
+
+@pytest.mark.parametrize("signal", ["unconfirmed", "error"])
+def test_an_unconfirmed_save_is_verified_in_a_new_tab_before_any_other_page(rig, signal):
+    rig.setup(text_pages(2))
+    rig.tab.signal[1] = signal
+    code, out = rig.run()
+    assert code == 0, out
+    assert rig.tab.did("goto")[:3] == [(1, False), (1, True), (2, False)]
+
+
+def test_a_dismissed_leave_prompt_moves_the_verify_to_a_new_tab(rig):
+    rig.setup(text_pages(1))
+    goto, seen = rig.tab.goto, []
+
+    def second_load_is_dismissed(url, fresh_tab=False):
+        seen.append(fresh_tab)
+        if len(seen) == 2:
+            raise BrowserError("save-pending", "the page asked to stay")
+        return goto(url, fresh_tab)
+    rig.tab.goto = second_load_is_dismissed
+    assert rig.run()[0] == 0
+    assert seen == [False, False, True]
+
+
+def test_a_failed_verify_gets_one_retry(rig):
+    rig.setup(text_pages(3))
+    rig.tab.lost["p2-20"] = 1
+    code, out = rig.run()
+    assert code == 0, out
+    assert sum(2 in pages for pages, _ in rig.tab.did("fill")) == 2
+
+
+def test_a_second_failed_verify_is_reported_and_the_run_goes_on(rig):
+    rig.setup(text_pages(3))
+    rig.tab.lost["p1-10"] = 9
+    code, out = rig.run()
+    assert code == 1
+    assert sum(1 in pages for pages, _ in rig.tab.did("fill")) == 2
+    assert "2 of 3" in out and "p1-10 page 1: unconfirmed" in out
+
+
+def test_an_occupied_target_is_listed_and_left(rig):
+    rig.setup(text_pages(2))
+    rig.tab.server["p1-10"] = 42
+    code, out = rig.run()
+    assert code == 2 and rig.tab.server["p1-10"] == 42
+    assert "p1-10 page 1: occupied-skipped" in out and "1 of 2" in out
+
+
+def test_an_unknown_result_stops_after_the_call_is_recorded(rig):
+    rig.setup(text_pages(3, 2))
+    rig.tab.results["p1-10"] = ["no-panel"]
+    code, out = rig.run()
+    assert code == 1 and "no-panel" in out and "failure-modes.md" in out
+    assert rig.tab.did("fill") == [([1], True)] and rig.tab.did("verify") == [([1],)]
+    assert [r["item_id"] for r in receipts(rig)] == ["p1-11"]
+
+
+@pytest.mark.parametrize("error,word", [(Stop("guard-trip", "1 trip"), "guard-trip"),
+                                        (BrowserError("closed", "Chrome closed"), "Chrome closed")])
+def test_a_stop_in_the_browser_ends_the_run_and_the_same_command_resumes(rig, error, word):
+    rig.setup(text_pages(3))
+    rig.tab.error[2] = error
+    code, out = rig.run()
+    assert code == 1 and word in out and "1 of 3" in out and "p2-20 page 2: unconfirmed" in out
+    rig.tab.calls.clear()
+    code, out = rig.run()
+    assert code == 0, out
+    assert all(1 not in pages for pages, _ in rig.tab.did("fill")) and "3 of 3" in out
+
+
+def test_a_fatal_stops_without_a_second_page(rig):
+    rig.setup(text_pages(2))
+    rig.tab.fatal[1] = "wrong-page"
+    code, out = rig.run()
+    assert code == 1 and "wrong-page" in out and "0 of 2" in out
+    assert rig.tab.did("fill") == [([1], True)] and rig.tab.did("verify") == []
+
+
+def test_a_stale_calibration_is_recorded_so_the_next_run_gets_past_it(rig):
+    rig.setup(text_pages(3))
+    rig.tab.fatal[2] = "calibration-stale"
+    fill = rig.tab.fill
+
+    def stale(cfg, jobs, head):
+        doc = fill(cfg, jobs, head)
+        return doc if doc["ok"] else dict(doc, calibration_stale=True, stale_reason="client")
+    rig.tab.fill = stale
+    code, out = rig.run()
+    assert code == 1 and "calibration-stale" in out
+    assert "save" not in rig.kit.read(rig.kit.calibration_path)[ORIGIN]
+    rig.tab.fatal.clear()
+    assert rig.run()[0] == 0
+
+
+def test_a_verify_that_is_no_fresh_load_stops(rig):
+    rig.setup(text_pages(2))
+    verify = rig.tab.verify
+    rig.tab.verify = lambda *a: dict(verify(*a), fresh_load=False)
+    code, out = rig.run()
+    assert code == 1 and "fresh_load" in out and len(rig.tab.did("fill")) == 1
+
+
+def test_pages_that_need_manual_mode_run_only_when_named(rig):
+    pages = text_pages(4)
+    pages[1][1].append(item("p2-99", "99", "multiple-choice", "mc", attempts="single"))
+    rig.kit.write("module.json", module(pages))
+    rig.kit.write("answers.json", answers([drafted(f"p{p}-{p}0") for p in range(1, 5)]))
+    code, out = rig.run()
+    assert code == 2 and "--manual-pages 2" in out
+    assert all(2 not in done for done, _ in rig.tab.did("fill"))
+    code, out = rig.run("--manual-pages", "2")
+    assert code == 0, out
+    assert rig.tab.did("fill")[-1][0] == [2]
+
+
+def test_pages_and_exclude_narrow_the_run_and_an_unknown_item_is_refused(rig):
+    rig.setup(text_pages(4))
+    code, out = rig.run("--pages", "2-3", "--exclude", "p3-30")
+    assert code == 0, out
+    assert sorted(rig.tab.server) == ["p2-20"]
+    assert rig.run("--exclude", "p3-31")[0] == 3
+
+
+def test_changed_answers_get_their_own_payload_folder(rig):
+    rig.setup(text_pages(1))
+    assert rig.run()[0] == 0
+    first = rig.payload().read_bytes()
+    ans = rig.kit.read("answers.json")
+    ans["items"][0]["segments"][0]["text"] = "Another draft"
+    rig.kit.write("answers.json", ans)
+    code, out = rig.run()
+    assert code == 2 and "occupied-skipped" in out
+    assert rig.payload().read_bytes() == first and rig.payload("fill-js-2").is_file()
+
+
+def test_placements_and_uploads_are_left_to_their_own_steps(rig):
+    pages = text_pages(1)
+    pages[0][1].append(item("p1-77", "77", "image-labeling", "lab", options=[{"option_id": "o1", "text": "A"}]))
+    pages[0][1].append(item("p1-78", "78", "upload-and-annotate", "up"))
+    rig.kit.write("module.json", module(pages))
+    label = drafted("p1-77", label_placements=[{"label": "A", "target": "anchor 0 at 1% across, 2% down"}])
+    rig.kit.write("answers.json", answers([drafted("p1-10"), label, drafted("p1-78")]))
+    code, out = rig.run()
+    assert code == 0, out
+    assert list(rig.tab.server) == ["p1-10"]
+    assert "p1-77" in out and "placement.md" in out and "p1-78" in out and "micrographs.md" in out
+
+
+@pytest.mark.parametrize("code,want", [("no-browser", 4), ("not-allowed", 2), ("timeout", 2)])
+def test_an_unreachable_chrome_and_a_refused_prompt_differ(rig, code, want):
+    rig.setup(text_pages(1))
+    rig.tab.refused = BrowserError(code, "one line")
+    got, out = rig.run()
+    assert got == want and "one line" in out
+    assert ("tool-route.md" in out) == (want == 4)
+
+
+def test_no_open_tab_of_the_run_asks_the_user(rig):
+    rig.setup(text_pages(1))
+    rig.tab.tabs_open = [{"id": "t9", "url": RUN.replace("/101/", "/1012/") + "/page/1", "title": "other"}]
+    code, out = rig.run()
+    assert code == 2 and "open" in out and rig.tab.calls == []
+
+
+def test_refused_input_never_reaches_the_browser(rig):
+    rig.setup(text_pages(1))
+    ans = rig.kit.read("answers.json")
+    ans["run_id"] = 102
+    rig.kit.write("answers.json", ans)
+    code, out = rig.run()
+    assert code == 3 and "REFUSED" in out and rig.tab.connects == 0
+
+
+def test_a_long_list_stays_within_the_output_budget(rig):
+    rig.setup(text_pages(6, 10))
+    rig.tab.server.update({f"p{p}-{p * 10 + k}": 42 for p in range(1, 7) for k in range(10)})
+    code, out = rig.run()
+    assert code == 2 and len(out.encode()) <= 1500 and "more" in out
+    log = max((rig.kit.run_dir() / "logs").glob("fill-*.txt"))
+    assert log.read_text(encoding="utf-8").count("occupied-skipped") == 60
+
+
+def test_the_report_accepts_what_the_command_recorded(rig):
+    rig.setup(text_pages(3))
+    assert rig.run()[0] == 0
+    notes = rig.kit.run_dir() / "fill-notes.json"
+    rig.kit.write(notes, dict(rig.kit.read(notes), approval_mode="manual"))
+    r = rig.kit.run("make_fill_report.py", "--module", "module.json", "--answers", "answers.json")
+    assert "REFUSED" not in r.stdout + r.stderr, r.stdout + r.stderr
+    assert sum(i["verified"] for i in rig.kit.read(rig.kit.run_dir() / "fill-report.json")["items"]) == 3
+    sha = hashlib.sha256(rig.payload().read_bytes()).hexdigest()
+    assert {row["source_payload"]["sha256"] for row in receipts(rig)} == {sha}

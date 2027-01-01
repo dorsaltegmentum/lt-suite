@@ -15,7 +15,7 @@ import check_skills  # noqa: E402
 
 MAX_BYTES = {
     "AGENTS.md": 3200,
-    "skills/lt-module-fill/SKILL.md": 8200,
+    "skills/lt-module-fill/SKILL.md": 7000,
     "skills/lt-module-capture/SKILL.md": 5700,
     "skills/lt-module-answer/SKILL.md": 5700,
     "skills/lt-module-export/SKILL.md": 4700,

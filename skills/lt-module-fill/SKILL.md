@@ -4,7 +4,7 @@
 name: lt-module-fill
 description: Fill, type or enter drafted answers into a captured Lt run, stop at the first Checkpoint and verify saves. Never submits. Not for capture, drafting or export.
 license: AGPL-3.0-or-later
-compatibility: "Signed-in Chromium, a browser tool that runs JS files, Python 3.11+."
+compatibility: "Signed-in Chromium with remote debugging, or a browser tool that runs JS files; Python 3.11+."
 metadata:
   version: 0.2.4
 ---
@@ -33,12 +33,6 @@ RUN is `<data>/runs/<module_id>`. "Ask" means ask the user and wait.
 9. Captures and answers stay on the user's machine; never paste Lt content into issues or public places.
 <!-- lt-suite safety: end -->
 
-## Every page load
-1. `LTJS check-url --plan <plan.json> --from <current URL> <target URL>`. Navigate only on exit 0. Dismiss any "Leave site?" prompt (`handleBeforeUnload: "dismiss"`); if the tab stays, a save is pending, so verify that call in a new tab. Never pass an init script.
-2. `LTJS render guard --plan <plan.json>`, run as the very next call in that tab. Continue only on `ok: true`.
-3. Run rendered files with the action `references/_shared/browser-adapters.md` lists for your tool. On `need:'payload'`, send the listed runner chunks in order, check each receipt, then run the fallback stub.
-4. Save each returned JSON unchanged under `RUN/logs/`.
-
 ## Workflow
 ### 1. Plan, before the browser
 ```bash
@@ -47,52 +41,42 @@ python3 "$SKILL_DIR/scripts/plan_fill.py" M --answers A
 ```
 Exit 2 means nothing is fillable: report that. Show the user the doors, stop page, TODO items and every candidate test page with its source; wait for plan approval. If a page is a candidate or unknown test (RAT), read [write-paths.md](references/write-paths.md#rat-pages) first. Never open a RAT sheet with agent tools and never draft an iRAT.
 
-### 2. Tab and supervision
-Use the user's open Lt tab; if none, ask them to open the run. Note `approval_mode`: `manual` (a human approved each action), `auto` or `skip-all`. A page with a commit boundary, or at or after a submitted single-attempt item, needs `manual`.
-
-### 3. Single-attempt items
+### 2. Single-attempt items
 Ask per item, then `EMIT approve --module M --answers A --item p3-12 --quote "<verbatim reply>"`. Put `"single_attempt_approval": {"approved_by": "user", "approval_id": "<printed id>"}` on that item in A. A draft edited after approval needs a new approval. It permits the write only. Without it the item is held as "yours to check and submit".
 
-### 4. Payload and scripts
+### 3. Fill and verify
+The user has the run open in a signed-in tab. After plan approval, with a 10-minute tool timeout:
 ```bash
-EMIT payload --module M --answers A [--pages 4-11] [--exclude ITEM ...] [--anchors F]
-EMIT scripts --module M [--pages 4-11]
+python3 "$SKILL_DIR/scripts/fill.py" --module M --answers A [--pages 4-11] [--exclude ITEM ...]
 ```
-`payload` writes `RUN/fill-js/plan.json`, the plan for `check-url` and the guard. Exit 3 is a refusal: fix the printed cause.
-- Labels or categories: read [placement.md](references/placement.md) before `payload`.
-- Upload panels stay TODO here: read [micrographs.md](references/micrographs.md).
-- To replace text this suite wrote: `EMIT payload ... --replace --against <earlier fill-payload.json>`, then `EMIT scripts --module M --payload RUN/fill-js/replace-payload.json`.
+It fills each planned page, verifies it from a fresh load and records the receipts. The user clicks Allow in Chrome once. Run no other browser tool on the run meanwhile.
 
-### 5. Per call: fill, verify, record
-1. Load the page (above) and run the fill script. `LTJS render probe_panels` reads occupancy without writing.
-2. `save_signal` `unconfirmed` or `error`: go to no other page before this call's verify.
-3. Load the page fresh, in a new tab while a save is unconfirmed, and run the call's `_verify` script. It must return `fresh_load: true`.
-4. `EMIT record --module M --fill <receipts> --verify <receipt>`.
-5. An uncalibrated origin gets one page per call. After recording the first call, run `EMIT scripts --module M --pages <the rest>`; repeat after the 2-page trial it emits.
-
-| Result | Next step |
+| Exit | Next step |
 |---|---|
-| `written`, `replaced`, `already-new` | the fresh-load verify confirms it |
-| `write-threw`, `save-error`, `write-mismatch`, `write-not-visible`, `partial` | verify, re-run the page once, verify again |
-| `changed-since-fill-skipped`, `occupancy-unknown-skipped`, `occupied-skipped` | ask before any replacement |
-| any other name, `fatal`, `ok: false` | stop; look it up in [failure-modes.md](references/failure-modes.md); never bypass the guard |
+| 0 | every planned item is confirmed by a fresh load |
+| 1 | stopped or unconfirmed: look the name up in [failure-modes.md](references/failure-modes.md), then run the same command; it skips confirmed pages. The same stop twice goes to the user |
+| 2 | the user must act: do what the `next:` lines say |
+| 3 | refused input: fix the printed cause |
+| 4 | Chrome cannot be reached from this shell: [tool-route.md](references/tool-route.md) |
 
-`guard_trips` above 0: stop everything and report.
+- A page with a commit boundary, or at or after a submitted single-attempt item, is held. Ask about each, then add `--manual-pages 7,9`.
+- `occupied-skipped` and the other skipped targets: ask before any replacement ([tool-route.md](references/tool-route.md)).
+- Labels and categories ([placement.md](references/placement.md)) and uploads ([micrographs.md](references/micrographs.md)) keep their own steps.
 
-### 6. Check Answer, only when `fill.check_answer.enabled` is true
-Run after ordinary fills verify and before any RAT entry. Read [write-paths.md](references/write-paths.md#check-answer) first. Only rendered `_check-` scripts press.
+### 4. Check Answer, only when `fill.check_answer.enabled` is true
+Run after ordinary fills verify and before any RAT entry. Read [write-paths.md](references/write-paths.md#check-answer) and [tool-route.md](references/tool-route.md) first. Only rendered `_check-` scripts press.
 
-### 7. Lt's model answer
-To settle an uncertain placement, unless `model_answer.read` is false: run `LTJS render model_answer --arg keys=<k1,k2>`, then `EMIT save-model-answer --module M --from <result.json>`. A cited draft that Lt contradicts stays on the page; record `lt_conflict` ([placement.md](references/placement.md)).
+### 5. Lt's model answer
+To settle an uncertain placement, unless `model_answer.read` is false: run `LTJS render model_answer --arg keys=<k1,k2>` by the tool route, then `EMIT save-model-answer --module M --from <result.json>`. A cited draft that Lt contradicts stays on the page; record `lt_conflict` ([placement.md](references/placement.md)).
 
-### 8. Report
-Put `approval_mode` and what only you saw in `RUN/fill-notes.json` ([fill-notes.md](references/fill-notes.md): keys, waivers, refusals, `repin`), then:
+### 6. Report
+Put `approval_mode` and what only you saw in `RUN/fill-notes.json` ([fill-notes.md](references/fill-notes.md): keys, waivers, refusals, `repin`). `manual` means that the user approved each filled page. Then:
 ```bash
 python3 "$SKILL_DIR/scripts/make_fill_report.py" --module M --answers A [--check-notes]
 ```
 Never hand-write the report. Never edit A to pass it; if A changed but no written draft did, run `EMIT repin --module M --answers A`.
 
-### 9. Hand back
+### 7. Hand back
 State the doors and stop page, items confirmed by a fresh load, items held and why, occupied targets and the decision on each, TODOs with location, save signals, and where the run ended. Name single-attempt items "yours to check and submit". End with where the user reviews and submits.
 
 ## Hard stops
