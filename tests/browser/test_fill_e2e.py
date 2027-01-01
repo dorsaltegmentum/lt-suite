@@ -46,7 +46,7 @@ class Model {
 }
 const pages = DATA.map((p, i) => ({title: obs(p.title), current: obs(i + 1 === now), allPanels: obs(p.panels.map(q => ({
   attributes: {panelKey: q.key, pluginKey: 'text-question',
-               panelState: {uuids: q.uuid, isReadOnly: false, content: {question: 'Q'}, input: new Model(q.uuid, q.answer)}}})))}));
+               panelState: {uuids: q.uuid, isReadOnly: false, content: {question: 'Q', singleAttempt: false}, input: new Model(q.uuid, q.answer)}}})))}));
 const commit = () => fetch('/commit', {method: 'POST'});
 const ltRoot = {lessonFlowPages: obs(pages), commitClicked: commit, setCheckpointCommitState: commit,
   removeCommittedCheckpoints: commit, removePagesAfterUncommittedCheckpoints: commit};
