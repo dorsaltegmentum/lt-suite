@@ -77,7 +77,7 @@ python3 "$SKILL_DIR/scripts/make_fill_report.py" --module M --answers A
 Never hand-write the report. Never edit A to pass it; if A changed but no written draft did (a late approval), run `EMIT repin --module M --answers A`.
 
 ### 7. Hand back
-State the doors and stop page, items confirmed by a fresh load, items held and why, occupied targets and the decision on each, TODOs with location, save signals, and where the run ended. Name single-attempt items "yours to check and submit". End with where the user reviews and submits.
+State the doors and stop page, items confirmed by a fresh load, items held and why, occupied targets and the decision on each, TODOs with location, save signals, and where the run ended. Name single-attempt items "yours to check and submit". End with where the user reviews and submits, after a reload of the Lt tab: until then the guard blocks Submit in it.
 
 ## Hard stops
 - Never open the completion route or report page, even to look. Leave a control of unknown effect alone.

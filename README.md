@@ -25,7 +25,7 @@ Synthetic example. A mechanism diagram built from the toy case in `skills/mechan
 | `lt-module-answer` | Draft `answers.json` with source tags for factual claims |
 | `lt-module-fill` | Enter reviewed drafts, verify saves and produce a fill report |
 | `lt-module-export` | Markdown and PDF exports, with optional notes and study handoffs |
-| `mechanistic-diagram` | Editable draw.io diagrams, SVG, PDF, PNG and interactive HTML |
+| `mechanistic-diagram` | One text file to SVG, a one-page A4 PDF and PNG; draw.io and interactive HTML by its full route |
 
 Start with setup, then capture, draft, review, fill, review and export.
 The diagram skill also works on supplied material without a live Lt module.

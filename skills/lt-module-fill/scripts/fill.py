@@ -489,6 +489,14 @@ def plan_lines(mod, ans, pl, cmd) -> tuple[list[str], int]:
     return lines, 0
 
 
+def parsed(ap, argv):
+    """The arguments. argparse ends a wrong option with 2, which here means that the user must act."""
+    try:
+        return ap.parse_args(argv)
+    except SystemExit as e:
+        sys.exit(3 if e.code else 0)
+
+
 def plan_main(argv) -> int:
     """fill.py plan: read the files, classify in memory, print the plan."""
     ap = argparse.ArgumentParser(prog="fill.py plan", description="Print what a fill would write, hold and ask.",
@@ -497,7 +505,7 @@ def plan_main(argv) -> int:
     ap.add_argument("--answers", required=True)
     ap.add_argument("--approvals", help="approvals.json (default <data>/runs/<module_id>/approvals.json)")
     emit_fill._common(ap)
-    args = ap.parse_args(argv)
+    args = parsed(ap, argv)
 
     def cmd(script, sub, *words):
         given = [(n, getattr(args, n.replace("-", "_"))) for n in ("approvals", "config", "data-dir")
@@ -599,7 +607,7 @@ def main(argv=None) -> int:
     ap.add_argument("--approvals", help="approvals.json (default <data>/runs/<module_id>/approvals.json)")
     emit_fill._common(ap)
     planning = argv[:1] == ["plan"]
-    args = None if planning else ap.parse_args(argv)
+    args = None if planning else parsed(ap, argv)
     for name in () if planning else ("module", "answers", "approvals"):
         if getattr(args, name):
             setattr(args, name, str(Path(getattr(args, name)).resolve()))

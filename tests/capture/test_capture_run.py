@@ -494,6 +494,16 @@ def test_after_a_fill_the_page_answers_are_not_saved_as_the_reference(world, rec
     assert not list(world.data.rglob("reference-*"))
 
 
+@pytest.mark.requires_bin("node")
+def test_images_that_the_saved_module_does_not_list_are_reported(world):
+    def images(r):
+        r["receipt"]["summary"] = {"imgs_without_a_key_not_fetched": 3, "unknown_keys": ["31"]}
+    world.images = images
+    code, out, _ = world.run()
+    assert code == 0 and "time ran out before 3 image(s) that the module does not list" in out
+    assert "the page does not show image keys 31" in out
+
+
 def test_a_wrong_option_is_an_input_error(world):
     assert [world.run("--bogus")[0], world.run("--module-only=1")[0], world.run("--help")[0]] == [3, 3, 0]
 

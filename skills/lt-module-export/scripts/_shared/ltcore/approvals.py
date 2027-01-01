@@ -56,8 +56,7 @@ KINDS = ("single-attempt", "waiver")
 WAIVER_RAILS = ("approval-manual-at-boundary", "write-past-first-door", "passed-single-approval")
 _TS_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$")
 _DIGEST_RE = re.compile(r"^[0-9a-f]{64}$")
-NO_FILE = ("cannot be checked: no --approvals file was given and there is no approvals.json beside "
-           "the document")
+NO_FILE = "cannot be checked: no approvals.json was named or stands beside the document"
 # Opening words that refuse. "Yes, but do not submit" opens with a yes and is recorded, and so
 # is "No problem, go ahead".
 _REFUSAL_RE = re.compile(

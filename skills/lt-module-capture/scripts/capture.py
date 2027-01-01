@@ -287,6 +287,12 @@ def fetch_images(visit, plan: dict, inbox: Inbox, receipts: list[dict]) -> list[
             receipts.append(receipt)
             problems += [f"page {idx} {token(i.get('file') or i.get('key'))}: {quote(i['error'], 80)}"
                          for i in receipt["images"] if i.get("key") and i.get("error")]
+            told = receipt.get("summary") if isinstance(receipt.get("summary"), dict) else {}
+            if type(told.get("imgs_without_a_key_not_fetched")) is int:
+                problems.append(f"page {idx}: time ran out before {told['imgs_without_a_key_not_fetched']} image(s) "
+                                "that the module does not list")
+            if told.get("unknown_keys") and list_of(told["unknown_keys"], str):
+                problems.append(f"page {idx}: the page does not show image keys {listed(told['unknown_keys'])}")
             for f in r["files"]:
                 if not f["name"].startswith(f"lt-{plan['module_id']}-"):
                     raise Halt(FAILED, f"page {idx} returned an image of another run, so the remaining images were not read")

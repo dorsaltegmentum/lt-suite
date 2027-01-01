@@ -568,7 +568,8 @@ def build(mod, ans, raw_receipts, notes, answers_path, receipts_path, *, save_wa
                             changed = emit_fill.repin_changed(
                                 mod, ans, payload, module_path=module_path, answers_path=answers_path,
                                 cfg=cfg, data_dir=data_dir, anchors=repin.get("anchors"),
-                                approvals=repin.get("approvals"))
+                                approvals=repin.get("approvals"),
+                                only=emit_fill.confirmed_by([r for rows in receipts.values() for r in rows], digest))
                         except emit_fill.Refusal as e:
                             reason = f"answers-repin.json for {ppath} cannot be checked: {e}"
                             raise ValueError from None

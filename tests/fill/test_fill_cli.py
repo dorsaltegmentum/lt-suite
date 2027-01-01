@@ -614,6 +614,22 @@ def test_repin_compares_only_the_jobs_a_fill_confirmed(rig):
     assert r.returncode == 3 and "p2-20" in r.stderr and "p3-30" not in r.stderr
 
 
+def test_the_report_holds_after_a_repin_with_a_page_that_was_not_filled(rig):
+    rig.setup(text_pages(3))
+    assert rig.run("--pages", "1-2")[0] == 0
+    edit_draft(rig, "p3-30")
+    r = rig.kit.emit("repin", "--module", "module.json", "--answers", "answers.json")
+    assert r.returncode == 0 and "2 job(s)" in r.stdout, r.stdout + r.stderr
+    r = rig.kit.run("make_fill_report.py", "--module", "module.json", "--answers", "answers.json", "--check-notes")
+    assert "does not hold" not in r.stdout + r.stderr, r.stdout + r.stderr
+
+
+@pytest.mark.parametrize("argv, code", [(["--bogus"], 3), (["plan", "--bogus"], 3), (["--help"], 0)])
+def test_a_wrong_option_is_refused_input(rig, argv, code):
+    """argparse ends with 2, which here means that the user must act."""
+    assert rig.kit.run("fill.py", *argv).returncode == code
+
+
 def test_a_second_command_on_the_same_run_is_turned_away(rig):
     rig.setup(text_pages(2))
     fill, second = rig.tab.fill, []
