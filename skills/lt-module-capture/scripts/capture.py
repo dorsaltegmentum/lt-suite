@@ -62,9 +62,8 @@ def quote(text: object, limit: int = 40) -> str:
     return json.dumps(s if len(s) <= limit else s[:limit - 1] + "…", ensure_ascii=False)
 
 
-def listed(values, limit: int = 20) -> str:
-    v = [str(x) for x in values]
-    return ", ".join(v[:limit]) + (f" and {len(v) - limit} more in the file" if len(v) > limit else "")
+def listed(values) -> str:
+    return ", ".join(map(str, values))
 
 
 def recount(module: dict) -> dict:

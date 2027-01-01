@@ -362,3 +362,14 @@ def test_the_renderer_never_hands_answers_to_a_browser_tool(tmp_path, capsys):
         code = ltjs.main(["render", str(page), "--form", "function", "--no-stub", "--out-dir", str(tmp_path), *flag])
         assert code == 1 and "capture.py" in capsys.readouterr().err
     assert list(tmp_path.glob("*.js")) == []
+
+
+@pytest.mark.requires_bin("node")
+def test_long_lists_are_printed_in_full(world):
+    spec = view_model(25)
+    for p in spec["pages"]:
+        p["allPanels"][1]["panelState"]["content"]["singleAttempt"] = True
+    world.spec.write_text(json.dumps(spec), encoding="utf-8", newline="\n")
+    world.image = b"x"
+    out = world.run()[1]
+    assert "p24-" in out and "p25-" in out and "page 25 key 125" in out
