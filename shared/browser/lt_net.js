@@ -550,7 +550,7 @@
     for (const { e, gen } of rec.keys) {
       if (st.entries.get(e.key) !== e) continue;
       const outcome = requestOutcome(rec, e);
-      /* A success from before the latest write proves nothing about it; a failure still counts. */
+      /* A success from before the latest write proves nothing about it; a failure or a 202 still counts. */
       if (e.seq !== gen && outcome === 'ok') continue;
       e.net.push({ outcome, path: rec.url.pathname, t1: rec.t1, method: rec.method, tpl: rec.tpl, seq: rec.seq,
         typed: rec.adapter === 'run-data' });
