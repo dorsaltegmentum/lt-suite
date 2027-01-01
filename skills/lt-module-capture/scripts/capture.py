@@ -93,10 +93,20 @@ def recount(module: dict) -> dict:
     }
 
 
-def missing_images(page: dict) -> list[str]:
+def on_disk(m: dict, folder: Path) -> bool:
+    return bool(m.get("local_path")) and (folder / m["local_path"]).is_file()
+
+
+def missing_images(page: dict, folder: Path) -> list[str]:
     groups = [page, *page["items"], *page.get("content", [])]
-    media = [m for g in groups for m in g.get("media") or [] if m.get("key") and not m.get("local_path")]
+    media = [m for g in groups for m in g.get("media") or [] if m.get("key") and not on_disk(m, folder)]
     return list(dict.fromkeys(("u" if m.get("role") == "student-upload" else "") + str(m["key"]) for m in media))
+
+
+def unsaved_picture(panel: dict, folder: Path) -> bool:
+    """Whether the text of an item or panel marks more pictures than it has saved author images."""
+    saved = sum(m.get("role") != "student-upload" and on_disk(m, folder) for m in panel.get("media") or [])
+    return json.dumps(panel).count("[picture]") > saved
 
 
 def doors(module: dict) -> str:
@@ -137,20 +147,27 @@ def report(module: dict, path: Path) -> str:
         f"answered: {counts['answered']}",
         f"one-way doors: {doors(module)}",
     ]
+    def named(test) -> list[str]:
+        return [token(i["item_id"]) for i in items if test(i)] + [
+            token(f"p{p['page_index']}-{c['panel_key']}") for p, c in content if test(c)]
     facts = {
         "unmapped, left to the user": [f"{token(i['item_id'])} ({token(i['plugin_key'])})" for i in items
                                      if i["type"] == "unmapped"],
         "possible readiness-test pages, by number; the page's own text decides": [str(p["page_index"]) for p in pages if p.get("rat_candidate")],
         "no image ratio until an upload": [token(i["item_id"]) for i in items if i.get("target_geometry")
                                            and i["target_geometry"].get("presented_ratio") is None],
-        "missing images": [f"page {p['page_index']} key {token(k)}" for p in pages for k in missing_images(p)],
+        "missing images": [f"page {p['page_index']} key {token(k)}" for p in pages
+                           for k in missing_images(p, path.parent)],
+        "pictures without a file, visible only in Lt": named(lambda x: unsaved_picture(x, path.parent)),
         "content without a reader": [token(f"{c['plugin_key']}:{c['panel_key']}") for _, c in content
                                      if c["kind"] == "other" and c.get("capture_note")],
         "tables by author grid": [f"{n} {s}" for s, n in grids.items()],
         "hotspot panels": [token(f"p{p['page_index']}-{c['panel_key']}") for p, c in content if c["kind"] == "hotspot"],
         "notebook items, never written": [token(i["item_id"]) for i in items if i["plugin_key"] == "notebook"],
-        "text that addresses an agent, show it to the user": [token(i["item_id"]) for i in items if i.get("suspect_text")]
-        + [token(f"p{p['page_index']}-{c['panel_key']}") for p, c in content if c.get("suspect_text")],
+        "text that addresses an agent, show it to the user": [
+            *(["lesson title"] if module["lesson"].get("suspect_text") else []),
+            *(f"page {p['page_index']} title" for p in pages if p.get("suspect_text")),
+            *named(lambda x: x.get("suspect_text"))],
     }
     lines += [f"{name}: {', '.join(v)}" for name, v in facts.items() if v]
     lines.append("none: " + "; ".join(n.split(",")[0] for n, v in facts.items() if not v))

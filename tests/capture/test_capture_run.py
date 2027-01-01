@@ -156,7 +156,7 @@ def world(tmp_path, monkeypatch, capsys):
         out = capsys.readouterr()
         assert ANSWER not in out.out + out.err, "submitted answers never reach the agent"
         return code, out.out, out.err
-    w.run = run
+    w.run, w.report = run, mod.report
     return w
 
 
@@ -382,6 +382,55 @@ def test_report_names_content_pages_without_an_address(world):
     doc["pages"][1]["url"] = None
     path.write_text(json.dumps(doc), encoding="utf-8", newline="\n")
     assert "page routes: not measured for page 2; capture" in world.run("report", path)[1]
+
+
+def write(world, change) -> Path:
+    doc = json.loads((FIXTURES / "module-demo.json").read_text(encoding="utf-8"))
+    change(doc)
+    path = world.tmp / "module-x.json"
+    path.write_text(json.dumps(doc), encoding="utf-8", newline="\n")
+    return path
+
+
+def test_report_names_every_picture_that_was_not_saved(world):
+    (world.tmp / "media").mkdir()
+    (world.tmp / "media" / "figure.png").write_bytes(PNG)
+    picture = {"kind": "image", "key": "7", "local_path": "media/figure.png"}
+
+    def change(doc):
+        items = {i["item_id"]: i for p in doc["pages"] for i in p["items"]}
+        choice = next(i for i in items.values() if i["type"] == "multiple-choice")
+        for o in choice["options"]:
+            o["text"] = "[picture]"
+        text, other = [i for i in items.values() if i["type"] == "text-response"][:2]
+        text |= {"prompt_text": "Name it. [picture]", "media": [{**picture, "role": "student-upload"}]}
+        other |= {"prompt_text": "Name it. [picture]", "media": [picture]}
+        change.want = [i for i in items if i in (choice["item_id"], text["item_id"])]
+        change.saved = other["item_id"]
+        doc["pages"][0]["content"] = [{"panel_key": "5", "plugin_key": "text", "kind": "text", "text": "[picture]"}]
+    path = write(world, change)
+    line = next(x for x in world.run("report", path)[1].splitlines() if x.startswith("pictures without a file"))
+    assert line.split(": ")[1].split(", ") == [*change.want, "p1-5"]
+    assert change.saved not in line
+
+
+def test_report_looks_for_the_image_files_on_disk(world):
+    def change(doc):
+        doc["pages"][0]["content"] = [{"panel_key": "5", "plugin_key": "image", "kind": "image", "media": [
+            {"kind": "image", "key": "7", "local_path": "media/figure.png"}]}]
+    path = write(world, change)
+    assert "missing images: page 1 key 7" in world.run("report", path)[1]
+    (world.tmp / "media").mkdir()
+    (world.tmp / "media" / "figure.png").write_bytes(PNG)
+    assert "missing images:" not in world.run("report", path)[1]
+
+
+def test_report_names_titles_that_address_an_agent(world):
+    doc = json.loads((FIXTURES / "module-demo.json").read_text(encoding="utf-8"))
+    doc["lesson"]["suspect_text"] = ["agent-address"]
+    doc["pages"][1]["suspect_text"] = ["tool-reference"]
+    out = world.report(doc, world.tmp / "module-x.json")
+    assert "text that addresses an agent, show it to the user: lesson title, page 2 title" in out
 
 
 def test_report_never_quotes_a_reference(world):
