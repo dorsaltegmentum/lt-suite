@@ -70,8 +70,12 @@ class Visit:
         self.close()
         start = self.chrome.url()
         if self._at and _run_of(start) != _run_of(self._at):
-            raise Stop("tab-moved", f"the tab left the run; it shows {ltjs._shown(start)}")
+            raise Stop("tab-moved", f"ask the user to open the run in that tab again; it now shows {ltjs._shown(start)}")
         want = self._check(url, start)
+        if not self._at and _run_of(start) == _run_of(url):  # Lt's page list shows a new Checkpoint on every page
+            if self.run("guard", timeout=60).get("route") == "unplanned-checkpoint":
+                raise Stop("unplanned-checkpoint", "the run now holds a Checkpoint that the saved module does not show; "
+                                                   "capture the run again")
         if fresh_tab:
             first = self.chrome.tab
             self._tabs = (first, self.chrome.open_tab())
@@ -116,7 +120,7 @@ class Visit:
         url = self.chrome.url()
         if self._at and (_run_of(url), urlsplit(url).path.rstrip("/")) != (
                 _run_of(self._at), urlsplit(self._at).path.rstrip("/")):
-            raise Stop("tab-moved", f"the tab left the checked page; it shows {ltjs._shown(url)}")
+            raise Stop("tab-moved", f"ask the user to open the run in that tab again; it left the checked page and shows {ltjs._shown(url)}")
 
     def run(self, target: str | os.PathLike, args: Mapping[str, Any] | None = None, save_as: str | None = None,
             timeout: float = 180, **render) -> dict:

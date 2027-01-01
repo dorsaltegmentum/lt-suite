@@ -38,7 +38,9 @@
  *    change. Downloads of blob: and data: URLs pass. Policies only add up: a later script
  *    cannot relax an earlier one in the same document.
  *  - `LtGuard.run()` refuses to start a script on a forbidden route, on a painted flow page the
- *    plan forbids, or when a wrapper could not be installed, and adds `guard_trips` to the
+ *    plan forbids, outside the plan's run, when Lt's page list holds an uncommitted Checkpoint
+ *    before the stop that the plan does not know (route `unplanned-checkpoint`), or when a
+ *    wrapper could not be installed, and adds `guard_trips` to the
  *    receipt. It checks the route again after its wait, because Lt may paint meanwhile.
  *
  * Limit: these guards contain accidents in lt-suite's own scripts and in raw tool calls made
@@ -660,7 +662,17 @@
     st.navigate = 'listening';
   }
 
+  /* Flow index of a live uncommitted Checkpoint that plan p does not know, or 0. */
+  function unplannedCheckpoint(p) {
+    const root = rootOf();
+    return (root ? flowPages(root) : []).findIndex((pg, i) => isCheckpoint(pg) &&
+      U(has(pg, 'committed') ? pg.committed : A(pg).committed) !== true &&
+      (p.checkpoint_indexes || []).indexOf(i + 1) < 0 &&
+      (p.stop_before_page == null || i + 1 < p.stop_before_page)) + 1;
+  }
+
   /* ---- route refusal at script start ---- */
+  const IDENTITY = ['other-origin', 'not-a-run-page', 'wrong-instance', 'wrong-course', 'wrong-run'];
   function routeRefusal() {
     const loc = G.location || {};
     const cur = here();
@@ -679,14 +691,17 @@
     }
     for (const pol of st.policies) {
       if (pol.mode !== 'plan') continue;
+      /* Another run or site is never the plan's page, whatever Lt painted there. */
+      const at = cur ? classify(cur.href, pol) : null;
+      if (at && IDENTITY.includes(at.reason)) return at.reason;
+      if (unplannedCheckpoint(pol)) return 'unplanned-checkpoint';
       /* The flow page Lt painted decides, whatever number the URL carries. */
       if (painted) {
         const r = indexRule(painted.idx, pol);
         if (!r.allowed) return r.reason;
       }
       if (cur && m) {
-        const c = classify(cur.href, pol);
-        if (!c.allowed && (!painted || c.reason === 'report-page')) return c.reason;
+        if (!at.allowed && (!painted || at.reason === 'report-page')) return at.reason;
       }
     }
     return null;

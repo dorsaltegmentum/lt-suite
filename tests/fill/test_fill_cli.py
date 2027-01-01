@@ -459,10 +459,21 @@ def test_a_guard_trip_and_an_unlocked_single_attempt_get_no_way_around(rig):
 
 @pytest.mark.parametrize("name", ["other-origin", "complete", "checkpoint", "crosses-checkpoint", "at-or-past-stop",
                                   "crosses-stop", "never-navigated", "bad-from-url", "current-not-in-plan",
-                                  "bad-plan", "moved", "no-receipt", "refused-script", "guard-failed"])
+                                  "bad-plan", "moved", "no-receipt", "refused-script", "guard-failed", "tab-moved",
+                                  "two-sign-ins", "other-profile", "unplanned-checkpoint", "guard-missing"])
 def test_every_stop_name_of_the_visit_is_explained(name):
     text = (SCRIPTS.parent / "references" / "failure-modes.md").read_text(encoding="utf-8")
     assert f"`{name}`" in text
+
+
+@pytest.mark.parametrize("error, exit_code", [
+    (Stop("tab-moved", "ask the user to open the run"), 2), (Stop("two-sign-ins", "ask the user to close one"), 2),
+    (BrowserError("other-profile", "ask the user for a normal window"), 2), (Stop("unplanned-checkpoint", "capture again"), 1)])
+def test_a_stop_that_only_the_user_can_end_exits_2(rig, error, exit_code):
+    rig.setup(text_pages(2))
+    rig.tab.error[1] = error
+    code, out = rig.run()
+    assert code == exit_code and "STOPPED: " in out and "--exclude" not in out
 
 
 def test_undone_placements_and_uploads_come_before_the_report(rig):
@@ -609,7 +620,8 @@ def test_a_second_command_on_the_same_run_is_turned_away(rig):
 
     def meanwhile(cfg, jobs, head):
         if not second:
-            second.append(rig.kit.run("fill.py", "--module", "module.json", "--answers", "answers.json"))
+            second.append(rig.kit.run("fill.py", "--module", "module.json", "--answers", "answers.json",
+                                      "--approval-mode", "manual"))
         return fill(cfg, jobs, head)
     rig.tab.fill = meanwhile
     assert rig.run()[0] == 0
@@ -651,7 +663,7 @@ def test_sigterm_deletes_the_rendered_scripts(rig, tmp_path):
             "tab.goto = goto\n"
             "fill.chrome = types.SimpleNamespace(connect=tab.connect, BrowserError=t.BrowserError)\n"
             "fill.visit = types.SimpleNamespace(Visit=lambda *a: tab, Stop=t.Stop)\n"
-            "fill.main(['--module', 'module.json', '--answers', 'answers.json'])\n")
+            "fill.main(['--module', 'module.json', '--answers', 'answers.json', '--approval-mode', 'manual'])\n")
     r = subprocess.run([sys.executable, "-c", code, str(SCRIPTS), str(Path(__file__).parent), str(js)], cwd=rig.kit.tmp,
                        env=rig.kit.env, capture_output=True, text=True, timeout=120, encoding="utf-8")
     assert r.returncode == 143, r.stdout + r.stderr

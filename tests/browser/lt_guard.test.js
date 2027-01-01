@@ -315,6 +315,26 @@ test('lt_guard: a navigation that would pass a checkpoint page or the stop is ca
   assert.equal(G.classify(o + RUN + '/page/4', Object.assign({}, pol, { page_map: { 4: 4 } })).reason, 'checkpoint');
 });
 
+test('lt_guard: a live uncommitted checkpoint the plan does not know refuses every script', async () => {
+  const live = committed => [1, 2, 3, 4].map(i => Object.assign(H.page({ current: i === 1, checkpoint: i === 3 }),
+    i === 3 ? { committed: H.obs(committed) } : {}));
+  const route = async (pages, extra) => {
+    const { G } = setup({ pages, path: RUN + '/page/1' });
+    return (await run(G, Object.assign({}, POLICY, extra))).route;
+  };
+  assert.equal(await route(live(false)), 'unplanned-checkpoint');
+  assert.equal(await route(live(false), { checkpoint_indexes: [3] }), undefined, 'the plan knows it');
+  assert.equal(await route(live(false), { stop_before_page: 3 }), undefined, 'the plan stops before it');
+  assert.equal(await route(live(true)), undefined, 'already committed');
+});
+
+test('lt_guard: a painted page of another run or site is refused under a plan', async () => {
+  const other = setup({ path: RUN.replace('101', '102') + '/page/1' });
+  assert.equal((await run(other.G, POLICY)).route, 'wrong-run');
+  const site = setup({ origin: 'https://other.example.invalid', path: '/mail' });
+  assert.equal((await run(site.G, POLICY)).route, 'other-origin');
+});
+
 test('lt_guard: an unmapped current page in the run forbids navigation; a page outside the run does not', async () => {
   const lost = setup({ rootReady: false, path: RUN + '/page/8' });
   await run(lost.G, POLICY);

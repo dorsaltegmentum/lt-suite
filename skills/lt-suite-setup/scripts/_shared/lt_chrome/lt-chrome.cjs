@@ -357,6 +357,18 @@ function writeStatus(plan, tags) {
     fs.writeFileSync(path.join(dir, 'last-start-' + via + '.json'), JSON.stringify(record));
   } catch (_) { /* A read-only host can still run the MCP server. */ }
 }
+// True when another account (root aside) accepted this loopback connection. Only Linux says so, in /proc/net.
+function stranger(sock) {
+  const port = function(at) { return parseInt(at.split(':')[1], 16); };
+  return ['tcp', 'tcp6'].some(function(table) {
+    let rows;
+    try { rows = fs.readFileSync('/proc/net/' + table, 'utf8').trim().split('\n').slice(1); } catch (_) { return false; }
+    return rows.some(function(row) {
+      const f = row.trim().split(/\s+/);
+      return f[3] === '01' && port(f[1]) === sock.remotePort && port(f[2]) === sock.localPort && [process.getuid(), 0].indexOf(Number(f[7])) < 0;
+    });
+  });
+}
 // A DevTools connection over a WebSocket on node:net (Node 20 has no stable WebSocket).
 // Only the port and path come from the browser; the host is always the loopback address given here.
 function cdpConnect(host, port, wsPath, onEvent, onClose) {
@@ -410,6 +422,7 @@ function cdpConnect(host, port, wsPath, onEvent, onClose) {
       const accept = crypto.createHash('sha1').update(key + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64');
       const got = /^sec-websocket-accept:[ \t]*(\S+)/im.exec(head);
       if (!/^HTTP\/1\.1 101 /.test(head) || !got || got[1] !== accept) { end('the browser refused the DevTools connection (' + head.split('\r\n')[0].slice(0, 80) + ')'); return buf; }
+      if (stranger(sock)) { end('another account answers on ' + hostPort(host, port) + ', so nothing was sent to it; start your browser again, then retry'); return buf; }
       open = true; clearTimeout(timer);
       resolve({send: send, ended: function() { return ended; }, close: function() { end('closed'); }});
       return buf.subarray(at + 4);

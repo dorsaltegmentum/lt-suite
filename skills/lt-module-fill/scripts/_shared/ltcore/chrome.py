@@ -6,7 +6,9 @@
 connect() finds the browser as shared/lt_chrome/lt-chrome.cjs does, from the same config keys:
 browser.devtools_url (with browser.devtools_socket) or the DevToolsActivePort file in the
 profile folder of browser.chromium. It talks to loopback addresses only. One connection is one
-WebSocket, and Chrome asks the user once to allow it.
+WebSocket, and Chrome asks the user once to allow it. Chromium leaves DevToolsActivePort behind
+when it quits, and then any account on the machine can take the port. On Linux connect() refuses a
+port that another account answers; macOS and Windows do not show that here, so it is not checked.
 
 Every command goes through Chrome._post(), which sends only the methods in METHODS. That list
 has no click, key, network, storage or cookie method (safety rule 7). Scripts run with a user
@@ -51,7 +53,7 @@ REMOTE = "chrome://inspect/#remote-debugging"
 
 class BrowserError(Exception):
     """One line for the user; ``code`` is one of no-browser, not-allowed, closed, timeout, dialog,
-    save-pending, navigation, script-error, refused-method."""
+    save-pending, navigation, script-error, other-profile, refused-method."""
 
     def __init__(self, code: str, message: str):
         # The text can quote the page, so control characters never reach the terminal.
@@ -105,19 +107,33 @@ def _check_adapter(cfg) -> None:
                                              "lt-suite.toml cannot switch this command to Chrome")
 
 
+def _hang_up(sock: socket.socket) -> None:
+    try:
+        sock.shutdown(socket.SHUT_RDWR)
+    except OSError:
+        pass
+
+
 def _answers(opener: Callable[[float], socket.socket], host: str, timeout: float) -> str | None:
     """The WebSocket path from GET /json/version, or None. No HTTP proxy setting applies."""
     import http.client
+    import threading
     conn = http.client.HTTPConnection("127.0.0.1", timeout=timeout)
+    limit = None
     try:
-        conn.sock = opener(timeout)
+        sock = conn.sock = opener(timeout)
+        # The socket's own timeout starts again with every byte; this one ends the whole exchange.
+        limit = threading.Timer(timeout, _hang_up, (sock,))
+        limit.start()
         conn.request("GET", "/json/version", headers={"Host": host})
         reply = conn.getresponse()
         doc = json.loads(reply.read(65536)) if reply.status == 200 else {}
         path = urlsplit(doc.get("webSocketDebuggerUrl", "")).path
-    except (OSError, ValueError, AttributeError, TypeError, http.client.HTTPException):
+    except (OSError, ValueError, AttributeError, TypeError, RecursionError, http.client.HTTPException):
         return None
     finally:
+        if limit:
+            limit.cancel()
         conn.close()
     return path if WS_PATH.fullmatch(path) else None
 
@@ -245,7 +261,7 @@ class _WebSocket:
         del self.buf[:at + 4]
         got = re.search(r"^sec-websocket-accept:[ \t]*(\S+)", head, re.I | re.M)
         if not head.startswith("HTTP/1.1 101 ") or not got or got[1] != accept:
-            raise BrowserError("not-allowed", f"the browser refused the DevTools connection ({head.splitlines()[0][:80]}); "
+            raise BrowserError("not-allowed", f"the browser refused the DevTools connection ({head[:80]}); "
                                               f"allow remote debugging at {REMOTE}, then retry")
 
     def _fill(self, end: float) -> None:
@@ -294,7 +310,7 @@ class _WebSocket:
                     whole, self.parts, self.size = b"".join(self.parts), [], 0
                     try:
                         msg = json.loads(whole.decode("utf-8"))
-                    except ValueError:
+                    except (ValueError, RecursionError):
                         msg = None
                     if not isinstance(msg, dict):
                         raise _closed("the browser sent an unreadable DevTools message")
@@ -325,6 +341,26 @@ class _WebSocket:
 
 # --------------------------------------------------------------------------- the browser
 
+def _stranger(sock: socket.socket) -> int | None:
+    """The uid of another account at the far end of a loopback TCP connection; None when it is this
+    account or root, or when the system does not say. Only Linux says: the accepted socket of the
+    peer stands in /proc/net with the uid of the process that accepted it."""
+    if sock.family == getattr(socket, "AF_UNIX", None):
+        return None  # _socket_unsafe() has checked the owner
+    here, there = sock.getsockname()[1], sock.getpeername()[1]
+    for table in ("tcp", "tcp6"):
+        try:
+            rows = Path("/proc/net", table).read_text(encoding="utf-8").splitlines()[1:]
+        except OSError:
+            continue
+        for row in rows:
+            local, remote, state, uid = (row.split()[i] for i in (1, 2, 3, 7))
+            if (state == "01" and int(local.rpartition(":")[2], 16) == there
+                    and int(remote.rpartition(":")[2], 16) == here and int(uid) not in (os.getuid(), 0)):
+                return int(uid)
+    return None
+
+
 def connect(cfg, timeout: float = 90) -> "Chrome":
     """Connect to the configured browser. Waits up to ``timeout`` s for the user's Allow click."""
     _check_adapter(cfg)
@@ -335,7 +371,12 @@ def connect(cfg, timeout: float = 90) -> "Chrome":
         raise BrowserError("no-browser", f"cannot reach the browser on {host} ({exc.strerror or 'no answer'}); "
                                          f"start it and turn on remote debugging at {REMOTE}") from None
     try:
-        return Chrome(_WebSocket(sock, host, path, timeout))
+        ws = _WebSocket(sock, host, path, timeout)
+        uid = _stranger(sock)
+        if uid is not None:
+            raise BrowserError("not-allowed", f"another account (uid {uid}) answers on {host}, so nothing was sent to "
+                                              "it; start your browser again, then retry")
+        return Chrome(ws)
     except OSError:
         sock.close()
         raise _closed() from None
@@ -352,6 +393,7 @@ class Chrome:
         self._sessions: dict[str, str] = {}   # tab id -> DevTools session
         self._dialogs: dict[str, str] = {}    # session -> type of the dialog open in it
         self._opened: set[str] = set()
+        self._crashed: dict[str, str] = {}    # session -> tab id, until the user reloads the tab
         self._nav: dict[str, Any] | None = None
         self._dead: BrowserError | None = None
         self.tab: str | None = None
@@ -391,15 +433,28 @@ class Chrome:
         """Read one message; note what it says about tabs, dialogs and the navigation under way."""
         try:
             msg = self._ws.receive(end)
+            self._note(msg)
         except BrowserError as exc:
             self._dead = exc
             raise
+        except (KeyError, TypeError, AttributeError):
+            self._dead = _closed("the browser sent an unreadable DevTools message")
+            raise self._dead from None
+        return msg
+
+    def _note(self, msg: dict) -> None:
+        if not isinstance(msg.get("result", {}), dict) or not isinstance(msg.get("error", {}), dict):
+            raise TypeError
         method, p, session = msg.get("method"), msg.get("params") or {}, msg.get("sessionId")
         nav = self._nav if self._nav and self._nav["session"] == session else None
         if method in ("Target.detachedFromTarget", "Inspector.targetCrashed"):
             gone = p.get("sessionId", session)
+            if method == "Inspector.targetCrashed":
+                self._crashed.update({s: t for t, s in self._sessions.items() if s == gone})
             self._dialogs.pop(gone, None)
             self._sessions = {t: s for t, s in self._sessions.items() if s != gone}
+        elif method == "Inspector.targetReloadedAfterCrash":
+            self._crashed.pop(session, None)
         elif method == "Page.javascriptDialogOpening":
             if nav and p["type"] == "beforeunload":
                 nav["blocked"] = True
@@ -413,7 +468,6 @@ class Chrome:
             nav["seen"].add(nav["at"])
         elif nav and method == "Page.lifecycleEvent" and p["name"] == "load":
             nav["loaded"].add(p["loaderId"])
-        return msg
 
     def _ask(self, method: str, params: dict | None = None, session: str | None = None,
              timeout: float = CALL_S) -> dict:
@@ -452,6 +506,11 @@ class Chrome:
         return [{"id": t["targetId"], "url": t["url"], "title": t["title"]} for t in found
                 if t["type"] == "page" and not t["url"].startswith(("devtools:", "chrome-extension:"))]
 
+    def context(self, tab_id: str | None) -> str:
+        """The browser context of a tab: a profile, or an Incognito window, with its own sign-in."""
+        found = self._ask("Target.getTargets").get("targetInfos", [])
+        return next((t.get("browserContextId", "") for t in found if t["targetId"] == tab_id), "")
+
     def use(self, tab_id: str) -> None:
         """Make ``tab_id`` the current tab."""
         if tab_id not in self._sessions:
@@ -474,10 +533,22 @@ class Chrome:
         self.tab = tab_id
 
     def open_tab(self) -> str:
-        """A new background tab on about:blank. It becomes the current tab."""
-        tab = self._ask("Target.createTarget", {"url": "about:blank", "background": True})["targetId"]
+        """A new background tab on about:blank, with the sign-in of the current tab. It becomes the
+        current tab."""
+        blank, home = {"url": "about:blank", "background": True}, self.context(self.tab)
+        try:
+            tab = self._ask("Target.createTarget", {**blank, "browserContextId": home} if home else blank)["targetId"]
+        except _Refused:  # Chrome may take only the ids of contexts that DevTools made
+            tab = self._ask("Target.createTarget", blank)["targetId"]
+        try:
+            if home and self.context(tab) != home:
+                raise BrowserError("other-profile", "a new tab does not open in the profile or window of the Lt tab; "
+                                                    "ask the user to open the run in a normal window, then retry")
+            self.use(tab)
+        except BaseException:  # the tab is blank, so closing it loses nothing
+            self._post("Target.closeTarget", {"targetId": tab})
+            raise
         self._opened.add(tab)
-        self.use(tab)
         return tab
 
     def close_tab(self, tab_id: str) -> None:
@@ -485,8 +556,15 @@ class Chrome:
         if tab_id not in self._opened:
             raise BrowserError("refused-method", "only a tab that this command opened may be closed")
         before = self.tab
-        self.use(tab_id)
-        self._go("about:blank", CALL_S)  # closeTarget skips beforeunload; a navigation does not
+        try:
+            self.tabs()  # reads what the browser said since the last command, a crash or a reload
+            if tab_id not in self._crashed.values():
+                self.use(tab_id)
+                self._go("about:blank", CALL_S)  # closeTarget skips beforeunload; a navigation does not
+        except BrowserError:
+            if tab_id not in self._crashed.values():  # a crashed page holds no work
+                self.tab = before
+                raise
         end = time.monotonic() + CALL_S
         self._ask("Target.closeTarget", {"targetId": tab_id})
         while tab_id in self._sessions:  # the answer comes before the tab has gone
@@ -537,12 +615,15 @@ class Chrome:
                 "expression": "(\n" + source.rstrip().removesuffix(";") + "\n)()",
                 "userGesture": True, "awaitPromise": True, "returnByValue": True}, self._session(), timeout)
         except _Refused as exc:
-            raise BrowserError("navigation", f"the page left while the script ran ({exc})") from None
+            if re.search(r"navigat|context", str(exc), re.I):
+                raise BrowserError("navigation", f"the page left while the script ran ({exc})") from None
+            raise BrowserError("script-error", f"the browser could not return the script's value ({exc})") from None
         failed, result = reply.get("exceptionDetails"), reply.get("result", {})
         if failed:
             e = failed.get("exception", {})
             text = e.get("description") or str(e.get("value", failed.get("text", "")))
-            raise BrowserError("script-error", "the script failed: " + text.split("\n    at ")[0][:300])
+            said = json.dumps(text.split("\n    at ")[0][:120], ensure_ascii=False)
+            raise BrowserError("script-error", f"the script failed; the page said (data): {said}")
         if "unserializableValue" in result:
             raise BrowserError("script-error", "the script returned a value that is not JSON")
         return result.get("value")

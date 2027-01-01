@@ -30,7 +30,7 @@
   {
    "path": "scripts/_shared/browser/lt_guard.js",
    "source": "shared/browser/lt_guard.js",
-   "sha256": "df11440b789c86164b84f2a580e806fcfb82c69a91b399fa94f84f8016ba8b51"
+   "sha256": "54d1c82d126fe7cf3909557830d7985af2d927549336ccf415705e412184b053"
   },
   {
    "path": "scripts/_shared/browser/lt_net.js",
@@ -65,7 +65,7 @@
   {
    "path": "scripts/_shared/ltcore/chrome.py",
    "source": "shared/ltcore/chrome.py",
-   "sha256": "d241daf6548a62d03710ed113b52728f652e019208f89bf2152363c4cad680e5"
+   "sha256": "77f85c6344070c698c16aac498520f8185acdd50d474f74df249e4edbc28c3bc"
   },
   {
    "path": "scripts/_shared/ltcore/config.py",
@@ -135,7 +135,7 @@
   {
    "path": "scripts/_shared/ltcore/visit.py",
    "source": "shared/ltcore/visit.py",
-   "sha256": "f4b59aef38723394fc68edd3b3783ae6a628fdef29678a3c414f9c72fc296ff1"
+   "sha256": "ce38b944ec482584919223a8741363007a961497eeb2129e6a520951c7795a37"
   },
   {
    "path": "scripts/_shared/schemas/answers.schema.json",

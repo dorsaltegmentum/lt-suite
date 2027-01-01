@@ -48,7 +48,8 @@ import stamp_capture  # noqa: E402
 USABLE, FAILED, USER, INPUT, NO_CHROME = range(5)
 # Codes of BrowserError and Stop that need a click, a sign-in or a decision from the user. The plan
 # holds run pages only, so the last two mean that Lt sent the tab elsewhere, as a sign-in page does.
-USER_CODES = {"not-allowed", "timeout", "dialog", "save-pending", "other-origin", "not-a-run-page"}
+USER_CODES = {"not-allowed", "timeout", "dialog", "save-pending", "tab-moved", "two-sign-ins", "other-profile",
+              "other-origin", "not-a-run-page"}
 
 
 class Halt(Exception):
@@ -287,14 +288,14 @@ def fetch_images(visit, plan: dict, inbox: Inbox, receipts: list[dict]) -> list[
             problems += [f"page {idx} {token(i.get('file') or i.get('key'))}: {quote(i['error'], 80)}"
                          for i in receipt["images"] if i.get("key") and i.get("error")]
             for f in r["files"]:
-                code, why = 400, "refused: the image belongs to another module"
-                if f["name"].startswith(f"lt-{plan['module_id']}-"):
-                    try:
-                        raw = base64.b64decode(f["b64"])
-                    except ValueError:
-                        why = "refused: not base64"
-                    else:
-                        code, why = inbox.accept("media/" + f["name"], raw, str(f.get("type")))
+                if not f["name"].startswith(f"lt-{plan['module_id']}-"):
+                    raise Halt(FAILED, f"page {idx} returned an image of another run, so the remaining images were not read")
+                try:
+                    raw = base64.b64decode(f["b64"])
+                except ValueError:
+                    code, why = 400, "refused: not base64"
+                else:
+                    code, why = inbox.accept("media/" + f["name"], raw, str(f.get("type")))
                 if code != 200:
                     problems.append(f"page {idx} {token(f['name'])}: {why}")
             left = receipt["pending_keys"]

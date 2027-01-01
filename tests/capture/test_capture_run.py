@@ -270,10 +270,10 @@ def test_files_of_another_run_are_not_saved(world):
 
 
 @pytest.mark.requires_bin("node")
-def test_an_image_named_for_another_module_is_refused(world):
+def test_an_image_of_another_run_stops_the_command(world):
     world.image_of = "c1-r8"
-    code, out, _ = world.run()
-    assert code == 0 and "the image belongs to another module" in out
+    code, _, err = world.run()
+    assert code == 1 and "an image of another run" in err
     assert not list(world.data.rglob("*.png"))
 
 

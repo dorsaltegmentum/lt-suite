@@ -570,11 +570,13 @@ def drive(run: Run) -> int:
         except chrome.BrowserError as e:
             if e.code == "dialog":
                 return run.finish(f"{e}. Ask the user to close the dialog, then run the same command.", 2)
+            if e.code == "other-profile":
+                return run.finish(str(e), 2)
             if e.code == "save-pending":   # only the user may drop or keep what that tab holds
                 return run.finish(f"{e} Ask the user to check and reload that tab, then run the same command.", 2)
             return run.finish(str(e))
         except visit.Stop as e:
-            return run.finish(str(e), 1)
+            return run.finish(str(e), 2 if e.code in ("tab-moved", "two-sign-ins") else 1)
         except (Halt, emit_fill.Refusal) as e:
             return run.finish(str(e))
         except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:

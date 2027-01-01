@@ -277,3 +277,15 @@ def test_a_page_with_its_own_ltguard_is_not_trusted(run, site):
     site.pages[f"{RUN}/page/2"] = lt_page(2) + (
         "<script>globalThis.LtGuard = {version: 2, run: async () => ({ok: true, guard_trips: 0})}</script>")
     assert stopped(run.goto, run.base + "/page/2").code == "guard-missing"
+
+
+@pytest.mark.parametrize("seen_on", [1, 2])
+def test_a_checkpoint_the_plan_does_not_know_stops_the_run(run, site, user, seen_on):
+    """Every Lt page lists the whole run, so the first page already shows the new Checkpoint."""
+    for n in (1, 2, 4):
+        if n >= seen_on:
+            site.pages[f"{RUN}/page/{n}"] = lt_page(n).replace("i === 5 ?", "i === 5 || i === 3 ?")
+    user.navigate(run.base + "/page/1")
+    stop = stopped(run.goto, run.base + "/page/2")
+    assert "unplanned-checkpoint" in str(stop)
+    assert (f"{RUN}/page/2" in site.hits) == (seen_on == 2)

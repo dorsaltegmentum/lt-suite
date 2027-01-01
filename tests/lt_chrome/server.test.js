@@ -169,6 +169,14 @@ test('lt-chrome server: a navigation that gets no answer is stopped, so it canno
   await assert.rejects(call, /Page.navigate gave no answer in 30 s/);
   while (!methods.includes('Page.stopLoading')) await new Promise((r) => setImmediate(r));
 });
+test('lt-chrome server: a port that another account answers gets no command', {skip: process.platform !== 'linux' && 'reads /proc/net/tcp'}, async (t) => {
+  const methods = [], b = await fakeBrowser(t, (method) => { methods.push(method); return attached(method); });
+  const uid = process.getuid();
+  if (uid) t.mock.method(process, 'getuid', () => uid + 1);
+  else { process.seteuid(65534); t.after(() => process.seteuid(0)); }   // the sockets accepted from here on belong to another account
+  await assert.rejects(soon(b.call('list_pages')), /another account answers/);
+  assert.deepEqual(methods, []);
+});
 test('lt-chrome server: a page that Chrome prerenders is not a tab', async (t) => {
   const b = await fakeBrowser(t, () => ({targetInfos: [{targetId: 'P', type: 'page', subtype: 'prerender', title: 'hidden', url: 'https://example.com/next'}, PAGE]}));
   assert.equal(await soon(b.call('list_pages')), '## Pages\n1: caf\u00e9 (https://example.com/) [selected]');
