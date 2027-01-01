@@ -37,7 +37,10 @@ METHODS = frozenset({
     "Target.getTargets", "Target.attachToTarget", "Target.detachFromTarget", "Target.createTarget",
     "Target.closeTarget", "Page.enable", "Page.setLifecycleEventsEnabled", "Page.navigate",
     "Page.handleJavaScriptDialog", "Page.getFrameTree", "Runtime.enable", "Runtime.evaluate",
-    "Browser.getVersion"})
+    "Browser.getVersion",
+    # A hidden tab runs no animation frame, so a page that paints on one never gets its root and
+    # the guard refuses it. lt-chrome sends this method for the same reason.
+    "Emulation.setFocusEmulationEnabled"})
 OTHER_TOOLS = ("claude-in-chrome", "playwright-mcp", "manual-paste")
 CALL_S = 30
 MESSAGE_MAX = 256 * 1024 * 1024
@@ -457,6 +460,7 @@ class Chrome:
             try:
                 self._ask("Page.enable", {}, session, 10)
                 self._ask("Page.setLifecycleEventsEnabled", {"enabled": True}, session, 10)
+                self._ask("Emulation.setFocusEmulationEnabled", {"enabled": True}, session, 10)
             except BrowserError as exc:
                 del self._sessions[tab_id]
                 if exc.code != "timeout":
@@ -478,9 +482,14 @@ class Chrome:
         before = self.tab
         self.use(tab_id)
         self._go("about:blank", CALL_S)  # closeTarget skips beforeunload; a navigation does not
+        end = time.monotonic() + CALL_S
         self._ask("Target.closeTarget", {"targetId": tab_id})
+        while tab_id in self._sessions:  # the answer comes before the tab has gone
+            try:
+                self._pump(end)
+            except TimeoutError:
+                raise BrowserError("timeout", f"the tab did not close in {CALL_S} s") from None
         self._opened.discard(tab_id)
-        self._sessions.pop(tab_id, None)
         self.tab = before
 
     # -- the current tab --------------------------------------------------------

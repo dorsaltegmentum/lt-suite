@@ -8,6 +8,7 @@ Chromium with a temporary profile and a synthetic site on loopback.
 from __future__ import annotations
 
 import base64
+import contextlib
 import hashlib
 import json
 import os
@@ -338,8 +339,10 @@ def connect(chromium, make_cfg):
 @pytest.fixture
 def c(connect):
     with connect() as conn:
-        conn.open()
+        tab = conn.open()
         yield conn
+        with contextlib.suppress(BrowserError):
+            conn.close_tab(tab)
 
 
 def test_navigate_call_and_url(c, site):
