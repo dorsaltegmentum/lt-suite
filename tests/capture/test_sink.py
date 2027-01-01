@@ -234,6 +234,14 @@ def test_an_existing_module_is_kept_and_new_copies_are_numbered(sink):
     assert json.loads((sink.incoming / f"module-{MID}.2.json").read_text(encoding="utf-8"))["v"] == 3
 
 
+def test_a_new_copy_is_numbered_above_the_highest_one_left(sink):
+    # A stamp by path frees the low numbers; the stamp by id takes the highest as newest.
+    (sink.incoming / f"module-{MID}.1.json").write_text(doc(v=1), encoding="utf-8", newline="\n")
+    status, text, _ = sink.post(f"/module-{MID}", doc(v=2))
+    assert status == 200
+    assert json.loads(text)["file"] == f"module-{MID}.2.json"
+
+
 def test_a_reference_is_written_once(sink):
     assert sink.post(f"/reference-{MID}", doc(v=1))[0] == 200
     first = (sink.incoming / f"reference-{MID}.json").read_bytes()

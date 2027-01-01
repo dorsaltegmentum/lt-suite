@@ -192,13 +192,13 @@ def publish_bytes(path: Path, data: bytes) -> None:
 
 
 def numbered_free(folder: Path, stem: str, ext: str) -> Path:
-    """<stem><ext> when free, else <stem>.<n><ext> with the smallest free n >= 1."""
-    p = folder / f"{stem}{ext}"
-    n = 0
-    while p.exists():
-        n += 1
-        p = folder / f"{stem}.{n}{ext}"
-    return p
+    """<stem><ext> when no copy exists, else <stem>.<n><ext> with n one above the highest.
+
+    stamp_capture.py takes the highest n as the newest copy, so a freed number is not reused.
+    """
+    copy = re.compile(rf"{re.escape(stem)}(?:\.(\d+))?{re.escape(ext)}")
+    taken = [int(m[1] or 0) for p in folder.glob("*") if (m := copy.fullmatch(p.name))]
+    return folder / (f"{stem}.{max(taken) + 1}{ext}" if taken else f"{stem}{ext}")
 
 
 class SinkState:

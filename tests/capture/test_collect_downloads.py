@@ -92,6 +92,15 @@ def test_an_existing_incoming_module_is_kept_and_the_new_one_numbered(tmp_path, 
     assert json.loads((incoming(tmp_path) / f"module-{MID}.1.json").read_text(encoding="utf-8"))["v"] == "second"
 
 
+def test_a_new_copy_is_numbered_above_the_highest_one_left(tmp_path, dl):
+    # A stamp by path frees the low numbers; the stamp by id takes the highest as newest.
+    put(incoming(tmp_path) / f"module-{MID}.1.json", {"module_id": MID, "v": "older"})
+    put(dl / f"module-{MID}.json", {"module_id": MID, "v": "newest"})
+    r = run(tmp_path, MID, "--downloads-dir", str(dl))
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert json.loads((incoming(tmp_path) / f"module-{MID}.2.json").read_text(encoding="utf-8"))["v"] == "newest"
+
+
 def test_a_reference_is_written_once(tmp_path, dl):
     cap = tmp_path / "data" / "captures"
     put(cap / f"reference-{MID}.json", {"module_id": MID, "v": "original"})

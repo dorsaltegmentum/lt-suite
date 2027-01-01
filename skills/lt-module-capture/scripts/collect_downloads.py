@@ -102,15 +102,6 @@ def variants(folder: Path, pattern: re.Pattern) -> dict[str, list[Path]]:
     return out
 
 
-def numbered_free(folder: Path, stem: str, ext: str) -> Path:
-    p = folder / f"{stem}{ext}"
-    n = 0
-    while p.exists():
-        n += 1
-        p = folder / f"{stem}.{n}{ext}"
-    return p
-
-
 def private_dir(path: Path, follow_link: bool = False) -> None:
     """Make ``path`` a folder with mode 0700, whatever the umask.
 
@@ -202,6 +193,7 @@ def collect(module_id: str, downloads: Path, st: "store.Store", mode: str, since
         if why:
             log.append(f"REFUSED {src.name}: {why}")
         else:
+            from sink import numbered_free
             dst = numbered_free(st.incoming_dir, f"module-{module_id}", ".json")
             transfer(src, dst, mode, dry)
             log.append(f"{'would ' if dry else ''}{mode} {src} -> {dst}")
