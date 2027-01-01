@@ -26,9 +26,8 @@
 
   function store(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* storage blocked */ } }
   function recall(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
-  function reduceMotion() {
-    return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
-  }
+  function media(q) { return !!(window.matchMedia && window.matchMedia(q).matches); }
+  function reduceMotion() { return media('(prefers-reduced-motion: reduce)'); }
 
   var liveTimer = null;
   function announce(msg) {
@@ -212,7 +211,7 @@
   var state = {
     mode: 'read', size: 'actual',
     sizePref: (saved === null ? paper.clientWidth < VB0[2] : saved === '1') ? 'fit' : 'actual',
-    presentSize: 'fit', step: 0, later: 'gone',
+    sizeChosen: saved !== null, presentSize: 'fit', step: 0, later: 'gone',
     sel: null, depth: 0,
     scope: '', shown: {}
   };
@@ -236,7 +235,7 @@
     paper.classList.toggle('zoom', size === 'zoom');
     Object.keys(sizeBtn).forEach(function (k) { sizeBtn[k].setAttribute('aria-pressed', String(k === size)); });
     if (state.mode === 'present') state.presentSize = size;
-    else if (byUser) { state.sizePref = size; store(KEY, size === 'fit' ? '1' : '0'); }
+    else if (byUser) { state.sizePref = size; state.sizeChosen = true; store(KEY, size === 'fit' ? '1' : '0'); }
     frame(byUser);
     if (byUser && state.mode === 'present') scrollToStep(false);
   }
@@ -266,7 +265,8 @@
       });
     });
     if (mode === 'present') setSize(state.presentSize, false);
-    else if (prev === 'present' || state.size === 'zoom') setSize(state.sizePref, false);
+    // at fit width the boxes are smaller than a fingertip: a touch screen opens these modes at full size
+    else setSize(interactive && !state.sizeChosen && media('(pointer: coarse)') ? 'actual' : state.sizePref, false);
     render(true);
     var say = {read: 'Read mode: the whole figure.',
                present: 'Present mode. Use Next and Back, or the arrow keys, to step through the stages.',

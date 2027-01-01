@@ -120,7 +120,7 @@ The build skips the page while any field below still says TODO.
 OUT_NAME = "{slug}.html"
 PAGE_TITLE = "TODO: page title"
 EYEBROW = "{eyebrow}"
-HEADING = "TODO: the case title"
+HEADING = "TODO: the claim of the diagram in one sentence"
 LEDE = "TODO: how the patient got here, and how to read the figure (HTML)"
 FIGCAPTION = "TODO: one paragraph saying what the figure shows (HTML)"
 FINDINGS = [   # (History | Examination | Investigation, finding, explained by)

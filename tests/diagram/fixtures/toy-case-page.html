@@ -92,7 +92,7 @@ section, .tp, .alt { background: var(--surface); border: 1px solid var(--rule); 
 .fig-ctl select { font-size: 1rem; max-width: 100%; min-width: 0; text-overflow: ellipsis; }
 .dl { display: inline-flex; align-items: center; justify-self: start; text-decoration: none; }
 .shell { display: grid; gap: var(--s3); min-width: 0; grid-template-columns: minmax(0, 1fr); }
-.paper { background: var(--paper); border: 1px solid var(--rule); border-radius: var(--r-m); overflow: auto; max-height: 82vh; }
+.paper { background: var(--paper); border: 1px solid var(--rule); border-radius: var(--r-m); overflow: auto; max-height: 82vh; align-self: start; }
 .paper svg.fig { display: block; width: 1744px; max-width: none; height: auto; }
 .paper svg.fig { display: none; }
 .paper svg.fig-tol-bright { display: var(--fig-0, none); }
@@ -124,7 +124,8 @@ section, .tp, .alt { background: var(--surface); border: 1px solid var(--rule); 
 .file { display: grid; gap: var(--s2); align-content: start; }
 .file code { background: var(--chip); padding: 1px var(--s1); border-radius: var(--r-s); }
 .tablewrap { overflow-x: auto; }
-table { border-collapse: collapse; width: 100%; }
+table { border-collapse: collapse; width: 100%; overflow-wrap: break-word; }
+th, td.k { white-space: nowrap; }
 th, td { text-align: left; vertical-align: top; padding: var(--s2) var(--s3) var(--s2) 0; border-bottom: 1px solid var(--rule); }
 ol { margin: 0; padding-left: var(--s5); display: grid; gap: var(--s2); }
 .alt summary { cursor: pointer; font-weight: 600; min-height: var(--tap); display: list-item; line-height: var(--tap); }
@@ -218,7 +219,7 @@ tr, li, .paper { break-inside: avoid; }
 <main class="wrap">
   <header>
     <div class="eyebrow">Worked example · mechanistic flow chart</div>
-    <h1>Fictional enzyme X deficiency</h1>
+    <h1>Two faulty copies of gene XA let substrate S build up</h1>
     <p class="lede">Alex Example, 34, has had tiredness after light exercise for two years and pale patches on the skin. The figure follows one invented chain from an inherited gene fault to every finding, the test that makes the diagnosis and the two treatments. Read it left to right and top to bottom, one stage at a time.</p>
     <p class="team"><b>Worked example</b> · Alex Example</p>
   </header>
@@ -244,7 +245,7 @@ tr, li, .paper { break-inside: avoid; }
         </div>
       </div>
       <div class="fig-ctl" id="bar-read">
-        <span class="hint">Scroll to pan at full size, or fit the whole figure to the width. Present steps through the stages; Trace follows one box’s causes and consequences; Quiz covers the boxes so you can test yourself.</span>
+        <span class="hint">Present shows one stage at a time. Trace shows what leads to a box and what follows from it. Quiz covers the boxes.</span>
       </div>
       <div class="fig-ctl" id="bar-present" hidden>
         <div class="grp">
@@ -464,11 +465,11 @@ tr, li, .paper { break-inside: avoid; }
 </g>
 </g>
 <g id="edge-0" class="edge" data-a="rf_gene" data-b="m_low" data-kind="stim">
-<path d="M367.7,255.0 L500.0,255.0 Q506.0,255.0 506.0,261.0 L506.0,491.0 Q506.0,497.0 512.0,497.0 L529.1,497.0" fill="none" stroke="#3a3a3a" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M367.7,255.0 L506.0,255.0 Q512.0,255.0 512.0,261.0 L512.0,491.0 Q512.0,497.0 518.0,497.0 L529.1,497.0" fill="none" stroke="#3a3a3a" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
 <path d="M535.21,498.38 L530.90,500.44 Q529.09,501.30 529.09,499.30 L529.09,494.70 Q529.09,492.70 530.90,493.56 L535.21,495.62 Q538.09,497.00 535.21,498.38 Z" fill="#3a3a3a"/>
 </g>
 <g id="edge-1" class="edge" data-a="an_clear" data-b="m_low" data-kind="req">
-<path d="M474.0,351.0 L500.0,351.0 Q506.0,351.0 506.0,357.0 L506.0,519.0 Q506.0,525.0 512.0,525.0 L529.1,525.0" fill="none" stroke="#5b5048" stroke-width="1.5" stroke-dasharray="3.5 5" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M474.0,351.0 L494.0,351.0 Q500.0,351.0 500.0,357.0 L500.0,519.0 Q500.0,525.0 506.0,525.0 L529.1,525.0" fill="none" stroke="#5b5048" stroke-width="1.5" stroke-dasharray="3.5 5" stroke-linecap="round" stroke-linejoin="round"/>
 <path d="M535.21,526.38 L530.90,528.44 Q529.09,529.30 529.09,527.30 L529.09,522.70 Q529.09,520.70 530.90,521.56 L535.21,523.62 Q538.09,525.00 535.21,526.38 Z" fill="#5b5048"/>
 </g>
 <g id="edge-2" class="edge" data-a="m_low" data-b="m_build" data-kind="stim">
@@ -476,15 +477,15 @@ tr, li, .paper { break-inside: avoid; }
 <path d="M728.21,512.38 L723.90,514.44 Q722.09,515.30 722.09,513.30 L722.09,508.70 Q722.09,506.70 723.90,507.56 L728.21,509.62 Q731.09,511.00 728.21,512.38 Z" fill="#3a3a3a"/>
 </g>
 <g id="edge-3" class="edge" data-a="m_build" data-b="s_tired" data-kind="stim">
-<path d="M872.0,546.0 L872.0,596.0 Q872.0,602.0 878.0,602.0 L1573.0,602.0 Q1579.0,602.0 1579.0,608.0 L1579.0,650.5" fill="none" stroke="#3a3a3a" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M848.0,546.0 L848.0,592.0 Q848.0,598.0 854.0,598.0 L1573.0,598.0 Q1579.0,598.0 1579.0,604.0 L1579.0,650.5" fill="none" stroke="#3a3a3a" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
 <path d="M1577.62,656.56 L1575.56,652.25 Q1574.70,650.44 1576.70,650.44 L1581.30,650.44 Q1583.30,650.44 1582.44,652.25 L1580.38,656.56 Q1579.00,659.44 1577.62,656.56 Z" fill="#3a3a3a"/>
 </g>
 <g id="edge-4" class="edge" data-a="m_build" data-b="i_level" data-kind="stim">
-<path d="M848.0,546.0 L848.0,596.0 Q848.0,602.0 854.0,602.0 L1388.0,602.0 Q1394.0,602.0 1394.0,608.0 L1394.0,644.5" fill="none" stroke="#3a3a3a" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M848.0,546.0 L848.0,592.0 Q848.0,598.0 854.0,598.0 L1388.0,598.0 Q1394.0,598.0 1394.0,604.0 L1394.0,644.5" fill="none" stroke="#3a3a3a" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
 <path d="M1392.62,650.56 L1390.56,646.25 Q1389.70,644.44 1391.70,644.44 L1396.30,644.44 Q1398.30,644.44 1397.44,646.25 L1395.38,650.56 Q1394.00,653.44 1392.62,650.56 Z" fill="#3a3a3a"/>
 </g>
 <g id="edge-5" class="edge" data-a="m_low" data-b="i_assay" data-kind="stim">
-<path d="M623.0,546.0 L623.0,599.0 Q623.0,605.0 629.0,605.0 L1029.0,605.0 Q1035.0,605.0 1035.0,611.0 L1035.0,650.5" fill="none" stroke="#3a3a3a" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M623.0,546.0 L623.0,604.0 Q623.0,610.0 629.0,610.0 L1029.0,610.0 Q1035.0,610.0 1035.0,616.0 L1035.0,650.5" fill="none" stroke="#3a3a3a" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
 <path d="M1033.62,656.56 L1031.56,652.25 Q1030.70,650.44 1032.70,650.44 L1037.30,650.44 Q1039.30,650.44 1038.44,652.25 L1036.38,656.56 Q1035.00,659.44 1033.62,656.56 Z" fill="#3a3a3a"/>
 </g>
 <g id="edge-6" class="edge" data-a="i_level" data-b="dx_main" data-kind="stim">
@@ -808,11 +809,11 @@ tr, li, .paper { break-inside: avoid; }
 </g>
 </g>
 <g id="edge-0--p1" class="edge" data-a="rf_gene" data-b="m_low" data-kind="stim">
-<path d="M367.7,255.0 L500.0,255.0 Q506.0,255.0 506.0,261.0 L506.0,491.0 Q506.0,497.0 512.0,497.0 L529.1,497.0" fill="none" stroke="#b7bdc8" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M367.7,255.0 L506.0,255.0 Q512.0,255.0 512.0,261.0 L512.0,491.0 Q512.0,497.0 518.0,497.0 L529.1,497.0" fill="none" stroke="#b7bdc8" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
 <path d="M535.21,498.38 L530.90,500.44 Q529.09,501.30 529.09,499.30 L529.09,494.70 Q529.09,492.70 530.90,493.56 L535.21,495.62 Q538.09,497.00 535.21,498.38 Z" fill="#b7bdc8"/>
 </g>
 <g id="edge-1--p1" class="edge" data-a="an_clear" data-b="m_low" data-kind="req">
-<path d="M474.0,351.0 L500.0,351.0 Q506.0,351.0 506.0,357.0 L506.0,519.0 Q506.0,525.0 512.0,525.0 L529.1,525.0" fill="none" stroke="#efe2d8" stroke-width="1.5" stroke-dasharray="3.5 5" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M474.0,351.0 L494.0,351.0 Q500.0,351.0 500.0,357.0 L500.0,519.0 Q500.0,525.0 506.0,525.0 L529.1,525.0" fill="none" stroke="#efe2d8" stroke-width="1.5" stroke-dasharray="3.5 5" stroke-linecap="round" stroke-linejoin="round"/>
 <path d="M535.21,526.38 L530.90,528.44 Q529.09,529.30 529.09,527.30 L529.09,522.70 Q529.09,520.70 530.90,521.56 L535.21,523.62 Q538.09,525.00 535.21,526.38 Z" fill="#efe2d8"/>
 </g>
 <g id="edge-2--p1" class="edge" data-a="m_low" data-b="m_build" data-kind="stim">
@@ -820,15 +821,15 @@ tr, li, .paper { break-inside: avoid; }
 <path d="M728.21,512.38 L723.90,514.44 Q722.09,515.30 722.09,513.30 L722.09,508.70 Q722.09,506.70 723.90,507.56 L728.21,509.62 Q731.09,511.00 728.21,512.38 Z" fill="#b7bdc8"/>
 </g>
 <g id="edge-3--p1" class="edge" data-a="m_build" data-b="s_tired" data-kind="stim">
-<path d="M872.0,546.0 L872.0,596.0 Q872.0,602.0 878.0,602.0 L1573.0,602.0 Q1579.0,602.0 1579.0,608.0 L1579.0,650.5" fill="none" stroke="#b7bdc8" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M848.0,546.0 L848.0,592.0 Q848.0,598.0 854.0,598.0 L1573.0,598.0 Q1579.0,598.0 1579.0,604.0 L1579.0,650.5" fill="none" stroke="#b7bdc8" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
 <path d="M1577.62,656.56 L1575.56,652.25 Q1574.70,650.44 1576.70,650.44 L1581.30,650.44 Q1583.30,650.44 1582.44,652.25 L1580.38,656.56 Q1579.00,659.44 1577.62,656.56 Z" fill="#b7bdc8"/>
 </g>
 <g id="edge-4--p1" class="edge" data-a="m_build" data-b="i_level" data-kind="stim">
-<path d="M848.0,546.0 L848.0,596.0 Q848.0,602.0 854.0,602.0 L1388.0,602.0 Q1394.0,602.0 1394.0,608.0 L1394.0,644.5" fill="none" stroke="#b7bdc8" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M848.0,546.0 L848.0,592.0 Q848.0,598.0 854.0,598.0 L1388.0,598.0 Q1394.0,598.0 1394.0,604.0 L1394.0,644.5" fill="none" stroke="#b7bdc8" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
 <path d="M1392.62,650.56 L1390.56,646.25 Q1389.70,644.44 1391.70,644.44 L1396.30,644.44 Q1398.30,644.44 1397.44,646.25 L1395.38,650.56 Q1394.00,653.44 1392.62,650.56 Z" fill="#b7bdc8"/>
 </g>
 <g id="edge-5--p1" class="edge" data-a="m_low" data-b="i_assay" data-kind="stim">
-<path d="M623.0,546.0 L623.0,599.0 Q623.0,605.0 629.0,605.0 L1029.0,605.0 Q1035.0,605.0 1035.0,611.0 L1035.0,650.5" fill="none" stroke="#b7bdc8" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M623.0,546.0 L623.0,604.0 Q623.0,610.0 629.0,610.0 L1029.0,610.0 Q1035.0,610.0 1035.0,616.0 L1035.0,650.5" fill="none" stroke="#b7bdc8" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
 <path d="M1033.62,656.56 L1031.56,652.25 Q1030.70,650.44 1032.70,650.44 L1037.30,650.44 Q1039.30,650.44 1038.44,652.25 L1036.38,656.56 Q1035.00,659.44 1033.62,656.56 Z" fill="#b7bdc8"/>
 </g>
 <g id="edge-6--p1" class="edge" data-a="i_level" data-b="dx_main" data-kind="stim">

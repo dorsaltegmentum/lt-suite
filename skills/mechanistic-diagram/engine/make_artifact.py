@@ -482,7 +482,7 @@ section, .tp, .alt {{ background: var(--surface); border: 1px solid var(--rule);
 
 /* the figure */
 .shell {{ display: grid; gap: var(--s3); min-width: 0; grid-template-columns: minmax(0, 1fr); }}
-.paper {{ background: var(--paper); border: 1px solid var(--rule); border-radius: var(--r-m); overflow: auto; max-height: 82vh; }}
+.paper {{ background: var(--paper); border: 1px solid var(--rule); border-radius: var(--r-m); overflow: auto; max-height: 82vh; align-self: start; }}
 .paper svg.fig {{ display: block; width: {FIG_W}px; max-width: none; height: auto; }}
 {palette_css(pals)}
 .paper.fit svg.fig {{ width: 100%; }}
@@ -492,7 +492,8 @@ section, .tp, .alt {{ background: var(--surface); border: 1px solid var(--rule);
 .file {{ display: grid; gap: var(--s2); align-content: start; }}
 .file code {{ background: var(--chip); padding: 1px var(--s1); border-radius: var(--r-s); }}
 .tablewrap {{ overflow-x: auto; }}
-table {{ border-collapse: collapse; width: 100%; }}
+table {{ border-collapse: collapse; width: 100%; overflow-wrap: break-word; }}
+th, td.k {{ white-space: nowrap; }}
 th, td {{ text-align: left; vertical-align: top; padding: var(--s2) var(--s3) var(--s2) 0; border-bottom: 1px solid var(--rule); }}
 ol {{ margin: 0; padding-left: var(--s5); display: grid; gap: var(--s2); }}
 .alt summary {{ cursor: pointer; font-weight: 600; min-height: var(--tap); display: list-item; line-height: var(--tap); }}
@@ -604,7 +605,7 @@ ol {{ margin: 0; padding-left: var(--s5); display: grid; gap: var(--s2); }}
         </div>
       </div>
       <div class="fig-ctl" id="bar-read">
-        <span class="hint">Scroll to pan at full size, or fit the whole figure to the width. Present steps through the stages; Trace follows one box’s causes and consequences; Quiz covers the boxes so you can test yourself.</span>
+        <span class="hint">Present shows one stage at a time. Trace shows what leads to a box and what follows from it. Quiz covers the boxes.</span>
       </div>
       <div class="fig-ctl" id="bar-present" hidden>
         <div class="grp">

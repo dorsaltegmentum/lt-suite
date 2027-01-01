@@ -319,6 +319,22 @@ test('quiz: cover, reveal, next, all, reset, one stage', async () => {
   await tick();
 });
 
+test('on a touch screen Trace and Quiz open at full size, where a box is 44 px high', () => {
+  const {win, doc, $} = boot();
+  const fit = () => $('paper').classList.contains('fit');
+  assert.ok(fit());
+  for (const mode of ['trace', 'quiz']) {
+    click(doc, $('mode-' + mode));
+    assert.ok(!fit(), mode);
+    click(doc, $('mode-read'));
+    assert.ok(fit(), 'Read keeps the fit');
+  }
+  click(doc, $('size-fit'));
+  click(doc, $('mode-trace'));
+  assert.ok(fit(), 'a size the reader chose stays');
+  assert.equal(win.FigPage.state.mode, 'trace');
+});
+
 test('the Palette switch shows one figure outright and remembers it', () => {
   const {win, store, root, $} = boot();
   const shell = $('fig-shell');
