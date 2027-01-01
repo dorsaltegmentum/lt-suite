@@ -236,7 +236,7 @@ Sandboxed agents can use `./lt-suite.toml` with external Python environments.
 |---|---|---|
 | `lt.origin` | Empty | Your Lt origin; live browser work needs it |
 | `model_answer.read` | `true` | Read and cite Lt's model-answer evidence |
-| `fill.approval_mode` | `"manual"` | Require manual browser action approval |
+| `fill.approval_mode` | `"manual"` | How the agent runs Check Answer pages; a fill takes its mode from `fill.py --approval-mode` |
 | `fill.max_pages_per_call` | `5` | Upper limit after verified cross-page calibration |
 | `notes.graph_path` | Empty | Optional notes destination |
 

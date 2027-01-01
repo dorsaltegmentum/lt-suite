@@ -136,7 +136,7 @@ Who the config is for. Labels only; nothing here gates a run.
 | `institution.name` | str | `""` | Institution and programme name, for display only. |
 | `institution.unit_code` | str | `""` | Optional unit or course code recorded in run.json. No gate reads it. |
 | `institution.locale` | str | `"en"` | Spelling and synonym set used by the diagram consistency checks. One of: `en`, `en-AU`, `en-GB`, `en-US`. |
-| `institution.timezone` | str | `""` | IANA time zone name, for example Europe/London. Empty means the system zone. |
+| `institution.timezone` | str | `""` | Not used: no script reads it. Kept so that existing configs still load. |
 
 ### `lt`
 
@@ -354,7 +354,7 @@ Fill skill behaviour.
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `fill.approval_mode` | str | `"manual"` | manual, auto or skip-all. Boundary pages always need manual. One of: `manual`, `auto`, `skip-all`. |
+| `fill.approval_mode` | str | `"manual"` | How the agent runs Check Answer pages: manual, auto or skip-all. No script reads it: a fill takes its mode from fill.py --approval-mode. Boundary pages always need manual. One of: `manual`, `auto`, `skip-all`. |
 | `fill.max_pages_per_call` | int | `5` | Most pages filled per browser call. Values above 1 apply only after the origin's cross-page calibration passes. |
 | `fill.save_wait.quiet_ms` | int | `300` | No request in flight for this long after every key is saved. |
 | `fill.save_wait.max_ms` | int | `20000` | Cap counted from the last write; reaching it returns unconfirmed. |
