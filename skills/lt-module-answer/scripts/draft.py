@@ -243,7 +243,7 @@ def _item(src, sources, templates):
     return out | src
 
 
-def build(module, raw, draft, module_path: Path, out: Path, cfg):
+def build(module, raw, draft, module_path: Path, out: Path, cfg, record):
     """Return (answers document, item ids the draft does not mention)."""
     items = {i["item_id"]: i for p in module["pages"] for i in p.get("items") or []}
     templates = {t["id"]: t["tag_template"] for t in cfg.get("tiers.tier")}
@@ -267,9 +267,7 @@ def build(module, raw, draft, module_path: Path, out: Path, cfg):
     for iid, item in items.items():
         if item.get("mirror_of") and iid not in done:
             add(iid, {"item_id": iid, "status": "skipped", "skip_reason": "read-only-mirror"})
-    # The final file's hash makes a pre-draft classification stale, so check it here.
     policy = rat.policy_from_config(cfg)
-    record = page_kinds.load_current(module, cfg)
     if record:
         pages = {p["page_index"]: p for p in module["pages"]}
         for s in page_kinds.page_status(module, record, policy=policy):
@@ -302,11 +300,14 @@ def _build_command(a) -> int:
         raise Refused(f"{a.out} exists; --force replaces it and any edits in it")
     module, raw = load_module(a.module)
     draft, _ = load(a.draft)
-    doc, missing = build(module, raw, draft, a.module, a.out, config.load(a.config))
+    cfg = config.load(a.config)
+    # The final file's hash makes a pre-draft classification stale, so load it once, here.
+    record = page_kinds.load_current(module, cfg)
+    doc, missing = build(module, raw, draft, a.module, a.out, cfg, record)
     data = (json.dumps(doc, ensure_ascii=False, indent=1) + "\n").encode("utf-8")
     result = validate.validate_doc(doc, "answers", module=module, config_path=a.config,
                                    base_dir=a.out.parent, module_path=a.module,
-                                   document_sha256=hashlib.sha256(data).hexdigest())
+                                   document_sha256=hashlib.sha256(data).hexdigest(), kinds=record)
     if result.exit_code:
         problems = result.schema_errors or result.rail_errors or [result.fatal]
         print("not written:\n" + "\n".join(f"  {p}" for p in problems), file=sys.stderr)

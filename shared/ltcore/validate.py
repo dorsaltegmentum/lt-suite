@@ -1403,9 +1403,11 @@ def validate_doc(doc, schema_name: str, *, module: dict | None = None,
                  config_path: str | os.PathLike | None = None,
                  schemas_dir: str | os.PathLike | None = None,
                  base_dir: str | os.PathLike | None = None, document_sha256: str | None = None,
-                 module_path: str | os.PathLike | None = None) -> Result:
+                 module_path: str | os.PathLike | None = None,
+                 kinds: dict | None = None) -> Result:
     """Validate a parsed document. ``schema_name`` is e.g. "module" or
     "module.schema.json". Relative source paths resolve against ``base_dir``.
+    ``kinds`` is a page_kinds.load_current() record of this module, for answers not yet written.
 
     Module items and authored panels may carry ``hidden_text_dropped`` counts
     and ``suspect_text`` reason codes. The module schema checks these optional
@@ -1451,7 +1453,7 @@ def validate_doc(doc, schema_name: str, *, module: dict | None = None,
             ctx.rat_policy = rat.policy_from_config(cfg)
             ctx.rat_roots = [p for _, p in rat.effective_roots(ctx.rat_policy)]
             if module and schema_name == "answers.schema.json":
-                ctx.page_kinds = page_kinds.load_current(module, cfg, doc, answers_sha256=document_sha256)
+                ctx.page_kinds = kinds or page_kinds.load_current(module, cfg, doc, answers_sha256=document_sha256)
             pin = doc.get("source_page_kinds")
             # Check authorization uses recorded status, independent of today's store.
             # Still load a valid fill classification pin for ordinary draft rails.

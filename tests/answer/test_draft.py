@@ -24,6 +24,18 @@ def draft_py(run_py, tmp_path):
 
 
 @pytest.fixture
+def capture(tmp_path):
+    """Write a changed copy of a fixture module and return its path."""
+    def write(change, source=MODULE):
+        module = json.loads(source.read_text(encoding="utf-8"))
+        change(module)
+        path = tmp_path / "module.json"
+        path.write_text(json.dumps(module), encoding="utf-8", newline="\n")
+        return path
+    return write
+
+
+@pytest.fixture
 def build(draft_py, tmp_path):
     module = tmp_path / "module.json"
     shutil.copy(MODULE, module)
@@ -166,3 +178,22 @@ def test_labels_cells_descent_and_conflicts_expand(build, tmp_path):
     assert item["segments"][1]["provenance_refs"] == ["p2", "p1"]
     assert item["provenance"][1]["tag"] == "[T2:Demo Issuer:storage]"
     assert (item["conflicts"][0]["higher_ref"], item["conflicts"][0]["lower_ref"]) == ("p1", "p2")
+
+
+@pytest.mark.parametrize("text", ["Readiness iRAT then tRAT", "Readiness iRAT"])
+def test_a_page_marked_team_builds_whatever_its_text_says(build, capture, run_py, tmp_path, text):
+    module = str(capture(lambda m: m["pages"][8]["content"].append({"panel_key": 990, "text": text})))
+    for args in (["classify"], ["mark", "--mark", "9=trat", "--answer", "team test"],
+                 ["choose", "--page", "9", "--fill", "draft", "--answer", "draft it"]):
+        r = run_py(str(SCRIPTS / "page_kinds.py"), args[0], "--module", module, *args[1:],
+                   cwd=tmp_path, shared_on_path=False)
+        assert r.returncode in (0, 1), r.stdout + r.stderr
+    r = build([CLAIM])
+    assert r.returncode == 0, r.stdout + r.stderr
+
+
+def test_an_individual_page_without_a_record_is_refused(build, capture, tmp_path):
+    capture(lambda m: m["pages"][8]["content"].append({"panel_key": 990, "text": "Readiness iRAT"}))
+    r = build([CLAIM])
+    assert r.returncode == 1 and "rat-irat-drafted" in r.stderr
+    assert not list((tmp_path / "run").iterdir())
