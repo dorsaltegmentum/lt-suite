@@ -80,7 +80,8 @@ shows as missing a receipt or a note.
   from the same verify receipt; otherwise record a new fresh-load verify.
 - An item without a receipt or a note stops the report with exit 3. A rejected report goes to
   `fill-report.rejected.json`. Rebuild the report after every `emit_fill.py check`.
-- `emit_fill.py repin` accepts a changed `answers.json` only when every payload job is unchanged.
-  Any changed job needs a new payload, fill and fresh-load verify.
+- `emit_fill.py repin` accepts a changed `answers.json` only when every payload job whose latest receipt
+  binds that payload is unchanged. Jobs never written may change. Any other changed job needs a new
+  payload, fill and fresh-load verify. Repin each later folder with `--payload <its fill-payload.json>`.
 - Only `passed-single-approval`, `approval-manual-at-boundary` and `write-past-first-door` accept a
   waiver: a `user_decisions` entry with its `approval_id` from `approvals.json`.

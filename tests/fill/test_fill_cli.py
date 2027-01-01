@@ -585,3 +585,18 @@ def test_a_stop_between_write_and_verify_keeps_the_write(rig):
     assert rig.run()[0] == 0
     r = check(rig)
     assert "3 items on pages 1, 2, 3" in r.stdout, r.stdout + r.stderr
+
+
+def test_repin_compares_only_the_jobs_a_fill_confirmed(rig):
+    """A held page is in the payload but was never written, so its draft may change."""
+    rig.setup(text_pages(3))
+    rig.tab.error[3] = BrowserError("closed", "Chrome closed")
+    fill = rig.tab.fill
+    rig.tab.fill = lambda cfg, jobs, head: fill(dict(cfg), jobs, head)
+    assert rig.run("--pages", "1-2")[0] == 0
+    edit_draft(rig, "p3-30")
+    r = rig.kit.emit("repin", "--module", "module.json", "--answers", "answers.json")
+    assert r.returncode == 0 and "2 job(s)" in r.stdout, r.stdout + r.stderr
+    edit_draft(rig, "p2-20")
+    r = rig.kit.emit("repin", "--module", "module.json", "--answers", "answers.json")
+    assert r.returncode == 3 and "p2-20" in r.stderr and "p3-30" not in r.stderr

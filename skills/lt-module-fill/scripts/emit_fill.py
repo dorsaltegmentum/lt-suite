@@ -2483,14 +2483,22 @@ def job_digest(page, job: dict) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
+def confirmed_by(receipts: list, payload_sha256: str) -> set[str] | None:
+    """The items whose latest receipt binds this payload, or None when no receipt ever did."""
+    binds = lambda r: (r.get("source_payload") or {}).get("sha256") == payload_sha256
+    latest = {r["item_id"]: r for r in sorted(receipts, key=lambda r: r["observed_at"])}
+    return {i for i, r in latest.items() if binds(r)} if any(map(binds, receipts)) else None
+
+
 def repin_changed(mod: dict, ans: dict, pay: dict, *, module_path, answers_path, cfg,
-                  data_dir=None, anchors=None, approvals=None) -> list[str]:
-    """The items of `pay` whose jobs no longer rebuild from `answers_path` to the same job
-    content: build_jobs on the current answers, the configured text cleaners, then
+                  data_dir=None, anchors=None, approvals=None, only=None) -> list[str]:
+    """The items of `pay`, or those in `only`, whose jobs no longer rebuild from `answers_path`
+    to the same job content: build_jobs on the current answers, the configured text cleaners, then
     job_digest() per job against the payload's own job. cmd_repin runs it before it records a
     repin; make_fill_report.py runs it again before it trusts one, because answers-repin.json
     is a file any agent can write. Raises Refusal when the jobs cannot be rebuilt at all."""
-    want = {j["item"]: job_digest(pk, j) for pk, pg in pay.get("pages", {}).items() for j in pg.get("jobs", [])}
+    want = {j["item"]: job_digest(pk, j) for pk, pg in pay.get("pages", {}).items() for j in pg.get("jobs", [])
+            if only is None or j["item"] in only}
     again = argparse.Namespace(module=str(module_path), answers=str(answers_path), data_dir=data_dir,
                                anchors=anchors, approvals=approvals, pages=None, exclude=[],
                                replace=False, against=None, include_rat=False)
@@ -2525,8 +2533,12 @@ def cmd_repin(args, cfg) -> int:
         return 2
     approvals = str(Path(args.approvals).resolve()) if getattr(args, "approvals", None) else None
     anchors = str(Path(args.anchors).resolve()) if args.anchors else None
+    # A job that no receipt confirms, or that a later payload replaced, claims nothing here.
+    rpath = st.run_dir(mid) / "receipts.json"
+    only = confirmed_by(load(rpath)["receipts"] if rpath.is_file() else [], sha256(ppath))
+    checked = len(jobs) if only is None else len(only)
     changed = repin_changed(mod, ans, pay, module_path=args.module, answers_path=args.answers, cfg=cfg,
-                            data_dir=args.data_dir, anchors=anchors, approvals=approvals)
+                            data_dir=args.data_dir, anchors=anchors, approvals=approvals, only=only)
     if changed:
         raise Refusal(f"{len(changed)} job(s) no longer rebuild to the payload's job content: "
                       f"{', '.join(changed)}. What they wrote, or where, differs from answers.json; "
@@ -2538,12 +2550,12 @@ def cmd_repin(args, cfg) -> int:
         "payload": {"path": str(ppath.resolve()), "sha256": sha256(ppath)},
         "from_answers_sha256": pinned,
         "to_answers": {"path": str(Path(args.answers).resolve()), "sha256": current},
-        "question_digest": digest, "jobs_checked": len(jobs),
+        "question_digest": digest, "jobs_checked": checked,
         # make_fill_report.py rebuilds every job again with these before it trusts the record.
         "anchors": anchors, "approvals": approvals, "recorded_at": now_utc()})
     write_json(dest, doc)
     print(f"{dest}: payload re-pinned from answers {str(pinned)[:16]} to {current[:16]}; "
-          f"{len(jobs)} job(s) rebuild to the same job content; answers.json was not written")
+          f"{checked} job(s) rebuild to the same job content; answers.json was not written")
     return 0
 
 
