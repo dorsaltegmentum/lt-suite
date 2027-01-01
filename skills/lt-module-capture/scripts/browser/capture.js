@@ -1150,7 +1150,7 @@ const captureLtRun = async (opts) => {
        * (lt-module-fill references/failure-modes.md). Readers accept the old name
        * table_author_grids in receipts from 0.2.3 and earlier. */
       table_given_grids: gridStatus,
-      rat_candidate_page: (modPages.find(p => p.rat_candidate) || {}).page_no ?? null,
+      rat_candidate_page: (modPages.find(p => p.rat_candidate) || {}).page_index ?? null,
       // offset 1 after a Background page; unverified pages have no url and check-url refuses them.
       routes: routes.summary
     }

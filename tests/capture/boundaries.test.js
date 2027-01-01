@@ -258,6 +258,15 @@ describe('boundaries', () => {
     assert.deepEqual(r.receipt.summary.routes, { offset: 1, background_page: 1, unverified_pages: [] });
   });
 
+  test('boundaries: a flagged Background page is named in the receipt though it has no page number', async () => {
+    const mcq = k => panel('select', k, { question: obs(`Q${k}`), answers: coll(mdl({ answer: 'A' }), mdl({ answer: 'B' })) },
+                           { selectedAnswers: obs([]) });
+    const pages = [keyed(contentPage('Background', [mcq('31'), mcq('32')]), 814, true), keyed(contentPage('a'), 1, false)];
+    const r = await runCapture(Object.assign(env(pages, []), { location: at('background') }));
+    assert.deepEqual([!!r.doc.pages[0].rat_candidate, r.doc.pages[0].page_no], [true, null]);
+    assert.equal(r.receipt.summary.rat_candidate_page, 1);
+  });
+
   test('boundaries: a tab on /run/page/1 with flow 2 current gives the same routes', async () => {
     const r = await runCapture(Object.assign(routed(2), { location: at('page/1') }));
     assert.deepEqual(routesOf(r), BACKGROUND_ROUTES);
