@@ -90,7 +90,7 @@ def test_approvals_beside_the_document_are_read_and_their_absence_fails(tmp_path
     assert approval_errors(tmp_path, schema, doc, module) == []
     (tmp_path / "approvals.json").unlink()
     errs = approval_errors(tmp_path, schema, doc, module)
-    assert any(iid in e and aid in e and "no approvals.json beside" in e for e in errs), errs
+    assert any(iid in e and aid in e and "no approvals.json was named" in e for e in errs), errs
 
 
 @pytest.mark.parametrize("schema", ["answers", "fill-report"])

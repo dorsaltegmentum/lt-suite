@@ -1102,7 +1102,7 @@ CASES = [
     ("waiver resting on no recorded approval", "fill-report", m_fill_waiver_without_an_approval, RAIL_FAIL, "is not in the approvals file", {"approvals": "waivers"}),
     ("waiver with no approvals file to check", "fill-report",
      lambda d: dict(d, approval_mode="auto", user_decisions=[dict(_EX_WAIVER, rail="approval-manual-at-boundary")]),
-     RAIL_FAIL, "no approvals.json beside", {}),
+     RAIL_FAIL, "no approvals.json was named", {}),
     ("waiver resting on a single-attempt approval", "fill-report", m_fill_waiver_resting_on_a_single_attempt_approval, RAIL_FAIL, "not a waiver", {"approvals": "waivers"}),
     ("waiver resting on another rail's approval", "fill-report", m_fill_waiver_resting_on_another_rails_approval, RAIL_FAIL, "waives 'write-past-first-door', not 'approval-manual-at-boundary'", {"approvals": "waivers"}),
     ("waiver checked against another module's approvals", "fill-report", m_fill_waiver_from_another_modules_file, RAIL_FAIL, "the approvals file is for module 'c1-r104'", {"approvals": "fixture"}),

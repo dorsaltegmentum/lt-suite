@@ -160,7 +160,7 @@ def test_check_refuses_without_a_file(tmp_path):
 
 def test_check_waiver():
     doc = {"schema_version": 1, "module_id": "c1-r101", "approvals": []}
-    assert "no approvals.json beside" in approvals.check_waiver(
+    assert "no approvals.json was named" in approvals.check_waiver(
         None, "c1-r101", "A-12345678", "write-past-first-door", None)[0]
     assert approvals.check_waiver(None, "c1-r101", "decision-1", "write-past-first-door", None)
     assert "is not in the approvals file" in approvals.check_waiver(
