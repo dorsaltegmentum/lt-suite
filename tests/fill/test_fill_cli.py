@@ -489,3 +489,22 @@ def test_the_output_names_the_payload_in_use(rig):
     assert f"payload: {rig.payload()}" in rig.run()[1]
     edit_draft(rig, "p1-10")
     assert f"payload: {rig.payload('fill-js-2')}" in rig.run()[1]
+
+
+def test_a_trial_over_pages_already_filled_decides_nothing(rig):
+    rig.setup(text_pages(8))
+    fill = rig.tab.fill
+
+    def killed(cfg, jobs, head):
+        doc = fill(cfg, jobs, head)
+        if cfg.get("batch_pages") == [2, 3]:
+            raise KeyboardInterrupt
+        return doc
+    rig.tab.fill = killed
+    with pytest.raises(KeyboardInterrupt):
+        rig.run()
+    rig.tab.fill = fill
+    rig.tab.calls.clear()
+    assert rig.run()[0] == 0
+    assert [pages for pages, _ in rig.tab.did("fill")] == [[2, 3], [4, 5], [6, 7, 8]]
+    assert rig.kit.read(rig.kit.calibration_path)[ORIGIN]["cross_page"]["ok"] is True

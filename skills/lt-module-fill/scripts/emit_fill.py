@@ -2220,6 +2220,12 @@ def calibrate_from(state: dict, pending: dict, fpath: Path, f: dict, vpath: Path
 
     c = call_check(f, vrows, {str(i) for i in ticket.get("items") or []})
     hard = list(c["vmiss"]) + c["failed"]
+    results = {r.get("result") for r in f.get("items") or [] if isinstance(r, dict)}
+    if ticket["kind"] == "cross_page" and results == {"already-new"}:
+        _history(state, "cross-page-inconclusive", "every item was on the page already")
+        msg.append("cross-page trial inconclusive (every item was on the page already); "
+                   "the next scripts emit another trial batch")
+        return msg
     if c["stray"]:
         hard.append("receipt items outside the ticket: " + ", ".join(c["stray"][:5]))
     if not c["written"]:
