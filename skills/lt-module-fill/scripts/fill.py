@@ -262,7 +262,11 @@ class Run:
         if self.signals:
             head.append("save signals: " + ", ".join(f"{k} {n}" for k, n in sorted(self.signals.items(), key=str)))
         steps = []
-        if stopped and code is None:
+        refused = [i for i, (kind, _) in self.status.items() if kind == "stopped"]
+        if stopped and code is None and refused:
+            steps.append("look the name up in references/failure-modes.md and tell the user, then run the same command "
+                         f"with --exclude {' '.join(sorted({*self.args.exclude, *refused}))}; it skips confirmed pages")
+        elif stopped and code is None:
             steps.append("look the name up in references/failure-modes.md, then run the same command; "
                          "it skips confirmed pages")
         elif stopped and code == 1:

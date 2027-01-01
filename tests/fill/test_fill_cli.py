@@ -435,3 +435,22 @@ def test_an_open_dialog_goes_to_the_user(rig):
     code, out = rig.run()
     assert code == 2 and "0 of 1" in out and "log: " in out
     assert "Ask the user to close the dialog, then run the same command" in out
+
+
+def test_a_refused_item_names_the_command_that_gets_past_it(rig):
+    rig.setup(text_pages(4))
+    rig.tab.results["p3-30"] = ["read-only-refused"] * 9
+    code, out = rig.run("--exclude", "p4-40")
+    assert code == 1 and "read-only-refused" in out and "failure-modes.md" in out
+    assert "--exclude p3-30 p4-40" in out and "tell the user" in out
+    code, out = rig.run("--exclude", "p3-30", "p4-40")
+    assert code == 0 and "2 of 2" in out
+
+
+def test_a_guard_trip_and_an_unlocked_single_attempt_get_no_way_around(rig):
+    rig.setup(text_pages(2))
+    rig.tab.fatal[1] = "single-attempt-not-locked"
+    assert "--exclude" not in rig.run()[1]
+    rig.tab.fatal.clear()
+    rig.tab.error[1] = Stop("guard-trip", "1 trip")
+    assert "--exclude" not in rig.run()[1]
