@@ -446,6 +446,13 @@ def test_a_page_that_leaves_during_a_script(c, site):
     refused("navigation", c.call, "async () => { location.href = '/two'; await new Promise(() => {}); }")
 
 
+def test_a_crashed_tab_ends_the_call_at_once(c):
+    refused("navigation", c._go, "chrome://crash", 10)
+    start = time.monotonic()
+    assert "crashed" in refused("closed", c.call, "() => 1", 20)
+    assert time.monotonic() - start < 10
+
+
 def test_a_late_answer_does_not_reach_the_next_call(c, site):
     c.navigate(site.url + "/one")
     refused("timeout", c.call, "async () => { await new Promise(r => setTimeout(r, 1200)); return 'late'; }", 1)

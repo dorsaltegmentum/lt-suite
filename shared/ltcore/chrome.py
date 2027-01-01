@@ -391,9 +391,10 @@ class Chrome:
             raise
         method, p, session = msg.get("method"), msg.get("params") or {}, msg.get("sessionId")
         nav = self._nav if self._nav and self._nav["session"] == session else None
-        if method == "Target.detachedFromTarget":
-            self._dialogs.pop(p["sessionId"], None)
-            self._sessions = {t: s for t, s in self._sessions.items() if s != p["sessionId"]}
+        if method in ("Target.detachedFromTarget", "Inspector.targetCrashed"):
+            gone = p.get("sessionId", session)
+            self._dialogs.pop(gone, None)
+            self._sessions = {t: s for t, s in self._sessions.items() if s != gone}
         elif method == "Page.javascriptDialogOpening":
             if nav and p["type"] == "beforeunload":
                 nav["blocked"] = True
@@ -430,12 +431,12 @@ class Chrome:
             raise BrowserError("dialog", f"a {self._dialogs[session]} dialog is open in the tab; the user must "
                                          "answer it, and a script that was running may still finish")
         if session and session not in self._sessions.values():
-            raise _closed("the tab was closed")
+            raise _closed("the tab was closed or crashed")
 
     def _session(self) -> str:
         session = self._sessions.get(self.tab or "")
         if not session:
-            raise _closed("the tab was closed" if self.tab else "no tab is selected")
+            raise _closed("the tab was closed or crashed" if self.tab else "no tab is selected")
         self._check(session)
         return session
 
