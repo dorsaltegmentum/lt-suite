@@ -116,7 +116,7 @@ def _item_lines(item, saved):
     if item.get("options"):
         lines.append("  " + " | ".join(f"{o['option_id']}={normalise_text(o['text'])}"
                                        for o in item["options"]))
-    shown = {k: limits[k] for k in (*AUTHORED_CONSTRAINTS, "authored_cells", "note")
+    shown = {k: limits[k] for k in (*AUTHORED_CONSTRAINTS, "note")
              if limits.get(k) and k != "options_count"}
     if "presented_ratio" in (item.get("target_geometry") or {}):
         shown["presented_ratio"] = item["target_geometry"]["presented_ratio"]

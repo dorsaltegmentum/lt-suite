@@ -44,7 +44,7 @@ QDIGEST = fixture_doc()["approvals"][0]["question_digest"]
 
 
 def test_id_is_the_documented_hash():
-    want = "A-4f004ddd"
+    want = "A-c95ca116"
     assert approvals.approval_id("c1-r104", "p3-12", "Yes, write p3-12 as drafted.", T0,
                                  question_digest=QDIGEST) == want
     assert FIX_ID == want

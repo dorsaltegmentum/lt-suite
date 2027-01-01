@@ -7,7 +7,7 @@
  "approval_mode": "auto",
  "source_answers": {
   "path": "../answers/answers-c1-r104.json",
-  "sha256": "4fdbaba4cc6dc3b75e2cc523b6d55d9c3ef3d93280fd2488a7693ae6dda5a217"
+  "sha256": "0b8006c5f104ffeb156153f532b65198fa7d4b34ceed441c4fe62094432c7039"
  },
  "source_receipts": {
   "path": "../runs/c1-r104/receipts.json",
@@ -19,7 +19,7 @@
    "who": "the user",
    "when": "2000-01-01T00:00:00Z",
    "why": "Synthetic approval permits automatic entry of team selections before the completion route.",
-   "approval_id": "A-add2e6ec",
+   "approval_id": "A-5891cd5b",
    "quote": "Run it on auto, I accept that it ends at the completion page."
   },
   {
@@ -30,7 +30,7 @@
    "who": "the user",
    "when": "2000-01-01T00:00:00Z",
    "why": "The submitted item on page 3 is already locked; the user accepted a run that reaches page 9 without manual approval.",
-   "approval_id": "A-868b40fc",
+   "approval_id": "A-8371312d",
    "quote": "Go on past page 3, I know p3-12 is already submitted."
   }
  ],

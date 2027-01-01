@@ -49,6 +49,7 @@ def test_question_changes_move_the_digest():
         lambda d: item(d, "i-rat-1")["options"].reverse(),
         lambda d: item(d, "i-table-1")["constraints"].update(rows=4),
         lambda d: item(d, "i-text-2").update(type="multiple-choice"),
+        lambda d: item(d, "i-table-1")["constraints"].update(authored_cells=[{"row": 0, "col": 0, "text": "Cap"}]),
         lambda d: d.update(module_id="c1-r999"),
     ):
         m = module()
@@ -62,6 +63,52 @@ def test_diff_names_the_item():
     out = digest.question_diff(old, new)
     assert len(out) == 1 and out[0].startswith("i-text-1: prompt_text")
     assert digest.question_diff(old, old) == []
+
+
+# The digest of the demo module before table cells joined the fields.
+DEMO_DIGEST = "d6a00e0b679563752a8313a264ffb78925c7fe55e0e221767bc716fc5e6cdedb"
+
+
+def test_a_module_without_author_cells_keeps_its_earlier_digest():
+    assert digest.digest_of_file(EX.parent / "modules" / "module-demo.json") == DEMO_DIGEST
+
+
+def test_a_changed_table_label_refuses_the_draft_and_an_earlier_digest_says_why(run_py, tmp_path):
+    for kind in ("modules", "answers"):
+        (tmp_path / kind).mkdir()
+    name = "module-c1-r102.json"
+    path, answers = tmp_path / "modules" / name, tmp_path / "answers" / "answers-c1-r102.json"
+    for p in (path, answers):
+        shutil.copy(EX.parent / p.relative_to(tmp_path), p)
+
+    def check():
+        return run_py("-m", "ltcore.validate", str(answers), "--module", str(path))
+    r = check()
+    assert r.returncode == 0, r.stdout + r.stderr
+    m = json.loads(path.read_text(encoding="utf-8"))
+    cells = next(c["authored_cells"] for p in m["pages"] for i in p["items"]
+                 for c in [i.get("constraints") or {}] if c.get("authored_cells"))
+    old = json.loads(answers.read_text(encoding="utf-8"))
+    cells[0]["text"] = "Membrane"
+    path.write_text(json.dumps(m), encoding="utf-8", newline="\n")
+    r = check()
+    assert r.returncode == 1 and "QUESTIONS this draft answers have changed" in r.stdout, r.stdout + r.stderr
+    r = run_py("-m", "ltcore.digest", str(EX.parent / "modules" / name), "--diff", str(path))
+    assert r.returncode == 1 and "Membrane" in r.stdout
+    old["source_module"]["question_digest"] = digest.digest_before_cells(m)
+    answers.write_text(json.dumps(old), encoding="utf-8", newline="\n")
+    r = check()
+    assert r.returncode == 1 and "did not cover the author's table cells" in r.stdout, r.stdout + r.stderr
+    assert "QUESTIONS this draft answers have changed" not in r.stdout
+
+
+def test_a_changed_page_text_is_named_as_not_compared(run_py, tmp_path):
+    m = module()
+    m["pages"][0]["title"] = "Another title"
+    new = tmp_path / "new.json"
+    new.write_text(json.dumps(m), encoding="utf-8", newline="\n")
+    r = run_py("-m", "ltcore.digest", str(EX / "module.example.json"), "--diff", str(new))
+    assert r.returncode == 0 and "Page text and images are not compared" in r.stdout
 
 
 def test_examples_are_pinned():

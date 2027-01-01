@@ -24,7 +24,7 @@
    "who": "the user",
    "when": "2000-01-01T00:00:00Z",
    "why": "Synthetic approval permits automatic entry of team selections before the completion route.",
-   "approval_id": "A-add2e6ec",
+   "approval_id": "A-5891cd5b",
    "quote": "Run it on auto, I accept that it ends at the completion page."
   },
   {
@@ -35,7 +35,7 @@
    "who": "the user",
    "when": "2000-01-01T00:00:00Z",
    "why": "The submitted item on page 3 is already locked; the user accepted a run that reaches page 9 without manual approval.",
-   "approval_id": "A-868b40fc",
+   "approval_id": "A-8371312d",
    "quote": "Go on past page 3, I know p3-12 is already submitted."
   }
  ],
