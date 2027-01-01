@@ -23,7 +23,7 @@ question or draft, or is dated in the future.
 CLI:
     python3 -m ltcore.approvals add --approvals F --module-id ID --item ITEM --quote TEXT
                                     --question-digest DIGEST
-                                    [--kind single-attempt|waiver] [--rail RAIL] [--answers A]
+                                    (--answers A | --kind waiver --rail RAIL)
     python3 -m ltcore.approvals check --module M --answers A --approvals F
     python3 -m ltcore.approvals show F
 
@@ -57,9 +57,14 @@ _TS_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\
 _DIGEST_RE = re.compile(r"^[0-9a-f]{64}$")
 NO_FILE = ("cannot be checked: no --approvals file was given and there is no approvals.json beside "
            "the document")
-# Opening words that refuse. "Yes, but do not submit" opens with a yes and is recorded.
-_REFUSAL_RE = re.compile(r"\W*(please\W+)?(no|nope|nah|not|don'?t|do\s+not|never|stop|wait|skip"
-                         r"|cancel)\b", re.I)
+# Opening words that refuse. "Yes, but do not submit" opens with a yes and is recorded, and so
+# is "No problem, go ahead".
+_REFUSAL_RE = re.compile(
+    r"\W*((please|sorry|actually|i\s+said)\W+)*"
+    r"(?!(no\s+(problem|worries|changes)|not\s+a\s+problem)\W+(yes|ok|okay|go|write|do\s+it)\b)"
+    r"(?P<word>no|nope|nah|nein|negative|(absolutely|definitely|certainly)\s+not|not|don'?t|do\s+not"
+    r"|never|stop|wait|skip|cancel|hold\s+(off|on)|i\s+(don'?t|do\s+not)\s+(want|approve|agree)"
+    r"|leave\s+\S+\s+(blank|empty|alone|out|unwritten))\b", re.I)
 
 
 class ApprovalError(Exception):
@@ -258,7 +263,8 @@ def append(path: str | os.PathLike, module_id: str, item_id: str | None, quote: 
     """
     if not quote or not quote.strip():
         raise ApprovalError("quote is empty; record the user's words verbatim")
-    if _REFUSAL_RE.match(quote.replace("\u2019", "'")):
+    no = _REFUSAL_RE.match(quote.replace("\u2019", "'"))
+    if no and not (kind == "waiver" and no["word"].lower() == "skip"):  # "Skip that rail" waives it
         raise ApprovalError(f"{item_id or rail}: the quote {quote!r} opens with a refusal, which "
                             "approves nothing; leave the item unwritten or ask the user again")
     if kind not in KINDS:
@@ -409,7 +415,8 @@ def main(argv: list[str] | None = None) -> int:
     a.add_argument("--rail", choices=WAIVER_RAILS)
     a.add_argument("--item-ids", nargs="+")
     a.add_argument("--question-digest", help="question digest of the approved capture")
-    a.add_argument("--answers", help="answers.json; binds the approval to the item's current draft")
+    a.add_argument("--answers", help="answers.json; binds the approval to the item's current draft "
+                   "(required for a single-attempt approval)")
     c = sub.add_parser("check", help="check answers' single-attempt approvals")
     c.add_argument("--module", required=True)
     c.add_argument("--answers", required=True)
@@ -426,6 +433,8 @@ def main(argv: list[str] | None = None) -> int:
                 if drafted is None:
                     raise ApprovalError(f"{args.item} has no answer in {args.answers}")
                 digest = draft_digest(drafted)
+            elif args.kind == "single-attempt":
+                raise ApprovalError(f"{args.item}: an approval covers one draft; pass --answers <answers.json>")
             rec = append(args.approvals, args.module_id, args.item, args.quote, kind=args.kind,
                          rail=args.rail, item_ids=args.item_ids,
                          question_digest=args.question_digest, draft_digest=digest)

@@ -84,12 +84,12 @@ Page routes decide where a navigation lands, so a wrong one can cross a Checkpoi
 
 ## Approvals
 
-The user's yes is a record in `<data>/runs/<module_id>/approvals.json`, with the reply verbatim. `approval_id` is `"A-" + sha256(module_id + item_id + quote + recorded_at)[:8]`, so an edited record no longer matches its id. Two kinds:
+The user's yes is a record in `<data>/runs/<module_id>/approvals.json`, with the reply verbatim. `approval_id` hashes the whole record, so an edited record no longer matches its id. Two kinds:
 
-- `single-attempt`: lets the fill write one single-attempt item. `answers.json` names it in `single_attempt_approval.approval_id`, and the fill report names it in the item's `approval_id`. Nothing ever clicks Submit.
+- `single-attempt`: lets the fill write one single-attempt item. It carries the item's `draft_digest`, so a changed draft needs a new approval. `answers.json` names it in `single_attempt_approval.approval_id`, and the fill report names it in the item's `approval_id`. Nothing ever clicks Submit.
 - `waiver`: lets one waivable rail pass (`approval-manual-at-boundary`, `write-past-first-door`, `passed-single-approval`). The fill report's `user_decisions[]` entry names the rail, the items and the `approval_id`.
 
-`python3 -m ltcore.approvals add|check|show` records and checks them. The validator checks every id against `--approvals`, or else `approvals.json` beside the document. An id with no file to check it against fails.
+`emit_fill.py approve` records the first kind; `python3 -m ltcore.approvals add|check|show` records and checks both, and `add` needs `--answers answers.json` for the first. The validator checks every id against `--approvals`, or else `approvals.json` beside the document. An id with no file to check it against fails.
 
 Approval files reject malformed dates, duplicate item scopes and edited records.
 An append that reuses an id for different contents fails without changing the file.

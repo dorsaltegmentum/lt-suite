@@ -168,13 +168,13 @@ def test_check_waiver():
 
 
 def test_cli_add_check_show(run_py, tmp_path):
-    ap = tmp_path / "approvals.json"
+    ap, mp, an = (tmp_path / n for n in ("approvals.json", "module.json", "answers.json"))
+    an.write_text(json.dumps(answers(("p3-12", FIX_ID))), encoding="utf-8", newline="\n")
     r = run_py("-m", "ltcore.approvals", "add", "--approvals", str(ap), "--module-id", "c1-r104",
                "--item", "p3-12", "--quote", "Yes, write p3-12 as drafted.",
-               "--question-digest", QDIGEST)
+               "--question-digest", QDIGEST, "--answers", str(an))
     assert r.returncode == 0, r.stderr
     aid = r.stdout.strip()
-    mp, an = tmp_path / "module.json", tmp_path / "answers.json"
     mp.write_text(json.dumps(module()), encoding="utf-8", newline="\n")
     an.write_text(json.dumps(answers(("p3-12", aid))), encoding="utf-8", newline="\n")
     r = run_py("-m", "ltcore.approvals", "check", "--module", str(mp), "--answers", str(an),

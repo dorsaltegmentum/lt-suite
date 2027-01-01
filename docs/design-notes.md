@@ -100,7 +100,7 @@ Missing values remain failures even when an earlier save receipt looked successf
 
 A single-attempt write requires the human's approval for that exact item.
 
-The approvals file records the quoted instruction, item, module, approval kind and identifier. The validator checks those relationships before accepting the draft's approval reference.
+The approvals file records the quoted instruction, item, module, approval kind, identifier, and hashes of the questions and the approved draft. A changed draft needs a new approval. The validator checks those relationships before accepting the draft's approval reference.
 
 Approval never authorises the suite to submit or cross a Checkpoint.
 
