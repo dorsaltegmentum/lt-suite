@@ -276,11 +276,11 @@ def subpage(key, *children):
 
 
 def unmapped_q(plugin, key, question, input, ro=None):
-    return panel(plugin, key, {"question": question}, input, ro)
+    return panel(plugin, key, {"question": question, **_common()}, input, ro)
 
 
 def notebook(key):
-    return panel("notebook", key, {"question": "Your notes"}, {"notes": ""})
+    return panel("notebook", key, {"question": "Your notes", **_common()}, {"notes": ""})
 
 
 def ctext(key, html):
@@ -679,7 +679,7 @@ def _walk(p, page_idx, out, parent_id, refs):
     h = HANDLERS.get(pk)
     r = h(c, inp) if h else None
     typ = r["type"] if r else "unmapped"
-    attempts = "single" if c.get("singleAttempt") is True else "multi"
+    attempts = "multi" if c.get("singleAttempt") is False else "single"
     q = c.get("question") if c.get("question") is not None else c.get("questionText")
     ro = next((v for v in (p.get("isReadOnly"), st.get("isReadOnly"), c.get("isReadOnly"))
                if v is True or v is False), None)

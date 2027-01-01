@@ -273,7 +273,7 @@ const probeLtPanels = async (jobs) => {
         }
         return null;
       })(),
-      single_attempt: U(c.singleAttempt) === true,
+      single_attempt: U(c.singleAttempt) !== false,
       /* Skip unavailable items individually and continue with other eligible items.
        * Keep read-only, locked and unknown-plugin reasons separate. */
       skip_reason: (() => {

@@ -227,6 +227,15 @@ test('rail 3: single attempt, and nothing is ever clicked', async t => {
   await check(t, 'approved: no Check Answer, no Submit, no click, no commit', [env.spy.checkAnswer, env.spy.submit, env.clicks, env.commits], [0, 0, 0, 0]);
   r = await run(env, { single_attempt_keys: ['10'] }, [textJob('10', '<p>ours</p>', { single_attempt_approved: 'yes' })]);
   await check(t, 'an approval flag that is not literally true does not count', byItem(r, 'p4-10').result, 'refused-single-attempt');
+  for (const v of [undefined, null, 0, 'false', 'true']) {
+    for (const probe of [undefined, F.stubProbe(4)]) {
+      env = makeEnv(e => fourPages(e, [textPanel(e, '10', '', { content: { singleAttempt: v } })]));
+      r = await run(env, {}, [textJob('10', '<p>ours</p>')], probe);
+      await check(t, `singleAttempt ${JSON.stringify(v)} ${probe ? 'outside' : 'inside'} the probe: refused`, [byItem(r, 'p4-10').result, env.writes], ['refused-single-attempt', 0]);
+    }
+  }
+  env = makeEnv(e => fourPages(e, [textPanel(e, '10', '', { content: { singleAttempt: undefined } })]));
+  await check(t, 'the probe reports an unknown flag as single-attempt', (await env.L.loadProbe()()).panels[0].single_attempt, true);
   // A submitted single-attempt item the plan passed: its page, and every later page, runs
   // only while it reads read-only: the probe on its own page, the view model elsewhere.
   for (const [label, ro, want] of [['reads read-only: the page runs', true, true], ['reads writable: the whole page is refused', false, false]]) {
@@ -559,7 +568,7 @@ function slowCatPanel(env) {
     entries[ci].attributes.labelAnswerItems.models.push(mdl({ labelIndex: li }));
     model.set('placed', li + ':' + ci);
   };
-  const st = { uuids: uuid, content: { labelItems: coll([mdl({ label: 'alpha' }), mdl({ label: 'beta' })]), categoryItems: coll([mdl({ title: 'Bin A' }), mdl({ title: 'Bin B' })]) }, input: model };
+  const st = { uuids: uuid, content: { singleAttempt: false, labelItems: coll([mdl({ label: 'alpha' }), mdl({ label: 'beta' })]), categoryItems: coll([mdl({ title: 'Bin A' }), mdl({ title: 'Bin B' })]) }, input: model };
   return { p: { attributes: { panelKey: '99', pluginKey: 'categories', panelState: st } }, model };
 }
 const slowCatJob = (() => {
@@ -896,7 +905,7 @@ function rdEnv(o) {
       response: o.response === undefined ? JSON.stringify({ success: true }) : o.response }, o.model || {}));
     model.attributes.answer = '';
     all.push({ key, dataKey, model });
-    return { p: { attributes: { panelKey: String(key), dataKey, pluginKey: 'text-question', panelState: { content: { question: 'Q' }, input: model } } }, model };
+    return { p: { attributes: { panelKey: String(key), dataKey, pluginKey: 'text-question', panelState: { content: { question: 'Q', singleAttempt: false }, input: model } } }, model };
   };
   return F.netEnv({ pages: [{ title: 'Page 1', current: true, panels: e => [panel(e, 209, 208), panel(e, 2838, 2837)] }] });
 }

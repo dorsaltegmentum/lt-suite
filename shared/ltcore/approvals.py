@@ -306,7 +306,7 @@ def check(module: dict, answers: dict, approvals_path: str | os.PathLike | None)
     out: dict[str, dict] = {}
     for iid, ap, answer in wanted:
         cap = caps.get(iid)
-        if cap is None or cap.get("attempts") != "single":
+        if cap is None or cap.get("attempts") == "multi":
             errs.append(f"{iid}: single_attempt_approval on an item the capture does not mark "
                         f"single-attempt; an approval for nothing is a mistake, not a no-op")
             continue

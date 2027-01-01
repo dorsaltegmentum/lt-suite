@@ -624,7 +624,7 @@ def build(mod, ans, raw_receipts, notes, answers_path, receipts_path, *, save_wa
         if not isinstance(note, dict):
             continue   # notes_problems() reported it
         rs = receipts.get(iid)
-        base = {"item_id": iid, "item_type": m["type"], "attempts": m.get("attempts") or "multi"}
+        base = {"item_id": iid, "item_type": m["type"], "attempts": "multi" if m.get("attempts") == "multi" else "single"}
         type_method = "selector" if m["type"] in SELECTOR_TYPES else "view-model"
         sheet_page = sheet_status.get(pg)
         sheet = (sheet_page or {}).get("sheet")
@@ -666,7 +666,7 @@ def build(mod, ans, raw_receipts, notes, answers_path, receipts_path, *, save_wa
                                               binding_fields.get((iid, rs[-1]["observed_at"]))),
                         receipt=receipt)
             ap = a.get("single_attempt_approval") or {}
-            if m.get("attempts") == "single" and ap.get("approval_id"):
+            if base["attempts"] == "single" and ap.get("approval_id"):
                 base["approval_id"] = ap["approval_id"]
         elif "result" in note:
             extra = sorted(set(note) - UNRECEIPTED_KEYS)
@@ -696,7 +696,7 @@ def build(mod, ans, raw_receipts, notes, answers_path, receipts_path, *, save_wa
                     continue
                 base["todo"] = todo
             ap = a.get("single_attempt_approval") or {}
-            if attempted and m.get("attempts") == "single" and ap.get("approval_id"):
+            if attempted and base["attempts"] == "single" and ap.get("approval_id"):
                 base["approval_id"] = ap["approval_id"]
         elif sheet_item and str(number) in sheet.get("todo_questions", {}):
             state = sheet["todo_questions"][str(number)]

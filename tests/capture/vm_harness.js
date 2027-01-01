@@ -89,10 +89,12 @@ const checkpointPage = (index, committed) => ({
   title: obs('Checkpoint'), index: obs(index), committed: obs(committed), commitLoading: obs(false)
 });
 /* Builds a panel in the page.allPanels form: pluginKey and panelKey as functions, and an
- * `input` key in panelState only when the panel takes an answer. */
+ * `input` key in panelState only when the panel takes an answer. An answerable panel is
+ * multi-attempt unless its content says otherwise. */
 const panel = (pluginKey, key, content, input, extra) => ({
   pluginKey: obs(pluginKey), panelKey: obs(key),
-  panelState: obs(Object.assign({ content }, input === undefined ? {} : { input }, extra || {}))
+  panelState: obs(Object.assign(input === undefined ? { content }
+    : { content: Object.assign({ singleAttempt: false }, content), input }, extra || {}))
 });
 
 function baseRoot(flowPages, containerPages, trips = []) {

@@ -715,7 +715,8 @@ const captureLtRun = async (opts) => {
     const h = Object.prototype.hasOwnProperty.call(HANDLERS, pk) ? HANDLERS[pk] : null;
     const r = h ? h(c, inp) : null;
     const type = r ? r.type : 'unmapped';
-    const attempts = U(c.singleAttempt) === true ? 'single' : 'multi';
+    // Only a literal false says multi; an absent or odd flag is held like single-attempt.
+    const one = U(c.singleAttempt), attempts = one === false ? 'multi' : 'single';
     const at = String(U(c.assessmentType) || 'noAssessment');
 
     const item = {
@@ -742,6 +743,7 @@ const captureLtRun = async (opts) => {
       parent_item_id: parentId || null
     };
     if (r) {
+      if (one !== true && one !== false) item.capture_note = `content.singleAttempt is ${typeof one}, not a boolean, so the item is held as single-attempt`;
       if (r.input_mode) item.input_mode = r.input_mode;
       if (r.media) item.media = r.media;
       if (r.options) item.options = r.options;

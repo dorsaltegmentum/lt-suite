@@ -335,7 +335,7 @@ def plan(mod: dict, answers: dict | None, include_rat: bool, cfg=None, *, record
             if from_sheet:
                 entry["answer_source"] = "rat-sheet"
             _skip_entries(it, p, idx, entry, state, lock)
-            if (it.get("attempts") == "single" and state in ("drafted", "rat-sheet")
+            if (it.get("attempts") != "multi" and state in ("drafted", "rat-sheet")
                     and entry["fillable"] and not approved):
                 # emit_fill.py refuses this write, so the plan holds it too, and the report
                 # lists it skipped instead of asking for a note per item.
@@ -442,7 +442,7 @@ def manual_mode_pages(mod: dict, pl: dict) -> list[dict]:
                              "detail": f"at or after page {idx}, which holds the submitted "
                                        f"single-attempt item {it['item_id']}"})
     singles = {p.get("page_index") for p in mod.get("pages", [])
-               if any(i.get("attempts") == "single" for i in p.get("items", []))}
+               if any(i.get("attempts") != "multi" for i in p.get("items", []))}
     for row in (pl.get("check_answer") or {}).get("items", []):
         if row["page"] in singles:
             out.append({"page_index": row["page"], "rule": "check-answer-single", "item_id": None,
@@ -550,7 +550,7 @@ def render(pl: dict) -> None:
             mark = "  " if it["fillable"] else "! "
             print(f"  {mark}{it['item_id']:<12} {it['type']:<22} {it['method']:<12} "
                   f"{it['occupancy']:<18} {it['draft_state']}")
-            if it.get("attempts") == "single":
+            if it.get("attempts") != "multi":
                 print(f"      single-attempt: {single_state(it)}")
             src = it.get("placements_source")
             if src == "label_placements":

@@ -91,7 +91,7 @@ def _suspect(panel):
 
 def _item_lines(item):
     limits = item.get("constraints") or {}
-    flags = [item["type"], "SINGLE-ATTEMPT" if item.get("attempts") == "single" else "",
+    flags = [item["type"], "SINGLE-ATTEMPT" if item.get("attempts") != "multi" else "",
              "graded" if item.get("assessment_type") == "graded" else "",
              "" if item.get("commit_state") in (None, "open") else item["commit_state"],
              "answered" if item.get("answered") else "",

@@ -511,7 +511,7 @@ def build_jobs(mod: dict, ans: dict, args, cfg, *, approvals_path: Path | None,
     single_keys: dict[int, list[str]] = {}
     for p in mod["pages"]:
         for it in p["items"]:
-            if it.get("attempts") == "single":
+            if it.get("attempts") != "multi":
                 single_keys.setdefault(p["page_index"], []).append(str(it["panel_key"]))
     # A submitted single-attempt item the plan passed: a script on its page or a later one
     # runs only while the item reads read-only.
@@ -543,7 +543,7 @@ def build_jobs(mod: dict, ans: dict, args, cfg, *, approvals_path: Path | None,
             raise Refusal(f"{iid}: drafted but not in the capture")
         p, cap = caps[iid]
         idx = p["page_index"]
-        if cap.get("attempts") == "single" and iid not in appr:
+        if cap.get("attempts") != "multi" and iid not in appr:
             refused.append({"item": iid, "page": idx, "reason": "refused-single-attempt",
                             "detail": "single-attempt; answers.json carries no single_attempt_approval"})
             continue
@@ -721,7 +721,7 @@ def build_jobs(mod: dict, ans: dict, args, cfg, *, approvals_path: Path | None,
             iid = cap["item_id"]
             if iid in exclude or (only_items is not None and iid not in only_items):
                 continue
-            if cap.get("attempts") == "single" and iid not in appr:
+            if cap.get("attempts") != "multi" and iid not in appr:
                 refused.append({"item": iid, "page": idx, "reason": "refused-single-attempt"})
                 continue
             if iid not in planned or not planned[iid][1]["fillable"]:
@@ -1743,7 +1743,7 @@ def cmd_approve(args, cfg) -> int:
     it = items.get(args.item)
     if it is None:
         raise Refusal(f"{args.item} is not an item of {mod['module_id']}")
-    if it.get("attempts") != "single":
+    if it.get("attempts") == "multi":
         raise Refusal(f"{args.item} is not single-attempt in the capture; an approval for nothing is a "
                       f"mistake, not a no-op")
     if not (args.quote or "").strip():

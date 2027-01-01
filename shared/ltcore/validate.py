@@ -834,7 +834,7 @@ def rails_answers_vs_module(doc, module):
         if iid not in types:
             errs.append(f"{iid}: not an item in the capture this draft is bound to")
             continue
-        if a.get("single_attempt_approval") and items[iid].get("attempts") != "single":
+        if a.get("single_attempt_approval") and items[iid].get("attempts") == "multi":
             errs.append(f"{iid}: single_attempt_approval on an item the capture does not mark "
                         f"single-attempt; an approval for nothing is a mistake, not a no-op")
         if a.get("status") != "drafted":
@@ -1079,7 +1079,7 @@ def rails_fill(doc, ctx: _Ctx):
         iid = it["item_id"]
         captured = mod_items.get(iid) or {}
         attempts = captured.get("attempts") or it.get("attempts")
-        if (attempts == "single" and (it.get("result") in WRITTEN or it.get("attempted"))
+        if (attempts != "multi" and (it.get("result") in WRITTEN or it.get("attempted"))
                 and it.get("method") != "manual-todo"):
             typ = captured.get("type") or it.get("item_type")
             failed = "; a failed write still reached the panel" if it["result"] == "failed" else ""

@@ -77,6 +77,8 @@ class CatInput extends Model {
 
 const spies = () => ({ checkAnswer: 0, submit: 0 });
 function panel(env, key, plugin, st, own) {
+  // An answerable panel is multi-attempt unless its content says otherwise.
+  if (st.input) st.content = Object.assign({ singleAttempt: false }, st.content);
   const p = { attributes: { panelKey: key, pluginKey: plugin, panelState: st } };
   // A panel VM carries Check Answer and Submit handlers on the live page; none may be called.
   p.checkAnswer = () => { env.spy.checkAnswer++; };
@@ -212,7 +214,7 @@ function netTextPanel(env, key, n, mo) {
   const uuid = uuidFor(n);
   const model = env.model(uuid, mo);
   model.attributes.answer = '';
-  const st = { uuids: uuid, content: { question: 'Q' }, input: model };
+  const st = { uuids: uuid, content: { question: 'Q', singleAttempt: false }, input: model };
   return { p: { attributes: { panelKey: String(key), pluginKey: 'text-question', panelState: st } }, model, uuid };
 }
 

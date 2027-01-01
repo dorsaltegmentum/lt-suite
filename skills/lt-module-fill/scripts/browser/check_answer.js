@@ -115,7 +115,7 @@ const LtCheck = (function (G) {
         items[key]={plugin_key:plugin,attempts:'multi',assessment_type:'noAssessment'};continue;
       }
       if ('input' in st) {
-        items[key]={plugin_key:plugin,attempts:f.U(c.singleAttempt)===true?'single':'multi',
+        items[key]={plugin_key:plugin,attempts:f.U(c.singleAttempt)===false?'multi':'single',
           assessment_type:String(f.U(c.assessmentType)||'noAssessment')};continue;
       }
       let value='';

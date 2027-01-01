@@ -19,8 +19,8 @@
  *     its captured title hash and hold a reachable flow model; any miss refuses the batch.
  *  2. THE PAGE. The page must be a content page with the captured title. A checkpoint
  *     carries no allPanels and the report page mirrors real panels.
- *  3. SINGLE ATTEMPT. A panel the capture marks single-attempt, or whose live content reads
- *     singleAttempt true, is never written unless its job carries single_attempt_approved,
+ *  3. SINGLE ATTEMPT. A panel the capture marks single-attempt, or whose live singleAttempt
+ *     is not literally false, is never written unless its job carries single_attempt_approved,
  *     which emit_fill.py sets only from an approval recorded in the run's approvals.json.
  *     Nothing in this file clicks anything: no Submit, no Check Answer, no radio. Writes go
  *     through the models. On the page of a submitted single-attempt item the plan passed,
@@ -559,7 +559,7 @@ const LtFillLib = (function () {
       pe = Object.assign({}, pe, {occupied: filled > 0});
     }
     // rail 3: the capture's flag, the live flag and the probe's flag, any one of them.
-    const single = ctx.singleKeys.has(key) || U(c.singleAttempt) === true || (pe && pe.single_attempt === true);
+    const single = ctx.singleKeys.has(key) || U(c.singleAttempt) !== false || (pe && pe.single_attempt === true);
     if (single && job.single_attempt_approved !== true) { rec.result = 'refused-single-attempt'; return rec; }
     if (single) rec.single_attempt = 'approved-write-only';
     if ((pe && pe.read_only === true) || readOnlyOf(raw) === true) { rec.result = 'read-only-refused'; return rec; }
