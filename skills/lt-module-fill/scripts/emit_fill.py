@@ -460,6 +460,7 @@ def plan_fields(pl: dict, mod: dict) -> dict:
         "never_navigated_pages": sorted(never_pages),
         "report_pages": pl.get("report_pages") or [],
         "checkpoint_pages": pl.get("checkpoint_pages") or [],
+        "manual_mode_pages": pl.get("manual_mode_pages") or [],
         "flow_pages": pl.get("flow_pages") or [],
         "pages": [{"page_index": p.get("page_index"), "page_no": p.get("page_no"), "url": p.get("url")}
                   for p in pl["pages"]],
@@ -1818,7 +1819,7 @@ def cmd_approve(args, cfg) -> int:
     if not args.answers:
         raise Refusal(f"{args.item}: an approval covers one draft; pass --answers <answers.json>")
     ans, apath = load(args.answers), Path(args.answers).resolve()
-    text = apath.read_bytes().decode("utf-8")
+    text = apath.read_bytes().decode("utf-8-sig")
     check_binding(mod, ans)
     draft = next((a for a in ans.get("items", []) if a.get("item_id") == args.item), None)
     if (draft or {}).get("skip_reason") == "rat-sheet":

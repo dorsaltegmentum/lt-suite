@@ -71,3 +71,20 @@ def test_a_byte_order_mark_changes_no_result(tool, tmp_path, run_py):
     assert "Traceback" not in out + got
     assert "usage:" not in out, out
     assert (marked, "BOM" in got) == (plain, False), json.dumps([out[-600:], got[-600:]], indent=1)
+
+
+def test_an_approval_reaches_a_marked_answers_file(tmp_path, run_py):
+    path, raw = tmp_path / "answers.json", (FIX / "modules/module-c1-r104.json").read_bytes()
+    (tmp_path / "module.json").write_bytes(raw)
+    path.write_bytes((FIX / "answers/answers-c1-r104.json").read_bytes())
+    module = json.loads(raw)
+    single = {i["item_id"] for p in module["pages"] for i in p["items"] if i.get("attempts") != "multi"}
+    drafted = [i["item_id"] for i in json.loads(path.read_bytes())["items"]
+               if i["item_id"] in single and i.get("status") == "drafted"]
+    path.write_bytes(b"\xef\xbb\xbf" + path.read_bytes())
+    r = run_py(str(SKILLS / "lt-module-fill/scripts/emit_fill.py"), "approve", "--module", "module.json", "--answers",
+               "answers.json", "--item", drafted[0], "--quote", f"Yes, fill {drafted[0]}", cwd=tmp_path,
+               env={"LT_SUITE_DATA": str(tmp_path / "data")})
+    assert r.returncode == 0, r.stdout + r.stderr
+    row = next(i for i in json.loads(path.read_text(encoding="utf-8-sig"))["items"] if i["item_id"] == drafted[0])
+    assert row["single_attempt_approval"]["approval_id"] == r.stdout.strip()

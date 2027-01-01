@@ -119,6 +119,7 @@ import datetime as dt  # noqa: E402
 import hashlib  # noqa: E402
 import json  # noqa: E402
 import os  # noqa: E402
+import shlex  # noqa: E402
 import subprocess  # noqa: E402
 import tempfile  # noqa: E402
 
@@ -550,7 +551,7 @@ def build(mod, ans, raw_receipts, notes, answers_path, receipts_path, *, save_wa
                 reason = ("answers.json changed since the payload was built "
                           f"(payload {str(pinned_answers)[:16]}, current {answers_digest[:16]}). "
                           f"If no written draft changed, run emit_fill.py repin --module <module.json> "
-                          f"--answers <answers.json>; it checks every job and never writes answers.json")
+                          f"--answers <answers.json> --payload {shlex.quote(str(ppath))}; it checks every job and never writes answers.json")
                 if pinned_answers != answers_digest:
                     repin = emit_fill.repin_record(ppath, digest, pinned_answers, answers_digest)
                     if repin is None:
