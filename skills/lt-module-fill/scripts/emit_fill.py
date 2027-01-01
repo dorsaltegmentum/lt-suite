@@ -1468,6 +1468,11 @@ def _module_dir(args, cfg) -> tuple[Path, Path]:
     return out, ppath
 
 
+def _print_manifest(man: dict, path: Path) -> None:
+    if any(c.get("runner_payload") for c in man["calls"]):
+        print(f"on need:'payload' (inline hosts): calls[].runner_payload in {path}")
+
+
 def cmd_scripts(args, cfg) -> int:
     out, ppath = _module_dir(args, cfg)
     pay = load(ppath)
@@ -1488,9 +1493,8 @@ def cmd_scripts(args, cfg) -> int:
                         stub=stub, render=not args.no_render, only_pages=parse_pages(args.pages))
     for c in man["calls"]:
         where = c["rendered"] or c["source"]
-        if c.get("runner_payload"):
-            print("runner payload: " + json.dumps(c["runner_payload"]))
         print(f"{c['kind']:<10} pages {','.join(map(str, c['pages'])):<10} {c['name']:<34} -> {where}")
+    _print_manifest(man, out / "scripts.json")
     for note in man["notes"]:
         print(f"note: {note}")
     if not args.no_render and man["calls"]:
@@ -2491,9 +2495,8 @@ def cmd_calibrate(args, cfg) -> int:
                         render=not args.no_render, prefix="_calibrate", force_uncalibrated=True,
                         only_singles=True)
     for c in man["calls"]:
-        if c.get("runner_payload"):
-            print("runner payload: " + json.dumps(c["runner_payload"]))
         print(f"{c['kind']:<10} pages {','.join(map(str, c['pages'])):<6} {c['name']:<40} -> {c['rendered'] or c['source']}")
+    _print_manifest(man, out / "scripts_calibrate.json")
     for note in man["notes"]:
         print(f"note: {note}")
     page = next(k for k, v in pay["pages"].items() if v["jobs"])

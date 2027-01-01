@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import hashlib
+import os
 import shutil
 import subprocess
 import sys
@@ -1056,6 +1057,20 @@ def test_inline_fill_and_verify_share_cached_runner_without_payload_data(eight):
         assert call.get('ticket', 'T-secret') not in body
         assert not re.search(r'"html"\s*:', body)
     assert len(bodies) == 1
+
+
+def test_scripts_and_calibrate_name_the_manifest_instead_of_printing_it(eight):
+    for args, name in ((("scripts",), "scripts.json"),
+                       (("calibrate", "--module", "module.json", "--answers", "answers.json", "--item", "p3-30"),
+                        "scripts_calibrate.json")):
+        r = eight.emit(*args, "--out", "out", "--stub")
+        assert r.returncode == 0, r.stdout + r.stderr
+        path = eight.tmp / "out" / name
+        assert "body_sha256" not in r.stdout and "payload_path" not in r.stdout
+        assert [line for line in r.stdout.splitlines() if "runner_payload" in line and str(Path("out") / name) in line]
+        assert all(Path(c["runner_payload"]["path"]).is_file() for c in eight.read(f"out/{name}")["calls"])
+        if os.name == "posix":
+            assert path.stat().st_mode & 0o777 == 0o600
 
 
 # ---- the core-bundle client_sig and the run-data receipts (0.2.3 c1 records, run-data PUT) -------------

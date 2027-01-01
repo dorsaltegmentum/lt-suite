@@ -155,7 +155,7 @@ _INLINE = """Inline protocol (render --cache sends a loader; the page cache or b
 2. On need:"payload", render again with --stub instead of --cache; keep form, arguments, plan and net flags. For a large payload add --chunk-bytes 20000, run each chunk in order, and compare its {i,len,sha16} receipt with the printed one. Stop on any mismatch and render a fresh set.
 3. Run the stub at the top-level path. Its receipt is the target's receipt.
 4. Start every later call at step 1. A miss ran nothing.
-Fill, verify, check and probe: the loader is calls[].rendered in scripts.json. On a miss, run that call's runner_payload.chunks in order, then runner_payload.path once. check and check-verify print the same under payload.
+Fill, verify, check and probe: the loader is calls[].rendered in scripts.json (calibrate: scripts_calibrate.json). On a miss, run that call's runner_payload.chunks in order, then runner_payload.path once. check and check-verify print the same under payload.
 reason: not-cached, storage-blocked, cache-corrupt (entry removed), not-cacheable (generated code), server-unreachable, server-timeout, server-http-<status>, server-mismatch, server-too-large; policy-<reason> names the plan policy. All continue at step 2.
 fatal stub-no-decompression: render --stub --no-compress. Never drop the SHA-256 check or type page code by hand."""
 ADAPTER_TEXT = {
