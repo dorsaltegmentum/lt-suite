@@ -55,23 +55,49 @@ def _instance_path(dest, family, weight, italic):
     return dest / f"{family}-{_style_name(weight, italic).replace(' ', '')}.ttf"
 
 
-def _cut(src, dest, family, weight, italic, opsz):
-    """A static instance of a variable font at one weight (and optical size), renamed."""
+def _cached(folder, key, make):
+    """make()'s font bytes, kept in <cache>/font-cache/<folder>/ under the hash of key."""
+    name = hashlib.sha256(repr(key).encode()).hexdigest()
+    cached = style.cache_dir("font-cache", folder) / f"{name}.ttf"
+    if cached.exists():
+        return cached.read_bytes()
+    data = make()
+    with tempfile.NamedTemporaryFile(dir=cached.parent, suffix=".tmp", delete=False) as tmp:
+        tmp.write(data)
+    Path(tmp.name).replace(cached)
+    return data
+
+
+@lru_cache(maxsize=8)
+def _instantiate(src, loc):
+    """Variable font bytes cut to one static location. This is the slowest step of a cold build."""
+    import fontTools
+
+    def make():
+        from fontTools.ttLib import TTFont
+        from fontTools.varLib.instancer import instantiateVariableFont
+        buf = io.BytesIO()
+        instantiateVariableFont(TTFont(io.BytesIO(src), recalcTimestamp=False), dict(loc)).save(buf)
+        return buf.getvalue()
+    return _cached("instances", (fontTools.version, hashlib.sha256(src).hexdigest(), loc), make)
+
+
+def _static(path, weight, italic):
+    """The font as a static TTFont: a variable file is cut at the weight and optical size. Faces that share a
+    file and a location (an italic without its own file) share one cut."""
     from fontTools.ttLib import TTFont
-    from fontTools.varLib.instancer import instantiateVariableFont
-    f = TTFont(str(src))
-    axes = {a.axisTag: a for a in f["fvar"].axes}
-    loc = {}
-    for tag, a in axes.items():
-        if tag == "wght":
-            loc[tag] = max(a.minValue, min(a.maxValue, weight))
-        elif tag == "opsz":
-            loc[tag] = max(a.minValue, min(a.maxValue, opsz or E.FS))
-        elif tag == "ital":
-            loc[tag] = 1 if italic else 0
-        else:
-            loc[tag] = a.defaultValue
-    f = instantiateVariableFont(f, loc)
+    src = Path(path).read_bytes()
+    f = TTFont(io.BytesIO(src))
+    if "fvar" not in f:
+        return f
+    want = {"wght": weight, "ital": 1 if italic else 0, "opsz": E.OPSZ or E.FS}
+    loc = tuple((a.axisTag, max(a.minValue, min(a.maxValue, want.get(a.axisTag, a.defaultValue)))) for a in f["fvar"].axes)
+    return TTFont(io.BytesIO(_instantiate(src, loc)))
+
+
+def _cut(src, dest, family, weight, italic):
+    """A static instance of a variable font at one weight (and optical size), renamed."""
+    f = _static(src, weight, italic)
     style_name = _style_name(weight, italic)
     ps = f"{family}-{style_name.replace(' ', '')}"
     name = f["name"]
@@ -115,7 +141,7 @@ def static_set():
         if _is_variable(p) and permission == "modify":
             sfam = _static_name(fam)
             if not _instance_path(dest, sfam, w, it).exists():
-                _cut(p, dest, sfam, w, it, E.OPSZ)
+                _cut(p, dest, sfam, w, it)
             rename[fam] = sfam
         else:
             d = str(Path(p).resolve().parent)
@@ -141,31 +167,14 @@ def _subset(path, text, weight, italic):
     if permission == "whole":
         return Path(path).read_bytes(), "truetype"
     import fontTools
-    src = Path(path).read_bytes()
-    key = hashlib.sha256(src)
-    key.update(repr((fontTools.version, text, weight, italic, E.OPSZ or E.FS)).encode())
-    cached = style.cache_dir("font-cache", "subsets") / f"{key.hexdigest()}.ttf"
-    if cached.exists():
-        return cached.read_bytes(), "truetype"
-    data = _make_subset(path, text, weight, italic)
-    with tempfile.NamedTemporaryFile(dir=cached.parent, suffix=".tmp", delete=False) as tmp:
-        tmp.write(data)
-    Path(tmp.name).replace(cached)
-    return data, "truetype"
+    source = hashlib.sha256(Path(path).read_bytes()).hexdigest()
+    key = (source, fontTools.version, text, weight, italic, E.OPSZ or E.FS)
+    return _cached("subsets", key, lambda: _make_subset(path, text, weight, italic)), "truetype"
 
 
 def _make_subset(path, text, weight, italic):
     from fontTools import subset
-    from fontTools.ttLib import TTFont
-    f = TTFont(str(path))
-    if "fvar" in f:
-        from fontTools.varLib.instancer import instantiateVariableFont
-        axes = {a.axisTag: a for a in f["fvar"].axes}
-        loc = {t: (max(a.minValue, min(a.maxValue, weight)) if t == "wght" else
-                   (1 if italic else 0) if t == "ital" else
-                   max(a.minValue, min(a.maxValue, E.OPSZ or E.FS)) if t == "opsz" else a.defaultValue)
-               for t, a in axes.items()}
-        f = instantiateVariableFont(f, loc)
+    f = _static(path, weight, italic)
     opts = subset.Options()
     opts.layout_features = ["*"]
     opts.name_IDs = ["*"]

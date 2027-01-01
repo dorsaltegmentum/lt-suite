@@ -35,3 +35,20 @@ def test_font_subset_is_cut_once(tmp_path, monkeypatch):
     font.write_bytes(b"changed")
     fontset._subset(font, "ab", 500, False)
     assert len(cuts) == 3
+
+
+def test_faces_of_one_file_share_one_instance(tmp_path, monkeypatch):
+    import fontset
+    import ltcore.fonts
+    from fontTools.varLib import instancer
+    font = ltcore.fonts.FONTS_DIR / "noto-sans-mono" / "NotoSansMono-Variable.ttf"
+    cuts, real = [], instancer.instantiateVariableFont
+    monkeypatch.setattr(fontset.style, "cache_dir", lambda *a: tmp_path)
+    monkeypatch.setattr(instancer, "instantiateVariableFont", lambda f, loc: cuts.append(loc) or real(f, loc))
+    fontset._instantiate.cache_clear()
+    upright = fontset._cut(font, tmp_path, "X", 700, False)
+    italic = fontset._cut(font, tmp_path, "X", 700, True)
+    fontset._instantiate.cache_clear()                 # another process reads the cut from the cache folder
+    assert fontset._make_subset(font, "ab", 700, False)
+    assert len(cuts) == 1
+    assert upright.read_bytes() != italic.read_bytes()
