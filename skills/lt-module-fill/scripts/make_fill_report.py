@@ -864,8 +864,10 @@ def main(argv=None) -> int:
     from ltcore.streams import configure_utf8
     configure_utf8()
 
-    ap = argparse.ArgumentParser(description=__doc__,
-                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap = argparse.ArgumentParser(
+        description="Write fill-report.json from the run's receipts and notes, then validate it. "
+                    "<run> is <data>/runs/<module_id>. Notes keys: references/fill-notes.md.",
+        epilog="Exit: 0 written and valid (--check-notes: would build), 1 rejected or not validated, 3 input refused.")
     ap.add_argument("--module", required=True, type=Path)
     ap.add_argument("--answers", required=True, type=Path)
     ap.add_argument("--receipts", type=Path, help="default <run>/receipts.json")
@@ -874,7 +876,7 @@ def main(argv=None) -> int:
     ap.add_argument("--approvals", type=Path, help="default <run>/approvals.json when it exists")
     ap.add_argument("--out", type=Path, help="default <run>/fill-report.json")
     ap.add_argument("--validator", type=Path, help="validate.py to run (default the shared copy)")
-    ap.add_argument("--page-kinds", type=Path)
+    ap.add_argument("--page-kinds", type=Path, help="default <run>/page-kinds.json")
     ap.add_argument("--check-notes", action="store_true",
                     help="run every check, print each problem, write nothing")
     ap.add_argument("--config")

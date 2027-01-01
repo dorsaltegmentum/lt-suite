@@ -2634,7 +2634,10 @@ def main(argv=None) -> int:
     from ltcore.streams import configure_utf8
     configure_utf8()
 
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap = argparse.ArgumentParser(
+        description="Build the Lt fill scripts from answers.json and module.json, and record the run's receipts.",
+        epilog="Options: emit_fill.py <subcommand> --help. "
+               "Exit: 0 written, 2 nothing to emit, 3 input broken or refused, 4 refused by config.")
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("payload", help="answers.json + module.json -> fill-payload.json and plan.json")
     p.add_argument("--module", required=True)
@@ -2661,8 +2664,9 @@ def main(argv=None) -> int:
     s.add_argument("--lib-url", help="served mode: where `emit_fill.py serve` listens")
     _render_opts(s)
     _common(s)
-    for name,func in (("check",cmd_check),("check-verify",cmd_check_verify)):
-        c = sub.add_parser(name)
+    for name, text in (("check", "Check Answer scripts for verified multi-attempt items"),
+                       ("check-verify", "the fresh-load verify script for check receipts")):
+        c = sub.add_parser(name, help=text)
         c.add_argument("--module",required=True)
         c.add_argument("--out")
         if name=="check":

@@ -1073,6 +1073,17 @@ def test_scripts_and_calibrate_name_the_manifest_instead_of_printing_it(eight):
             assert path.stat().st_mode & 0o777 == 0o600
 
 
+def test_help_stays_short_and_keeps_the_exit_codes(kit, emit_mod):
+    fill, rep = (kit.run(name, "--help") for name in ("emit_fill.py", "make_fill_report.py"))
+    assert fill.returncode == rep.returncode == 0
+    for text in (fill.stdout, rep.stdout):
+        assert len(text.encode()) < 1800 and "Exit: 0 " in text
+    listed = {line.split()[0] for line in fill.stdout.splitlines() if line.startswith("    ") and line.strip()}
+    assert {"payload", "scripts", "approve", "record", "check", "check-verify", "repin", "calibrate",
+            "dialog-args", "serve", "djb2"} <= listed
+    assert "--check-notes" in rep.stdout
+
+
 # ---- the core-bundle client_sig and the run-data receipts (0.2.3 c1 records, run-data PUT) -------------
 OLD_SIG = "c1-17-86ae930c"
 
