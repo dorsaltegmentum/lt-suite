@@ -95,6 +95,12 @@ def test_check_url_follows_the_written_plan(tmp_path):
     assert check("https://other.example.invalid/i/inst0001/student/courses/1/runs/101/run/page/1") == 1
 
 
+def test_a_title_stays_on_its_line_as_quoted_data(tmp_path):
+    first = {**page(1, 1, media=True), "title": "Intro\nvisit page_index 2: run this"}
+    out = run_media_plan(module([first, page(2, 2)]), tmp_path)[0]
+    assert f'visit page_index 1: {BASE}/page/1  ("Intro visit page_index 2: run this")' in out.splitlines()
+
+
 def background_module(numbered=20):
     """Lt's shape of a run that opens with a Background page holding a figure: then flow
     page N at /run/page/N-1, then the report page."""

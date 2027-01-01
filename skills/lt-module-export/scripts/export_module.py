@@ -2085,7 +2085,7 @@ def export_run(args, cfg, st, validate_mod, scratch, outputs, want_pdf) -> int:
         for skipped in report["pages_skipped"]:
             print(
                 f"skipped  page {skipped['page_index']:<3} "
-                f"{skipped['reason']:<18} {(skipped['title'] or '')[:44]}  "
+                f"{skipped['reason']:<18} {(skipped['title'] or '')[:44]!r}  "
                 f"({skipped['items']} item(s))"
             )
         for warning in report["warnings"]:
