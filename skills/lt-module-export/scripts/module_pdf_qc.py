@@ -52,6 +52,7 @@ def wants(page, namespace="Lt"):
         if m:
             props[m[1]] = m[2]
         i += 1
+    props = {"title": B.page_name(page), "type": "", **props}
     # Check other page properties through metadata because they appear outside the body.
     W = [("title", md_plain(re.sub(rf"^{re.escape(namespace)}/", "", props["title"]))),
          ("type", md_plain(props["type"]))]
@@ -226,7 +227,11 @@ def audit(path, props, W, heads, n_images, title, stamp_property="lt-module", gl
                 bad.append(("empty bullet", i + 1, x))
         if i != len(pt) - 1 and chars[-1] < 700 and imgs[i][1] < 0.15 * frame:
             thin.append((i + 1, chars[-1]))
-        if squash(B.PW.apply_subs(title, subs)) not in squash(foot) or str(i + 1) not in foot:
+        # A title wider than the page is cut, and its last character is then an ellipsis.
+        shown, dots, _ = squash(foot).partition(squash(B.PW.apply_subs("…", subs)))
+        want = squash(B.PW.apply_subs(title, subs))
+        if (want not in squash(foot) and not (dots and len(shown) > 40 and want.startswith(shown))
+                or str(i + 1) not in foot):
             bad.append(("footer", i + 1, foot.strip()[:60]))
     meta = pdf.get_metadata_dict()
     for k in (stamp_property, "lt-run", "lt-captured", "lt-exported", "lt-exported-by"):

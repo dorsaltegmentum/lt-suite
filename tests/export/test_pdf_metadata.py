@@ -192,3 +192,103 @@ def test_full_schema_fill_review_passes_continuation_qc(run, make_config, tmp_pa
     assert rc == 0, err
     result = json.loads(out)
     assert result["pdf"]["passed"]
+
+
+def without_pdf_tools(monkeypatch):
+    """Hide every optional PDF tool: what a host with requirements.txt alone has."""
+    from ltcore import cleaners
+    real = cleaners._optional
+    monkeypatch.setattr(cleaners.shutil, "which", lambda name: None)
+    monkeypatch.setattr(cleaners, "_optional", lambda name: real(name) if name == "PIL.Image" else None)
+
+
+def photo(path, orientation):
+    """A JPEG with an Exif artist, a GPS position, a comment and a second image after its end."""
+    import io
+    from PIL import Image
+    exif = Image.Exif()
+    exif[0x0112] = orientation
+    exif[0x013B] = "MARKER-artist"
+    exif.get_ifd(0x8825).update({1: "S", 2: (33.0, 53.0, 20.0)})
+    image = Image.effect_noise((600, 450), 60).convert("RGB")
+    image.paste((255, 0, 0), (0, 0, 300, 225))
+    main = io.BytesIO()
+    image.save(main, "JPEG", exif=exif, comment=b"MARKER-comment")
+    path.write_bytes(main.getvalue() * 2)
+
+
+@pytest.mark.parametrize("orientation", [1, 6])
+def test_photo_is_upright_and_loses_its_metadata_without_pdf_tools(
+        pdf_modules, page_dir, make_config, tmp_path, monkeypatch, orientation):
+    import pypdfium2 as pdfium
+    import pypdfium2.raw as raw
+    from ltcore import config
+    render, _ = pdf_modules
+    without_pdf_tools(monkeypatch)
+    photo(page_dir / "assets" / "photo.jpg", orientation)
+    page = page_dir / "page.md"
+    page.write_text("title:: Lt/1.1 Demo\ntype:: x\n\n- # Page 1\n\t- ## Q1\n"
+                    "\t\t- ![Photo](../assets/photo.jpg)\n", encoding="utf-8", newline="\n")
+    out = tmp_path / "pdf"
+    assert render.build_pdfs(page, out, config.load(make_config())) == 0
+    pdfs = list(out.glob("*.pdf"))
+    assert pdfs
+    for path in pdfs:
+        assert b"/Info" not in path.read_bytes() and not any(metadata(path).values())
+        with pdfium.PdfDocument(path) as doc:
+            image, = doc[0].get_objects(filter=[raw.FPDF_PAGEOBJ_IMAGE])
+            data = bytes(image.get_data(decode_simple=True))
+            pixels = image.get_bitmap().to_pil().convert("RGB")
+        assert data[:2] == b"\xff\xd8" and b"MARKER" not in data and b"Exif" not in data
+        w, h = pixels.size
+        assert (w > h) == (orientation == 1)
+        # Orientation 6 stores the scene turned; its red corner belongs at the top right.
+        r, g, b = pixels.getpixel((w // 4 if orientation == 1 else 3 * w // 4, h // 4))
+        assert r > 200 and g < 60 and b < 60
+
+
+def test_long_title_is_cut_in_the_footer(pdf_modules, page_dir, make_config, tmp_path):
+    import module_pdf_qc
+    import pypdfium2 as pdfium
+    from ltcore import config
+    render, _ = pdf_modules
+    title = ("1.1 " + "Integrated cardiovascular and respiratory physiology in exercise " * 4).strip()
+    page = page_dir / "page.md"
+    page.write_text(f"title:: Lt/{title}\ntype:: x\n\n- # Page 1\n\t- ## Q1\n"
+                    "\t\t- A plain answer.\n", encoding="utf-8", newline="\n")
+    out = tmp_path / "pdf"
+    assert render.build_pdfs(page, out, config.load(make_config()), final=False) == 0
+    with pdfium.PdfDocument(next(out.glob("*.pdf"))) as doc:
+        foot = module_pdf_qc.page_texts(doc)[0][1]
+    assert "1.1 Integrated cardiovascular" in foot and "…" in foot
+
+
+@pytest.mark.parametrize("head, front", [
+    ("title:: Lt/1.1 Demo\n", ""),
+    ("type:: x\n", ""),
+    ("title:: Lt/1.1 Demo\ntype:: x\n",
+     "- My own note\n\t- a kept child\n- Source: a fictional page\n"),
+], ids=["no-type", "no-title", "front-note-with-child"])
+def test_edited_graph_page_still_builds(pdf_modules, page_dir, make_config, tmp_path, head, front):
+    import pypdfium2 as pdfium
+    from ltcore import config
+    render, _ = pdf_modules
+    page = page_dir / "Lt___1.1 Demo.md"
+    page.write_text(head + "\n" + front + "- # Page 1\n\t- ## Q1\n\t\t- A plain answer.\n",
+                    encoding="utf-8", newline="\n")
+    out = tmp_path / "pdf"
+    assert render.build_pdfs(page, out, config.load(make_config()), final=False) == 0
+    path = next(out.glob("*.pdf"))
+    assert path.name.startswith("1.1 Demo (")
+    with pdfium.PdfDocument(path) as doc:
+        text = doc[0].get_textpage().get_text_bounded()
+    kept = ["My own note", "a kept child", "Source: a fictional page"] if front else []
+    assert all(want in text for want in ["A plain answer.", *kept])
+
+
+def test_no_qc_without_draft_is_a_usage_error(pdf_modules, make_config, tmp_path, monkeypatch, capsys):
+    render, _ = pdf_modules
+    monkeypatch.setattr(sys, "argv", ["module_pdf.py", str(tmp_path / "x.md"), "--out", str(tmp_path / "y"),
+                                      "--no-qc", "--config", str(make_config())])
+    assert render.main() == 3
+    assert "add --draft" in capsys.readouterr().err

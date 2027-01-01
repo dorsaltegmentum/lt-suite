@@ -44,7 +44,7 @@ try:
     from reportlab.lib.colors import HexColor
     from reportlab.lib.enums import TA_CENTER
     from reportlab.lib.pagesizes import A4
-    from PIL import Image as PILImage, ImageChops
+    from PIL import Image as PILImage, ImageChops, ImageOps
     import fontTools.ttLib  # noqa: F401  (probe: PDF export needs fontTools)
     MISSING_DEPENDENCY = ""
 except ModuleNotFoundError as e:
@@ -229,9 +229,16 @@ def outline(path):
     return props, root
 
 
+def page_name(path):
+    """The Logseq page name of a graph file, for a page with no title:: property."""
+    return Path(path).stem.replace("___", "/")
+
+
 def parse(path):
-    """Group outline nodes beneath headings while retaining properties and front matter."""
+    """Group outline nodes beneath headings while retaining properties and front matter.
+    A front note with children or a body becomes an untitled block."""
     props, root = outline(path)
+    props.setdefault("title", page_name(path))
     front, blocks, blk = [], [], None
     for n in root.kids:
         if n.text.startswith("# "):
@@ -240,8 +247,10 @@ def parse(path):
         elif n.text in ("", "---") and not n.kids and not n.body:
             continue
         elif blk is None:
-            assert not n.kids and not n.body, f"front line with children: {n.text!r}"
-            front.append(n.text)
+            if n.kids or n.body:
+                blocks.append({"title": "", "kids": [n]})
+            else:
+                front.append(n.text)
         else:
             blk["kids"].append(n)
     return props, front, blocks
@@ -514,12 +523,28 @@ def K(f, kind, txt=""):
     return f
 
 
-def opaque(path):
-    """Composite transparent images onto white so every palette displays them consistently."""
+def embeddable(path):
+    """Cache the image upright and without metadata, with transparency composited onto white."""
+    from ltcore.cleaners import jpeg_without_metadata
     im = PILImage.open(path)
-    if im.mode not in ("RGBA", "LA", "PA") and "transparency" not in im.info:
+    turned = im.getexif().get(0x0112, 1) != 1
+    out = os.path.join(IMAGE_CACHE, hashlib.sha1(path.encode()).hexdigest()[:16])
+    if im.format in ("JPEG", "MPO"):
+        out += ".jpg"
+        if not os.path.exists(out):
+            clean = None if turned else jpeg_without_metadata(Path(path).read_bytes())
+            if clean is None:       # only a turned or unreadable file pays for a second encoding
+                upright = ImageOps.exif_transpose(im).convert("RGB")
+                upright.info.clear()
+                upright.save(out, quality=95)
+            else:
+                Path(out).write_bytes(clean)
+        return out
+    if turned:
+        im = ImageOps.exif_transpose(im)
+    elif im.mode not in ("RGBA", "LA", "PA") and "transparency" not in im.info:
         return path
-    out = os.path.join(IMAGE_CACHE, hashlib.sha1(path.encode()).hexdigest()[:16] + ".png")
+    out += ".png"
     if not os.path.exists(out):
         rgba = im.convert("RGBA")
         flat = PILImage.new("RGB", rgba.size, "white")
@@ -625,7 +650,7 @@ def image_flow(alt, path, note, st):
     if vector:
         w, h = svg_size(path)[2:]
     else:
-        path = opaque(path)
+        path = embeddable(path)
         w, h = PILImage.open(path).size
     width = min(AVAIL_W, w * 72 / IMG_MIN_DPI)
     height = width * h / w
@@ -769,11 +794,22 @@ def node_flows(n, k, level, theme, st, page_dir):
     return out + body_flows(n.body, level, theme, st)
 
 
+def running_title(title):
+    """The footer title, cut to the frame width less room for the page number."""
+    def width(text):
+        return sum(stringWidth(c, PW.GLYPH_RUNS.get(c, PW.SANS), 7.5) for c in PW.apply_subs(text))
+    cut = title
+    while width(cut) > AVAIL_W - 30:
+        cut = cut.rstrip("…")[:-1].rstrip() + "…"
+    return cut
+
+
 class MDoc(PW.Doc):
     """Record flowable placement, split pages, continuation labels, and vector image positions."""
 
     def __init__(self, *a, **kw):
         PW.Doc.__init__(self, *a, **kw)
+        self.doc_title = running_title(self.doc_title)
         self.kinds, self.splits, self.split_conts = [], [], set()
         self.vectors = []
 
@@ -904,9 +940,10 @@ def make_story(model, theme, st, conts, glue):
             i += 1
 
     for blk in blocks:
-        ctx["grp"] = group(blk["title"])
-        ctx["pend"].append(K(Paragraph(mk(blk["title"], theme), st["block"]), "heading",
-                             blk["title"]))
+        ctx["grp"] = group(blk["title"]) if blk["title"] else None
+        if blk["title"]:
+            ctx["pend"].append(K(Paragraph(mk(blk["title"], theme), st["block"]), "heading",
+                                 blk["title"]))
         nodes(blk["kids"], 0)
         flush()
     return story
@@ -1154,7 +1191,7 @@ def build_pdfs(page, out, cfg, *, assets=(), render=None, qc=True, final=True) -
         PW.register_fonts(faces)
         text = page.read_text(encoding="utf-8")
         plan = PW.plan_glyphs(
-            {c for c in html.unescape(text) if ord(c) > 127} | set("⚠—–·"), faces, cfg)
+            {c for c in html.unescape(text) if ord(c) > 127} | set("⚠—–·…"), faces, cfg)
     except ModuleNotFoundError as e:
         return _dependency_error(e.name)
     except (OSError, UnicodeError) as e:
@@ -1235,8 +1272,6 @@ def main() -> int:
     ap.add_argument("--config", type=Path, help="configuration file")
     ap.add_argument("--data-dir", type=Path, help="accepted for CLI symmetry")
     args = ap.parse_args()
-    if args.no_qc and not args.draft:
-        ap.error("a PDF is finalised only after it passed QC; add --draft")
 
     try:
         PW.require_reportlab()
