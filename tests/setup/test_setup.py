@@ -998,3 +998,21 @@ def test_locate_probes_no_tool_that_setup_does_not_start(setup, capsys):
     # npx starts only the optional Playwright server; doctor checks it for that adapter.
     assert setup.main(["locate", "--json"]) == 0
     assert set(json.loads(capsys.readouterr().out)["environment"]["tools"]) == {"uv", "node", "rsvg-convert"}
+
+
+def test_browser_questions_number_their_options():
+    text = (SCRIPTS.parent / "references/setup-questions.md").read_text(encoding="utf-8")
+    browser = text.split("## Browser", 1)[1].split("\n## ", 1)[0]
+    q1, rest = browser.split("ask Q2", 1)
+    q2, rest = rest.split("ask Q3", 1)
+    q4 = rest.split("ask Q4", 1)[1].split("ask Q5", 1)[0]
+    for part, values in ((q1, ["auto", "claude-in-chrome", "chrome-devtools-mcp", "manual-paste"]),
+                         (q2, ["chrome", "chrome-beta", "chrome-dev", "chrome-canary", "chromium", "edge",
+                               "brave", "vivaldi", "other"]), (q4, ["Auto-connect", "DevTools address"])):
+        for number, value in enumerate(values, 1):
+            assert re.search(rf"\b{number}\. [^\n]*?{value}", part), (number, value)
+
+
+def test_rat_question_names_the_doctor_flag_that_shows_the_counts():
+    text = (SCRIPTS.parent / "references/setup-questions.md").read_text(encoding="utf-8")
+    assert "`--verbose`" in text.split("## RAT", 1)[1].split("\n## ", 1)[0]

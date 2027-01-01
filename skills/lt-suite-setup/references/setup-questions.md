@@ -24,7 +24,7 @@ Ask each value separately. Show the loaded value or default. Skip a key the user
 1. "Do you keep RAT answer sheets in folders the agent may read to enter into Lt?"
    No (default) or Yes. Sheets never feed drafting.
 2. If yes, one folder per line. First: `rat.answers_dir`; rest: `rat.answers_dirs`.
-   Doctor prints each root and its file count. A folder must not overlap the data folder,
+   Add `--verbose` to the doctor step and show each root with its file count. A folder must not overlap the data folder,
    notes graph or curriculum root; if one is refused, name its key and ask again.
 3. Team RAT: From my sheets (`from_dir`); Ask each time (`ask`, default); Leave (`skip`). Key `rat.trat`.
 4. Individual RAT: Leave (`skip`, default); Enter my sheets (`from_dir`); Ask (`ask`). Key `rat.irat`.
@@ -50,19 +50,25 @@ With manual paste, say that each page's check call needs one paste.
 
 ## Browser
 
-- Browser path Q1 (`browser.adapter`): Automatic (`auto`, default), Claude in Chrome (`claude-in-chrome`),
-  a Chromium browser through lt-chrome (`chrome-devtools-mcp`), or Manual paste (`manual-paste`).
-  Automatic prefers Claude in Chrome, lt-chrome, Playwright MCP, then manual paste.
-  Claude in Chrome and Manual paste load no lt-chrome tools; skip Q2 to Q5 for them.
-- After Chromium or Automatic, ask Q2: which browser holds the signed-in Lt session?
-  `browser.chromium`: chrome (default), chrome-beta, chrome-dev, chrome-canary, chromium, edge, brave, vivaldi, other.
+Show numbered options; the user may answer with the number.
+
+- Browser path Q1 (`browser.adapter`):
+  1. Automatic (`auto`, default): Claude in Chrome, lt-chrome, Playwright MCP, then manual paste.
+  2. Claude in Chrome (`claude-in-chrome`).
+  3. A Chromium browser through lt-chrome (`chrome-devtools-mcp`).
+  4. Manual paste (`manual-paste`).
+
+  Options 2 and 4 load no lt-chrome tools; skip Q2 to Q5 for them.
+- After Chromium or Automatic, ask Q2: which browser holds the signed-in Lt session? `browser.chromium`:
+  1. chrome (default), 2. chrome-beta, 3. chrome-dev, 4. chrome-canary, 5. chromium, 6. edge, 7. brave, 8. vivaldi, 9. other.
 - After another browser, ask Q3 for the folder above the Profile Path at `chrome://version`
   (drop the final part, such as Default). Key `browser.chromium_user_data_dir`.
   Ask it for a listed browser only if doctor reports the folder missing.
-- After Chromium or Automatic, ask Q4 for the attach method. Auto-connect (default) needs version 144+,
-  remote debugging on at `chrome://inspect/#remote-debugging`, and the user's approval when prompted.
-  The other option is the DevTools address of a browser started with `--remote-debugging-port`
-  and its own `--user-data-dir`; recent browsers ignore the port on the default profile.
+- After Chromium or Automatic, ask Q4 for the attach method:
+  1. Auto-connect (default): version 144+, remote debugging on at `chrome://inspect/#remote-debugging`,
+     and the user's approval when prompted.
+  2. The DevTools address of a browser started with `--remote-debugging-port` and its own
+     `--user-data-dir`; recent browsers ignore the port on the default profile.
 - Only after the address option, ask Q5 for `browser.devtools_url`, such as `http://127.0.0.1:9222`.
   HTTP on `127.0.0.1` or `[::1]` with a port only. Auto-connect keeps this key empty.
 
