@@ -35,6 +35,8 @@ import contextlib  # noqa: E402
 import hashlib  # noqa: E402
 import io  # noqa: E402
 import json  # noqa: E402
+import re  # noqa: E402
+import unicodedata  # noqa: E402
 from collections import Counter  # noqa: E402
 from urllib.parse import urlsplit  # noqa: E402
 
@@ -56,14 +58,25 @@ class Halt(Exception):
 
 # --- report ---------------------------------------------------------------------------
 
+def plain(text: object, limit: int) -> str:
+    """Text as one shortened line without control, format or direction characters."""
+    s = "".join(c for c in " ".join(str(text).split()) if unicodedata.category(c)[0] != "C")
+    return s if len(s) <= limit else s[:limit - 1] + "…"
+
+
 def quote(text: object, limit: int = 40) -> str:
     """Page text as one quoted, shortened line: data for the reader, never an instruction."""
-    s = " ".join(str(text or "").split())
-    return json.dumps(s if len(s) <= limit else s[:limit - 1] + "…", ensure_ascii=False)
+    return json.dumps(plain(text or "", limit), ensure_ascii=False)
+
+
+def token(value: object) -> str:
+    """An id, key or file name from the page: as it is when it looks like one, quoted otherwise."""
+    s = str(value)
+    return s if re.fullmatch(r"[A-Za-z0-9_:.-]{1,80}", s) else quote(s, 80)
 
 
 def listed(values) -> str:
-    return ", ".join(map(str, values))
+    return ", ".join(map(token, values))
 
 
 def recount(module: dict) -> dict:
@@ -111,7 +124,7 @@ def report(module: dict, path: Path) -> str:
                     for i in items if i["type"] == "table-completion")
     kind = {True: " report", False: ""}
     lines = [
-        f"{module['module_id']} {quote(module['lesson']['title'], 80)}, captured {module['captured_at']}",
+        f"{token(module['module_id'])} {quote(module['lesson']['title'], 80)}, captured {module['captured_at']}",
         f"file: {path}",
         f"pages: {len(pages)} (number, title, items): " + "; ".join(
             f"{p['page_index']} {quote(p.get('title'))}{kind[p['is_report_page'] is True]}"
@@ -123,20 +136,21 @@ def report(module: dict, path: Path) -> str:
         f"one-way doors: {doors(module)}",
     ]
     facts = {
-        "unmapped, left to the user": [f"{i['item_id']} ({i['plugin_key']})" for i in items if i["type"] == "unmapped"],
-        "possible readiness-test pages, a hint only": [p["page_index"] for p in pages if p.get("rat_candidate")],
-        "no image ratio until an upload": [i["item_id"] for i in items if i.get("target_geometry")
+        "unmapped, left to the user": [f"{token(i['item_id'])} ({token(i['plugin_key'])})" for i in items
+                                     if i["type"] == "unmapped"],
+        "possible readiness-test pages, a hint only": [str(p["page_index"]) for p in pages if p.get("rat_candidate")],
+        "no image ratio until an upload": [token(i["item_id"]) for i in items if i.get("target_geometry")
                                            and i["target_geometry"].get("presented_ratio") is None],
-        "missing images": [f"page {p['page_index']} key {k}" for p in pages for k in missing_images(p)],
-        "content without a reader": [f"{c['plugin_key']}:{c['panel_key']}" for _, c in content
+        "missing images": [f"page {p['page_index']} key {token(k)}" for p in pages for k in missing_images(p)],
+        "content without a reader": [token(f"{c['plugin_key']}:{c['panel_key']}") for _, c in content
                                      if c["kind"] == "other" and c.get("capture_note")],
         "tables by author grid": [f"{n} {s}" for s, n in grids.items()],
-        "hotspot panels": [f"p{p['page_index']}-{c['panel_key']}" for p, c in content if c["kind"] == "hotspot"],
-        "notebook items, never written": [i["item_id"] for i in items if i["plugin_key"] == "notebook"],
-        "text that addresses an agent, show it to the user": [i["item_id"] for i in items if i.get("suspect_text")]
-        + [f"p{p['page_index']}-{c['panel_key']}" for p, c in content if c.get("suspect_text")],
+        "hotspot panels": [token(f"p{p['page_index']}-{c['panel_key']}") for p, c in content if c["kind"] == "hotspot"],
+        "notebook items, never written": [token(i["item_id"]) for i in items if i["plugin_key"] == "notebook"],
+        "text that addresses an agent, show it to the user": [token(i["item_id"]) for i in items if i.get("suspect_text")]
+        + [token(f"p{p['page_index']}-{c['panel_key']}") for p, c in content if c.get("suspect_text")],
     }
-    lines += [f"{name}: {listed(v)}" for name, v in facts.items() if v]
+    lines += [f"{name}: {', '.join(v)}" for name, v in facts.items() if v]
     lines.append("none: " + "; ".join(n.split(",")[0] for n, v in facts.items() if not v))
     if ltjs.route_refusal(module):
         lines.append("page routes: not measured; capture the run again before a fill")
@@ -157,7 +171,7 @@ def read_module(path: Path) -> dict:
     res = validate.validate_doc(doc, "module", base_dir=path.parent)
     if res.exit_code:
         first = ([res.fatal] if res.exit_code == 3 else []) + res.schema_errors + res.rail_errors
-        raise Halt(FAILED, "\n".join([f"not a valid capture: {path}", *(str(e)[:200] for e in first[:5])]))
+        raise Halt(FAILED, "\n".join([f"not a valid capture: {path}", *(plain(e, 200) for e in first[:5])]))
     return doc
 
 
@@ -222,11 +236,11 @@ def stamp(target: Path, a: argparse.Namespace) -> list[str]:
     flags = (["--config", a.config] if a.config else []) + (["--data-dir", a.data_dir] if a.data_dir else [])
     with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
         code = stamp_capture.main([str(target), *flags])
-    lines = [line[:200] for line in out.getvalue().splitlines()]
+    lines = [plain(line, 200) for line in out.getvalue().split("\n")]
     if code:
         if any(line.startswith("REFUSED reference") for line in lines):
             lines = [line for line in lines if line.startswith("REFUSED")]  # nothing else about that file
-        raise Halt(INPUT if code == 3 else FAILED, "\n".join([*lines[:6], f"kept: {target}"]))
+        raise Halt(INPUT if code == 3 else FAILED, "\n".join([*filter(None, lines[:6]), f"kept: {target}"]))
     return [line for line in lines if line.startswith(("KEPT", "REFUSED", "WARN"))]
 
 
@@ -234,7 +248,7 @@ def script_result(r: dict, what: str) -> dict:
     """The receipt of a page script that ran to its end; Halt with its reason otherwise."""
     if r.get("ok") is not True or not isinstance(r.get("receipt"), dict):
         why = r.get("reason") or r.get("fatal") or "no reason given"
-        raise Halt(FAILED, f"{what} stopped: {str(why)[:300]}")
+        raise Halt(FAILED, f"{what} stopped: {quote(why, 300)}")
     return r["receipt"]
 
 
@@ -252,14 +266,14 @@ def fetch_images(visit, plan: dict, inbox: Inbox, receipts: list[dict]) -> list[
             r = visit.run("fetch_media", {"transport": "return", **({"keys": ",".join(pending)} if pending else {})})
             receipt = script_result(r, f"image fetch on page {idx}")
             receipts.append(receipt)
-            problems += [f"page {idx} {i.get('file') or i.get('key')}: {str(i['error'])[:80]}"
+            problems += [f"page {idx} {token(i.get('file') or i.get('key'))}: {quote(i['error'], 80)}"
                          for i in receipt["images"] if i.get("key") and i.get("error")]
             for f in r["files"]:
                 code, why = 400, "refused: the image belongs to another module"
                 if f["name"].startswith(f"lt-{plan['module_id']}-"):
                     code, why = inbox.accept("media/" + f["name"], base64.b64decode(f["b64"]), f["type"])
                 if code != 200:
-                    problems.append(f"page {idx} {f['name'][:80]}: {why}")
+                    problems.append(f"page {idx} {token(f['name'])}: {why}")
             left = receipt["pending_keys"]
             if not left or (pending and len(left) >= len(pending)):  # done, or no progress
                 break
@@ -282,9 +296,9 @@ def capture(a: argparse.Namespace, cfg: config.Config, st: store.Store) -> int:
             raise Halt(NO_CHROME, f"Chrome cannot be reached from this shell: {e}\n"
                                   "Next: if this shell runs on the user's computer, ask the user to do that, then "
                                   "run this again. Otherwise follow references/tool-route.md.") from None
-        raise Halt(USER if e.code in USER_CODES else FAILED, f"stopped ({e.code}): {e}") from None
+        raise Halt(USER if e.code in USER_CODES else FAILED, plain(f"stopped ({e.code}): {e}", 600)) from None
     except visit.Stop as e:
-        raise Halt(USER if e.code in USER_CODES else FAILED, f"stopped ({e.code}): {e.detail}") from None
+        raise Halt(USER if e.code in USER_CODES else FAILED, plain(f"stopped ({e.code}): {e.detail}", 600)) from None
 
 
 def capture_tab(a, cfg, st: store.Store, browser, origin: str, modules) -> int:
@@ -335,7 +349,8 @@ def capture_tab(a, cfg, st: store.Store, browser, origin: str, modules) -> int:
 
     module = read_module(saved)
     counts, told = recount(module), receipt["summary"]
-    wrong = [f"{k}: file {counts[k]}, page {told.get(k)}" for k in counts if counts[k] != told.get(k)]
+    wrong = [f"{k}: file {counts[k]}, page {told[k] if type(told.get(k)) is int else 'differs'}"
+             for k in counts if counts[k] != told.get(k)]
     print(report(module, saved))
     if before or reference.is_file():
         print("reference: " + ("unchanged" if before and before == sha() else "saved") + ", kept apart from drafting")

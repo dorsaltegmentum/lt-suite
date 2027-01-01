@@ -273,7 +273,7 @@ def print_result(res, name: str, quarantined: bool = False) -> None:
     if res.rail_errors:
         print(f"RAIL FAIL: {name}: {len(res.rail_errors)} violation(s)")
         for e in res.rail_errors:
-            print(f"  - {e}")
+            print("  - " + " ".join(e.split()))  # an item id may hold a line break
 
 
 def main(argv: list[str] | None = None) -> int:
