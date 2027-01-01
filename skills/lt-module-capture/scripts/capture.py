@@ -11,6 +11,7 @@ stamp_capture.py, visits every page that holds an image, recounts the saved file
 the report. Nothing in Lt is written, clicked or submitted. Submitted answers go from the page
 to reference-<id>.json; they are never printed. When a reference exists, the answers stay in the
 page and the file stays as it is, as with --module-only.
+Once a fill is on record, no reference is saved.
 
 Exit codes: 0 usable; 1 a check failed, the message names the file kept; 2 the user must act;
 3 input, config or file error; 4 Chrome cannot be reached from this shell.
@@ -337,7 +338,10 @@ def capture_tab(a, cfg, st: store.Store, browser, origin: str, modules) -> int:
     sink.private_dir(logs)
     incoming_ref = st.incoming_dir / reference.name
     held = reference.is_file() or incoming_ref.is_file()
-    module_only = a.module_only or held
+    # After a fill the page holds the agent's answers, which are no reference.
+    filled = any(p.is_file() for p in (st.fill_report_path(mid), st.run_dir(mid) / "receipts.json",
+                                       *logs.glob("fill-*.json")))
+    module_only = a.module_only or held or filled
 
     def sha() -> str | None:
         return hashlib.sha256(reference.read_bytes()).hexdigest() if reference.is_file() else None
@@ -358,6 +362,8 @@ def capture_tab(a, cfg, st: store.Store, browser, origin: str, modules) -> int:
             raise Halt(FAILED, "\n".join([f"{f['name']}: {answer}", *(f"kept: {k}" for k in kept)]))
         kept.append(st.incoming_dir / json.loads(answer)["file"])
     notes = stamp(kept[0], incoming_ref, a)
+    if filled and not held and not a.module_only:
+        notes.append("a fill is on record, so the answers stayed in the page and no reference was saved")
 
     plan = media_plan.build_plan(read_module(saved))
     plan_file = st.run_dir(mid) / "media-plan.json"

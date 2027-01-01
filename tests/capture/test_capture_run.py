@@ -483,6 +483,17 @@ def test_long_lists_are_printed_in_full(world):
     assert "p24-" in out and "p25-" in out and "page 25 key 125" in out
 
 
+@pytest.mark.requires_bin("node")
+@pytest.mark.parametrize("record", ["fill-report.json", "receipts.json", "logs/fill-00000000T000000Z-01-p1.json"])
+def test_after_a_fill_the_page_answers_are_not_saved_as_the_reference(world, record):
+    assert world.run("--module-only")[0] == 0
+    (world.data / "runs" / MID / record).write_text("{}", encoding="utf-8", newline="\n")
+    code, out, _ = world.run()
+    assert code == 0 and "a fill is on record" in out
+    assert [a["module_only"] for t, a in world.calls if t == "capture"] == [True, True]
+    assert not list(world.data.rglob("reference-*"))
+
+
 def test_the_renderer_never_hands_answers_to_a_browser_tool(tmp_path, capsys):
     page = SCRIPTS / "browser" / "capture.js"
     for flag in (["--arg", "transport=return"], ["--arg-json", 'transport="return"']):
