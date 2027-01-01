@@ -57,7 +57,8 @@ def io_errors(source):
                         and keywords[k].value in (False, None)) for k in ('text', 'universal_newlines'))
         encoding = keywords.get('encoding')
         def utf8(value):
-            return isinstance(value, ast.Constant) and value.value in ('utf-8', 'utf8')
+            # utf-8-sig also reads files with a byte order mark; only test data may be written with one.
+            return isinstance(value, ast.Constant) and value.value in ('utf-8', 'utf8', 'utf-8-sig')
         # privacy_gate.git decodes text as UTF-8 and leaves binary pipes alone.
         explicit_encoding = utf8(encoding) or (text_pipe and isinstance(encoding, ast.IfExp)
                             and utf8(encoding.body) and isinstance(encoding.orelse, ast.Constant)

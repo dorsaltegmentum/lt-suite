@@ -1369,7 +1369,7 @@ def test_T20_informed_ordinary_mark_allows_an_ordinary_draft(tmp_path):
 
 def test_T31_bound_answers_with_a_byte_order_mark_are_read(tmp_path):
     mod = json.loads((REPO / 'tests/fixtures/modules/module-c1-r109.json').read_text(encoding="utf-8"))
-    (tmp_path / 'answers.json').write_text('{"items": [{"item_id": "p2-81", "status": "drafted"}]}', encoding="utf-8-sig")
+    (tmp_path / 'answers.json').write_text('{"items": [{"item_id": "p2-81", "status": "drafted"}]}', encoding="utf-8-sig", newline="\n")
     ctx = validate._Ctx(base_dir=tmp_path, module=mod)
     errors = validate.rails_rat_drafts({'source_answers': {'path': 'answers.json'}}, ctx)
     assert any('rat-irat-drafted' in message for message in errors)

@@ -35,7 +35,7 @@
   {
    "path": "scripts/_shared/browser/lt_net.js",
    "source": "shared/browser/lt_net.js",
-   "sha256": "33f4d4407f0875593f3441cc5ec32ce769ca333815a49f34561e9949ded70ee9"
+   "sha256": "8e0f9591b12fc85e1328d88e3b65e269f8ff6d114b70594a63489f503f4f808b"
   },
   {
    "path": "scripts/_shared/config.defaults.toml",
@@ -75,7 +75,7 @@
   {
    "path": "scripts/_shared/ltcore/ltjs.py",
    "source": "shared/ltcore/ltjs.py",
-   "sha256": "ac206962196bf11169b37bfaea7ea8e8516f571d40ad8a5adc31455845907bbf"
+   "sha256": "2aca175fd8f10ec187a98e7a46571f55a13b7db0e0523c22fe4613a7c6a17589"
   },
   {
    "path": "scripts/_shared/ltcore/page_kinds.py",

@@ -165,10 +165,10 @@ def test_short_bullets_before_a_tall_image_pass(build_page, tmp_path):
 
 
 def test_a_short_page_before_a_unit_that_cannot_fit_is_a_note(build_page):
-    short = "".join(f"\t\t- Short label {i:02d}\n" for i in range(14))
+    short = "".join(f"\t\t- Short label {i:02d}\n" for i in range(7))
     rc, out, report = build_page(short + "\t\t- " + "One long paragraph. " * 270 + "\n")
     assert rc == 0 and report["thin"] == [], out
-    assert "note: page 1 is" in out
+    assert "note: page 1 is" in out, out
 
 
 def test_a_page_cut_short_without_cause_is_thin(build_page, monkeypatch):

@@ -415,7 +415,7 @@
     }
     st.seq++;
     let e = st.entries.get(k);
-    const fresh = !e || e.sessionStart !== st.session.startSeq || keyState(e, null).state !== 'pending';
+    const fresh = !e || e.sessionStart !== st.session.startSeq;
     if (fresh) {
       if (e) for (const m of Array.from(e.subs.keys())) dropSub(e, m);
       e = { key: k, seq: st.seq, sessionStart: st.session.startSeq, tWrite: t, weak: k.length < WEAK_LEN,
@@ -549,8 +549,11 @@
     if (rec.keys.length > 1) st.diag.multi_key++;
     if (rec.resp && rec.resp.truncated) st.diag.resp_truncated++;
     for (const { e, gen } of rec.keys) {
-      if (st.entries.get(e.key) !== e || e.seq !== gen) continue;
-      e.net.push({ outcome: requestOutcome(rec, e), t1: rec.t1, method: rec.method, tpl: rec.tpl, seq: rec.seq,
+      if (st.entries.get(e.key) !== e) continue;
+      const outcome = requestOutcome(rec, e);
+      /* A success from before the latest write proves nothing about it; a failure still counts. */
+      if (e.seq !== gen && outcome !== 'failed') continue;
+      e.net.push({ outcome, path: rec.url.pathname, t1: rec.t1, method: rec.method, tpl: rec.tpl, seq: rec.seq,
         typed: rec.adapter === 'run-data' });
     }
   }
@@ -809,11 +812,15 @@
     if (mp.state === 'saved') return { state: 'saved', by: 'model', t: mp.t };
     if (mp.state === 'failed') return { state: 'failed', by: 'model' };
     // A weak key counts only acknowledgements the run-data adapter made by typed identity.
-    const acks = e.net.filter(a => (a.typed || !e.weak) && a.seq > e.seq && netAllowed(a, cal));
+    const named = e.net.filter(a => (a.typed || !e.weak) && netAllowed(a, cal));
+    const acks = named.filter(a => a.seq > e.seq);
     const final = acks.filter(a => a.outcome !== 'accepted');
     if (final.length) {
       const last = final.reduce((a, b) => (b.t1 >= a.t1 ? b : a));
-      return last.outcome === 'ok' ? { state: 'saved', by: 'net', t: last.t1 } : { state: 'failed', by: 'net' };
+      // A table sends one request per cell: only a later success on the same path repairs a failure.
+      const lost = named.some(a => a.outcome === 'failed' &&
+        !final.some(b => b.outcome === 'ok' && b.path === a.path && b.seq > a.seq));
+      return last.outcome === 'ok' && !lost ? { state: 'saved', by: 'net', t: last.t1 } : { state: 'failed', by: 'net' };
     }
     return { state: (mp.state === 'sent' || acks.length || e.wsSent) ? 'sent' : 'pending' };
   }

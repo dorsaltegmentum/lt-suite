@@ -718,11 +718,11 @@ def test_render_upload_takes_the_single_attempt_flag_only_from_a_recorded_approv
              {"item_id": "p1-8", "panel_key": "p8", "type": "upload-and-annotate", "attempts": "multi"}]
     mod = {"module_id": "m1", "run_id": 101, "pages": [{"page_index": 1, "items": items}]}
     draft = {"item_id": "p1-7", "status": "drafted", "asset_refs": ["label.png"]}
-    (tmp_path / "module.json").write_text(json.dumps(mod), encoding="utf-8")
+    (tmp_path / "module.json").write_text(json.dumps(mod), encoding="utf-8", newline="\n")
 
     def answers(**extra):
         doc = {"module_id": "m1", "items": [{**draft, **extra}]}
-        (tmp_path / "answers.json").write_text(json.dumps(doc), encoding="utf-8")
+        (tmp_path / "answers.json").write_text(json.dumps(doc), encoding="utf-8", newline="\n")
 
     def up(panel, *args):
         r = cli(run_py, "render", str(REPO / "skills/lt-module-fill/scripts/browser/upload.js"), "--no-stub",
@@ -733,7 +733,7 @@ def test_render_upload_takes_the_single_attempt_flag_only_from_a_recorded_approv
 
     bound = ("--module", "module.json", "--answers", "answers.json")
     answers()
-    (tmp_path / "args.json").write_text('{"single_attempt_approved": true}', encoding="utf-8")
+    (tmp_path / "args.json").write_text('{"single_attempt_approved": true}', encoding="utf-8", newline="\n")
     for given in (("--arg", "single_attempt_approved=true"), ("--arg-json", "single_attempt_approved=true"),
                   ("--args-file", "args.json")):
         rc, _, err = up("p7", *given)

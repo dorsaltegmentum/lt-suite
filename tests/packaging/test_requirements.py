@@ -35,7 +35,8 @@ def test_lock_and_updater_cover_runtime_dependencies():
     config = yaml.safe_load((ROOT / '.github/dependabot.yml').read_text(encoding="utf-8"))
     updates = config['updates']
     assert any(u['package-ecosystem'] == 'uv' and u['directory'] == '/' for u in updates)
-    assert any(u['package-ecosystem'] == 'pip' and '/skills/*' in u['directories'] for u in updates)
+    # skills/*/requirements.txt is generated from uv.lock, so a pip entry would edit generated files.
+    assert all(u['package-ecosystem'] != 'pip' for u in updates)
     assert any(u['package-ecosystem'] == 'npm' and u['directory'] == '/packaging' for u in updates)
 
 
