@@ -448,9 +448,9 @@ def pdf_themes(cfg) -> tuple[list[tuple[str, str, dict]], list[str]]:
 # ------------------------------------------------------------------ markup
 # A backslash before punctuation makes that character literal. Emphasis needs its markers
 # at word boundaries, so HLA-B*57:01 and 2**n keep their asterisks without a backslash.
-REF = r"\[\[[^\]]+\]\]"
+REF = r"\[\[[^\[\]]+\]\]"
 # Link targets accept one balanced parenthesis level for DOI addresses.
-TEXT, URL = r"(?:\\.|[^\]\\])+", r"https?://(?:[^()\s]|\([^()\s]*\))+"
+TEXT, URL = r"(?:\\.|[^\[\]\\])+", r"https?://(?:[^()\s]|\([^()\s]*\))+"
 LINK = re.compile(rf"\[({TEXT})\]\(({URL})\)")
 UNIT = rf"{REF}|\[{TEXT}\]\({URL}\)"
 INLINE = re.compile(rf"""(\\[!-/:-@\[-`{{-~]
