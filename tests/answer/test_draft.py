@@ -55,7 +55,7 @@ CLAIM = {"id": "p9-71", "answer": [["Store B holds tessin.", "S@slide 2"]],
 
 def test_brief_names_every_question_in_under_a_quarter_of_the_capture(draft_py):
     r = draft_py("brief", MODULE)
-    assert r.returncode == 0, r.stderr
+    assert r.returncode == 1, r.stderr  # page 9 and the course folder are open questions
     module = json.loads(MODULE.read_text(encoding="utf-8"))
     for item in (i for p in module["pages"] for i in p["items"] if i["type"] != "subpage"):
         assert item["item_id"] in r.stdout and item["prompt_text"] in r.stdout
@@ -225,7 +225,7 @@ def test_brief_finds_saved_media_that_the_capture_does_not_name(draft_py, captur
 
 
 def test_brief_opens_with_pages_question_kinds_and_the_first_stop(draft_py, capture):
-    out = draft_py("brief", MODULE).stdout.split("\n\n")[0]
+    out = draft_py("brief", MODULE).stdout.split("\n\n# page")[0]
     assert "Questions: 29" in out
     assert "multiple-choice 17 (pages 3, 5, 9)" in out and "table-completion 5 (pages 4, 5, 6, 8)" in out
     assert "First stop: none" in out
@@ -235,7 +235,7 @@ def test_brief_opens_with_pages_question_kinds_and_the_first_stop(draft_py, capt
         m["commit_boundaries"]["checkpoints"] = [{"index": 0, "page_index": 5, "in_flow": True}]
         m["pages"][9]["items"] = [{**m["pages"][2]["items"][0], "item_id": "p10-12"}]
     r = draft_py("brief", capture(change))
-    out = r.stdout.split("\n\n")[0]
+    out = r.stdout.split("\n\n# page")[0]
     assert "Questions: 28" in out and "text-response 6" in out, r.stdout + r.stderr
     assert "First stop: page 5, checkpoint-page" in out
     assert "p10-12" not in r.stdout and "report: mirrors other pages, draft nothing" in r.stdout
@@ -270,8 +270,9 @@ def test_build_creates_the_output_folder(draft_py, build, tmp_path):
 
 
 def test_brief_accepts_the_config_flag_the_skill_tells_agents_to_add(draft_py, tmp_path):
+    (tmp_path / "c.toml").write_text('tiers.framing = "Demo region"\n', encoding="utf-8", newline="\n")
     r = draft_py("brief", MODULE, "--config", tmp_path / "c.toml")
-    assert r.returncode == 0, r.stderr
+    assert r.returncode == 1 and "Demo region" in r.stdout, r.stderr
 
 
 def test_help_example_shows_a_diagram_brief_the_schema_accepts(build, draft_py):

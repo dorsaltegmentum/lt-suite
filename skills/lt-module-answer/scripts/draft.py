@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 dorsaltegmentum
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Print a compact brief of a capture, or build answers.json from a minimal draft.
+"""Print all that starting a draft needs, or build answers.json from a minimal draft.
 
     draft.py brief MODULE [--config FILE]
     draft.py build MODULE DRAFT -o answers.json [--config FILE] [--force]
@@ -23,7 +23,9 @@ Texts are joined exactly as written, so include the spaces between them.
 Source keys: tier, id (default: the alias), path (required for tier 1), kind, issuer, topic,
 title, accessed. Any other item key uses its answers.schema.json name; conflicts cite
 "source@locator" too. The build validates before writing and writes nothing on failure.
-Exit 0 written, 1 rail failure, 2 schema failure, 3 refused input or file error.
+brief: exit 0 ready to draft, 1 something to ask first, 3 refused input. It prints the questions
+whenever the module loads, and records the page classification as page_kinds.py classify does.
+build: exit 0 written, 1 rail failure, 2 schema failure, 3 refused input or file error.
 """
 from __future__ import annotations
 
@@ -38,6 +40,8 @@ import hashlib
 import json
 import os
 import re
+import shlex
+import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -45,11 +49,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parent / "_shared"))
 import ltcore
 
 ltcore.bootstrap()
-from ltcore import boundaries, config, page_kinds, rat, validate
+import resolve_week
+from ltcore import boundaries, config, page_kinds, quarantine, rat, store, validate
 from ltcore.digest import AUTHORED_CONSTRAINTS, normalise_text, question_digest
 from ltcore.streams import configure_utf8
 
 REFERENCE_RE = re.compile(r"(^|[/\\])reference[^/\\]*\.json$", re.IGNORECASE)
+RULE_RE = re.compile(r"^#+ (?:\w+ )?rules?[^\S\n]*\n(.*?)(?=^#|\Z)", re.IGNORECASE | re.MULTILINE | re.DOTALL)
+MAX_RULE_BYTES = 2000
 
 
 class Refused(ValueError):
@@ -174,6 +181,182 @@ def brief(module, media_dir: Path) -> str:
             lines += _item_lines(item, saved)
         group += bool(page.get("is_checkpoint"))
     return "\n".join(lines) + "\n"
+
+
+# --- start: what to ask, settings, week, notes, rules --------------------------------
+
+def _command(script, module_path, config_path, *args):
+    """The exact shell command for a reply; the user's reply fills the <...> parts."""
+    join = subprocess.list2cmdline if os.name == "nt" else shlex.join
+    verb, *rest = args
+    return "reply: " + join(["python3", str(Path(__file__).resolve().with_name(script)), verb,
+                             "--module", str(module_path.resolve()),
+                             *(["--config", str(Path(config_path).resolve())] if config_path else []),
+                             *map(str, rest), "--answer", "<words>"])
+
+
+def _settings(cfg, run_dir):
+    lines = [f"Settings for drafting (from {cfg.path or 'built-in defaults'}):"]
+    for t in cfg.get("tiers.tier"):
+        bits = [t["label"], "record accessed" if t["requires_accessed"] or t["id"] == 2 else "",
+                "issuers " + " > ".join(t["issuer_order"]) if t["issuer_order"] else "", t["access_note"]]
+        lines.append(f"  Tier {t['id']}: " + "; ".join(b for b in bits if b))
+    for key in ("tiers.reference_set", "tiers.fallback_sources", "tiers.framing", "model_answer.read"):
+        value = cfg.get(key)
+        if not config.is_unset(value):
+            lines.append(f"  {key} = {json.dumps(value, ensure_ascii=False)}")
+    lines.append(f"  Run folder: {run_dir}")
+    lines += [f"  Never open: {root}" for _, root in rat.effective_roots(rat.policy_from_config(cfg))]
+    return lines + [f"  warning: {w}" for w in cfg.warnings if w.startswith("rat.")]
+
+
+def _week(cfg, module):
+    """(question for the user, learning outcome lines)."""
+    reply = "reply: no command; cite that folder's files as tier-1 sources in draft.json"
+    try:
+        found = resolve_week.resolve(cfg, module["lesson"]["title"],
+                                     module["lesson"].get("course_title") or "")
+    except (OSError, ValueError) as e:
+        return [f"Tier-1 folder: the lookup failed ({e}). Which folder holds the course material?", reply], []
+    shown = []
+    for m in found["matches"]:
+        bits = [*(f"{n} {ext}" for ext, n in m["files_by_ext"].items()),
+                *(f"{s['name']}/ {s['files']}" for s in m["subjects"])]
+        shown.append(f"{m['path']} ({m['total_files']} files: {', '.join(bits)})")
+    if not shown:
+        why = (f"no folder for week {found['week_number'] or '(none in the title)'} in {found['curriculum_root']}"
+               if found["curriculum_root"] else "curriculum.root is not set")
+        ask = [f"Tier-1 folder: {why}. Which folder holds the course material?"]
+    elif len(shown) == 1:
+        ask = [f"Tier-1 folder: use {shown[0]}?"]
+    else:
+        ask = ["Tier-1 folder: which of these?", *shown]
+    outcomes = [f"Learning outcomes ({found['learning_outcomes_file']}; * shares title words):",
+                *(f"  {line}" for line in found["ilo_sample"])]
+    return [*ask, reply], outcomes if found["ilo_sample"] else []
+
+
+def _notes(cfg, module):
+    """(question when the scan failed, lines naming the notes to leave out)."""
+    graph = cfg.get("notes.graph_path")
+    if not graph:
+        return [], []
+    try:
+        found = quarantine.scan(Path(graph), quarantine.module_triggers(module),
+                                stamp_property=cfg.get("notes.stamp_property"))
+    except (OSError, ValueError) as e:
+        return [f"Notes are blocked, their scan failed ({e}). Draft without notes?",
+                "reply: no command; if the user repairs notes.graph_path, rerun this brief"], []
+    if not found:
+        return [], [f"Notes: {graph}; none flagged"]
+    return [], [f"Notes: {graph}. Leave these out until the user clears them:",
+                *(f"  {normalise_text(Path(f['path']).relative_to(graph).as_posix())} ({f['reason']}"
+                  + (f": {f['evidence']}" if f["reason"] != "stamp" else "") + ")" for f in found)]
+
+
+def _rules(folder):
+    """Rule lines of the files directly in the user's lexicon folder, never their evidence."""
+    shown, left, room = [], [], MAX_RULE_BYTES
+    for path in sorted(folder.glob("*.md")):
+        try:
+            text = "" if path.is_symlink() else path.read_bytes().decode("utf-8-sig").replace("\r\n", "\n")
+        except (OSError, UnicodeError):
+            text = ""
+        lines = [f"  {line.strip()}\n" for part in RULE_RE.findall(text) for line in part.splitlines()
+                 if line.strip() and not line.startswith("(One sentence that would have prevented")]
+        size = len("".join(lines).encode("utf-8"))
+        why = ("marked never_load_into_drafting_context" if "never_load_into_drafting_context" in text
+               else "status: proposed" if re.search(r"^status:\s*proposed\b", text, re.MULTILINE)
+               else "no text under a '## Rule' heading" if not lines
+               else f"over {MAX_RULE_BYTES} bytes in total" if size > room else "")
+        if why:
+            left.append(f"  left out: {normalise_text(path.name)} ({why})\n")
+        else:
+            shown += lines
+            room -= size
+    return ("Your accepted writing rules (the user's own, from "
+            f"{folder}; the safety rules come first):\n" + "".join(shown + left)).splitlines() \
+        if shown or left else []
+
+
+def _page_questions(module, cfg, st, module_path, config_path):
+    """Classify as page_kinds.py does; return (questions, decided lines, pages closed to drafting)."""
+    policy = rat.policy_from_config(cfg)
+    rat.validate_roots(policy, data_dir=st.data_dir)
+    saved = st.run_dir(module["module_id"]) / "page-kinds.json"
+    old = json.loads(saved.read_text(encoding="utf-8")) if saved.exists() else None
+    record = page_kinds.classify(module, policy, old, path=saved)
+    asks, decided, closed = [], [], set()
+    for page in module["pages"]:
+        if not page_kinds.is_candidate(page, policy):
+            continue
+        d, n = rat.decide(page, policy, record), page["page_index"]
+        if not d.get("question"):
+            decided.append(f"page {n} {d['decision']} ({d['kind'] or 'kind unknown'})")
+            if d["decision"] not in ("not-rat", "fill-from-draft"):
+                closed.add(n)
+            continue
+        if d["decision"] == "rat-unclassified":
+            args = ["mark", "--mark", f"{n}=<trat|irat|not-rat>"]
+        else:
+            fills = {"rat-ask": "sheet draft leave", "rat-sheet-missing": "draft leave"}.get(
+                d["decision"], "sheet leave").split()
+            args = ["choose", "--page", n, "--fill",
+                    f"<{'|'.join(f for f in fills if f != 'draft' or d['kind'] == 'trat')}>"]
+            if d.get("sheet"):
+                args += ["--sheet", f"{d['sheet']['root']}:{d['sheet']['name']}"]
+        why = f"; {', '.join(d['reasons'])}" if d.get("reasons") else ""
+        asks.append([f"Page {n} ({d['decision']}{why}, title {json.dumps(page.get('title'), ensure_ascii=False)}): "
+                     f"{d['question']}", _command("page_kinds.py", module_path, config_path, *args)])
+    return asks, [f"RAT pages decided: {'; '.join(decided)}"] if decided else [], closed
+
+
+def _suspects(module):
+    """Where the brief prints suspect text; the text itself stays with the captured data."""
+    return [where for p in module["pages"] for where in (
+        *(f"page {p['page_index']} panel {c['panel_key']}" for c in p.get("content") or [] if c.get("suspect_text")),
+        *(i["item_id"] for i in p.get("items") or []
+          if i.get("suspect_text") and i["type"] != "subpage" and not p.get("is_report_page")))]
+
+
+def _brief_command(a) -> int:
+    module, _ = load_module(a.module)
+    text = brief(module, a.module.parent / "media")
+    questions = _questions(module)
+    asks, facts, closed, code = [], [], set(), 0
+    try:
+        cfg = config.load(a.config)
+        if any(rat.within(a.module, root) for _, root in rat.effective_roots(rat.policy_from_config(cfg))):
+            raise Refused("the module is inside a quarantined RAT folder")
+        st = store.Store(cfg)
+        ask, outcomes = _week(cfg, module)
+        blocked, notes = _notes(cfg, module)
+        asks += [x for x in (ask if questions else [], blocked) if x]
+        facts = [_settings(cfg, st.run_dir(module["module_id"])), outcomes, notes, _rules(st.lexicon_dir)]
+        pages, decided, closed = _page_questions(module, cfg, st, a.module, a.config)
+        asks += pages
+        facts.insert(1, decided)
+    except Refused:
+        raise
+    except (config.ConfigError, OSError, ValueError, KeyError, TypeError, AttributeError) as e:
+        code = 3
+        asks.insert(0, [f"Refused config or page record: {e}", "reply: no command; repair it, then rerun this brief"])
+    answered = [i["item_id"] for page, i in questions if i.get("answered") and page not in closed]
+    if answered:
+        asks.append(["Keep or redraft each answered item?",
+                     f'reply: keep these in draft.json: "skip": {{"already-answered": {json.dumps(answered)}}}'])
+    suspects = _suspects(module)
+    if suspects:
+        asks.append([f"Show the user the SUSPECT_TEXT entries below: {', '.join(suspects)}", "reply: none needed"])
+    if asks:
+        print("Ask first, each question on its own, and wait:")
+        for n, (head, *more) in enumerate(asks, 1):
+            print(f"{n}. {head}", *(f"   {line}" for line in more), sep="\n")
+    else:
+        print("Ask first: nothing.")
+    print("", *(line for part in facts if part for line in (*part, "")), sep="\n")
+    print(text, end="")
+    return code or int(bool(asks))
 
 
 # --- build ---------------------------------------------------------------------------
@@ -368,9 +551,9 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="draft.py", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="command", required=True)
-    p = sub.add_parser("brief", help="print what drafting needs")
+    p = sub.add_parser("brief", help="print what to ask first and what drafting needs")
     p.add_argument("module", type=Path)
-    p.add_argument("--config", help="accepted for uniform calls; brief reads no config")
+    p.add_argument("--config")
     p = sub.add_parser("build", help="expand a draft into a validated answers.json")
     p.add_argument("module", type=Path)
     p.add_argument("draft", type=Path)
@@ -380,8 +563,7 @@ def main(argv=None) -> int:
     a = ap.parse_args(argv)
     try:
         if a.command == "brief":
-            print(brief(load_module(a.module)[0], a.module.parent / "media"), end="")
-            return 0
+            return _brief_command(a)
         return _build_command(a)
     except (Refused, OSError, config.ConfigError) as e:
         print(f"error: {e}", file=sys.stderr)
