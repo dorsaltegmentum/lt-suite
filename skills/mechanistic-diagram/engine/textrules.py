@@ -244,7 +244,8 @@ MAX_STAGE_BOXES = 7
 # "may", "possible", "probable" and "likely" are left out: in a clinical label they state real uncertainty.
 _FILLER = re.compile(
     r"\b(?:basically|actually|really|simply|essentially|obviously|clearly|quite|various|crucial(?:ly)?|importantly"
-    r"|in order to|due to the fact that|plays? an? (?:\w+ )?role in|very(?! (?:low|long|high)[- ](?:density|chain))"
+    r"|in order to|due to the fact that|plays? an? (?:\w+ )?role in"
+    r"|very(?![ \-\u2011](?:low|long|high|short)[ \-\u2011](?:density|chain|birth))"
     r"|might|could|perhaps|maybe|possibly|potentially|arguably|somewhat|seemingly)\b", re.I)
 _VAGUE = re.compile(
     r"\b(?:(?:affect|impact|influence|involve)(?:s|d|ed)?|(?:leads?|led|contributes?|relates?|related|linked) to"
@@ -254,10 +255,6 @@ _VAGUE = re.compile(
 def _words(text):
     """Lower-case words and signs, in order: 'K+ ↑' and 'K+ ↓' differ, case and punctuation do not."""
     return re.findall(r"\w+|[+−↑↓<>≤≥%]", text.lower())
-
-
-def _within(part, whole):
-    return any(whole[i:i + len(part)] == part for i in range(len(whole) - len(part) + 1))
 
 
 def label_problems(nodes, edges):
@@ -281,7 +278,7 @@ def label_problems(nodes, edges):
             out.append(f"{where}: {m.group(0)!r} is vague; use a mechanism verb (inhibits, activates, converts, "
                        "blocks) or drop the label")
         for nid, w in ((a, wa), (b, wb)):
-            if wl and _within(wl, w):
+            if wl and wl == w:
                 out.append(f"{where}: label {label!r} repeats {nid}; drop it or name the mechanism")
                 break
     for stage, ids in stages.items():

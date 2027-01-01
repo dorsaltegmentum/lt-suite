@@ -32,7 +32,8 @@ def test_filler_and_hedge_words_in_a_box(text, word):
 
 @pytest.mark.parametrize("text", [
     "Very low-density lipoprotein rises", "Very long-chain fatty acids build up",
-    "Essential hypertension", "Possible sepsis", "May cause drowsiness",
+    "Very-low-density lipoprotein rises", "Very\u2011low\u2011density lipoprotein", "Very low birth weight",
+    "Very short-chain acyl-CoA dehydrogenase", "Essential hypertension", "Possible sepsis", "May cause drowsiness",
 ])
 def test_clinical_terms_and_calibrated_doubt_stay(text):
     assert T.label_problems({"n1": node(text)}, []) == []
@@ -67,6 +68,10 @@ def test_opposite_neighbours_are_not_repeats():
 def test_arrow_label_that_repeats_a_box():
     (line,) = pair("renin rises")
     assert line.startswith("a -> b: ") and "repeats a" in line
+
+
+def test_arrow_label_that_names_what_moves_is_clean():
+    assert pair("Ca2+", a="Low Ca2+", b="PTH release") == []
 
 
 def test_more_than_seven_boxes_in_one_stage():
