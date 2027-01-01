@@ -435,6 +435,35 @@ def test_a_summary_that_carries_an_answer_is_not_printed(world):
 
 
 @pytest.mark.requires_bin("node")
+@pytest.mark.parametrize("edit", [
+    lambda r: r.pop("files"), lambda r: r["files"][0].pop("name"), lambda r: r["files"][1].update(body={"a": ANSWER}),
+    lambda r: r["files"].append(ANSWER), lambda r: r["receipt"].pop("summary")])
+def test_a_malformed_page_result_saves_nothing(world, edit):
+    world.edit = lambda r: (edit(r), r)[1]
+    code, out, err = world.run()
+    assert (code, out) == (1, "") and "unexpected form" in err
+    assert not (world.data / "captures").exists() and not (world.data / "incoming").exists()
+
+
+@pytest.mark.requires_bin("node")
+@pytest.mark.parametrize("edit,why", [
+    (lambda r: r["files"][0].update(b64="A"), "not base64"), (lambda r: r["files"][0].pop("b64"), "unexpected form"),
+    (lambda r: r["receipt"].pop("pending_keys"), "unexpected form"),
+    (lambda r: r["receipt"].update(images=[ANSWER]), "unexpected form")])
+def test_a_malformed_image_result_still_prints_the_report(world, edit, why):
+    world.images = edit
+    code, out, err = world.run()
+    assert why in out + err and "question digest: " in out and "missing images: page 1 key 101" in out
+    assert code == (0 if why == "not base64" else 1)
+
+
+def test_a_deeply_nested_file_is_an_input_error(world):
+    path = world.tmp / "module-x.json"
+    path.write_text("[" * 200_000, encoding="utf-8", newline="\n")
+    assert world.run("report", path)[0] == 3
+
+
+@pytest.mark.requires_bin("node")
 def test_long_lists_are_printed_in_full(world):
     spec = view_model(25)
     for p in spec["pages"]:

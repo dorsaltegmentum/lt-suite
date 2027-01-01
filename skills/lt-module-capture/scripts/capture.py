@@ -162,7 +162,7 @@ def read_module(path: Path) -> dict:
     """A saved capture that passes its schema and rails, so that report() can trust its shape."""
     try:
         doc = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as e:
+    except (OSError, ValueError, RecursionError) as e:
         raise Halt(INPUT, f"error: {path}: {e}") from None
     # A reference fails the schema too, but that error would quote the submitted answers.
     if not isinstance(doc, dict) or "pages" not in doc or "never_load_into_drafting_context" in doc:
@@ -247,12 +247,24 @@ def stamp(target: Path, incoming_ref: Path, a: argparse.Namespace) -> list[str]:
     return [line for line in lines if line.startswith(("KEPT", "REFUSED", "WARN"))]
 
 
-def script_result(r: dict, what: str) -> dict:
-    """The receipt of a page script that ran to its end; Halt with its reason otherwise."""
+def list_of(v: object, kind: type) -> bool:
+    return isinstance(v, list) and all(isinstance(x, kind) for x in v)
+
+
+def script_result(r: dict, what: str, body: str) -> dict:
+    """The receipt of a page script that ran to its end and returned files with a ``body`` field
+    ("body" from capture.js, "b64" from fetch_media.js); Halt with the reason otherwise."""
     if r.get("ok") is not True or not isinstance(r.get("receipt"), dict):
         why = r.get("reason") or r.get("fatal") or "no reason given"
         raise Halt(FAILED, f"{what} stopped: {quote(why, 300)}")
-    return r["receipt"]
+    receipt, files = r["receipt"], r.get("files")
+    if body == "b64":
+        good = list_of(receipt.get("images"), dict) and list_of(receipt.get("pending_keys"), str)
+    else:
+        good = isinstance(receipt.get("summary"), dict)
+    if not (good and list_of(files, dict) and all(isinstance(f.get(k), str) for f in files for k in ("name", body))):
+        raise Halt(FAILED, f"{what}: the page returned a result of an unexpected form")
+    return receipt
 
 
 def fetch_images(visit, plan: dict, inbox: Inbox, receipts: list[dict]) -> list[str]:
@@ -267,14 +279,19 @@ def fetch_images(visit, plan: dict, inbox: Inbox, receipts: list[dict]) -> list[
         pending = None
         while True:
             r = visit.run("fetch_media", {"transport": "return", **({"keys": ",".join(pending)} if pending else {})})
-            receipt = script_result(r, f"image fetch on page {idx}")
+            receipt = script_result(r, f"image fetch on page {idx}", "b64")
             receipts.append(receipt)
             problems += [f"page {idx} {token(i.get('file') or i.get('key'))}: {quote(i['error'], 80)}"
                          for i in receipt["images"] if i.get("key") and i.get("error")]
             for f in r["files"]:
                 code, why = 400, "refused: the image belongs to another module"
                 if f["name"].startswith(f"lt-{plan['module_id']}-"):
-                    code, why = inbox.accept("media/" + f["name"], base64.b64decode(f["b64"]), f["type"])
+                    try:
+                        raw = base64.b64decode(f["b64"])
+                    except ValueError:
+                        why = "refused: not base64"
+                    else:
+                        code, why = inbox.accept("media/" + f["name"], raw, str(f.get("type")))
                 if code != 200:
                     problems.append(f"page {idx} {token(f['name'])}: {why}")
             left = receipt["pending_keys"]
@@ -324,7 +341,7 @@ def capture_tab(a, cfg, st: store.Store, browser, origin: str, modules) -> int:
     r = visit.Visit(browser, cfg, None, logs).run("capture", {
         "transport": "return", "module_only": module_only,
         "drop_text_patterns": cfg.get("capture.drop_text_patterns", sink.DEFAULT_DROP_TEXT)})
-    receipt = script_result(r, "capture")
+    receipt = script_result(r, "capture", "body")
     stamp_capture.write_json_atomic(logs / "capture-receipt.json", receipt)
     names = [f"module-{mid}"] + ([] if module_only else [f"reference-{mid}"])
     if [f["name"] for f in r["files"]] != names:
