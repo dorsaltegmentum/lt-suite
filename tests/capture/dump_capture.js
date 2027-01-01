@@ -5,6 +5,7 @@
  *   node tests/capture/dump_capture.js demo                 # built-in scenario
  *   node tests/capture/dump_capture.js --spec <viewmodel.json> [--wrap]
  *   node tests/capture/dump_capture.js demo --sink URL --token T --origin O [--module-only]
+ *   node tests/capture/dump_capture.js --spec <viewmodel.json> --return [--module-only]
  *
  * Without --sink, POSTs are intercepted and stdout is {"module", "reference", "receipt"}.
  * With --sink, the page's fetch goes to the real sink over HTTP with the Origin header a
@@ -16,7 +17,7 @@ const H = require('./vm_harness.js');
 const { demoEnv } = require('./scenarios.js');
 
 function parse(argv) {
-  const a = { scenario: null, spec: null, wrap: false, sink: null, token: null, origin: null, moduleOnly: false };
+  const a = { scenario: null, spec: null, wrap: false, sink: null, token: null, origin: null, moduleOnly: false, back: false };
   for (let i = 0; i < argv.length; i++) {
     const k = argv[i];
     if (k === '--spec') a.spec = argv[++i];
@@ -25,6 +26,7 @@ function parse(argv) {
     else if (k === '--token') a.token = argv[++i];
     else if (k === '--origin') a.origin = argv[++i];
     else if (k === '--module-only') a.moduleOnly = true;
+    else if (k === '--return') a.back = true;
     else a.scenario = k;
   }
   return a;
@@ -38,6 +40,7 @@ function parse(argv) {
   else { process.stderr.write('usage: dump_capture.js demo | --spec FILE [--wrap] [--sink URL --token T --origin O]\n'); process.exit(2); }
 
   const args = { module_only: a.moduleOnly };
+  if (a.back) args.transport = 'return';
   let reply;
   if (a.sink) {
     Object.assign(args, { transport: 'sink', sink: a.sink, token: a.token });
@@ -49,6 +52,6 @@ function parse(argv) {
     };
   }
   const r = await H.runCapture(env, { args, reply, helloReply: reply });
-  const out = a.sink ? { receipt: r.receipt } : { module: r.doc, reference: r.reference, receipt: r.receipt };
+  const out = a.sink || a.back ? { receipt: r.receipt } : { module: r.doc, reference: r.reference, receipt: r.receipt };
   process.stdout.write(JSON.stringify(out) + '\n');
 })().catch(e => { process.stderr.write(String(e && e.stack || e) + '\n'); process.exit(1); });

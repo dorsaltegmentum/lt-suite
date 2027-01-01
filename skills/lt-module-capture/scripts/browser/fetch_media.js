@@ -6,7 +6,8 @@
  * page. The rendered file is the body of an async function; the last line returns an OBJECT
  * (some browser tools truncate a returned string near 1,000 characters).
  *
- * __LT_ARGS__ (every key optional): transport ('sink' or 'download'), sink (loopback base
+ * __LT_ARGS__ (every key optional): transport ('sink', 'download', or 'return', which hands
+ * {receipt, files} to capture.py and is refused by `ltjs.py render`), sink (loopback base
  * URL from sink.py), token (sink.py session token), module_id (defaults to c<course>-r<run>
  * from the URL), post_ms (abort a sink POST after this many milliseconds), render_wait_ms
  * (how long to wait for Lt to paint a page; default the rendered policy's
@@ -93,7 +94,8 @@ const fetchLtMedia = async (opts) => {
   const tag = (key, role) => role === 'student-upload' ? `u${key}` : String(key);
   const selected = g.keys == null ? null : new Set((Array.isArray(g.keys) ? g.keys : String(g.keys).split(','))
     .map(k => String(k).trim()).filter(Boolean));
-  const transport = String(g.transport || LT_MEDIA_DEFAULTS.transport) === 'download' ? 'download' : 'sink';
+  const transport = g.transport === 'return' ? 'return'
+    : String(g.transport || LT_MEDIA_DEFAULTS.transport) === 'download' ? 'download' : 'sink';
   const sinkBase = String(g.sink || LT_MEDIA_DEFAULTS.sink).replace(/\/+$/, '');
   const token = String(g.token || '');
   const postMs = (n => (Number.isFinite(n) && n > 0 ? n : LT_MEDIA_DEFAULTS.post_ms))(Number(g.post_ms));
@@ -230,7 +232,8 @@ const fetchLtMedia = async (opts) => {
   const pause = Number.isFinite(Number(g.download_pause_ms)) && Number(g.download_pause_ms) > gap
     ? Number(g.download_pause_ms) : Math.max(2000, gap * 8);
   let authenticate;
-  const out = [], planned = [];
+  const out = [], planned = [], files = [];
+  let returned = 0;
   let imgs = [];
   try {
     if (transport === 'sink') {
@@ -312,10 +315,23 @@ const fetchLtMedia = async (opts) => {
       return { status: null, ok: true, route: 'download', handed_off: true };
     };
 
+    /* One DevTools message holds about 50 MB, and base64 adds a third. */
+    const giveBack = async (name, blob) => {
+      if (blob.size > 32 << 20) return { ok: false, route: 'return', error: 'image over 32 MB' };
+      if (returned + blob.size > 32 << 20) { exhausted = true; throw budgetError; }
+      returned += blob.size;
+      const raw = new Uint8Array(await blob.arrayBuffer());
+      let text = '';
+      for (let i = 0; i < raw.length; i += 0x8000) text += String.fromCharCode(...raw.subarray(i, i + 0x8000));
+      files.push({ name, type: blob.type, b64: btoa(text) });
+      return { ok: true, route: 'return' };
+    };
+
     /* Downloads require an explicit transport choice. Upload failures stay failures. */
 
     const post = async (name, blob) => {
       if (transport === 'download') return saveViaDownload(name, blob);
+      if (transport === 'return') return giveBack(name, blob);
       const ac = new AbortController();
       const timer = setTimeout(() => ac.abort(), Math.min(postMs, remaining()));
       const abort = () => ac.abort();
@@ -420,7 +436,7 @@ const fetchLtMedia = async (opts) => {
   for (const es of keysByPanel.values()) for (const e of es) keysOnPage.add(tag(e.key, e.role));
   const fetched = new Set(out.filter(o => o.result === 'saved' && o.key).map(o => tag(o.key, o.role)));
 
-  return {
+  const receipt = {
     ok: true,
     module_id: moduleId,
     page_index: capturePageIndex,
@@ -451,6 +467,7 @@ const fetchLtMedia = async (opts) => {
       imgs_without_a_captured_key: out.filter(o => !o.key).length
     }
   };
+  return transport === 'return' ? { ok: true, receipt, files } : receipt;
 };
 
 if (typeof globalThis !== 'undefined') globalThis.fetchLtMedia = fetchLtMedia;

@@ -8,7 +8,8 @@
  * body of an async function: the last line returns the receipt.
  *
  * __LT_ARGS__ (every key optional):
- *   transport           'sink' (POST to the loopback sink) or 'download' (browser download)
+ *   transport           'sink' (POST to the loopback sink), 'download' (browser download) or
+ *                       'return' ({receipt, files} to capture.py, see TRANSPORT)
  *   sink                loopback base URL printed by sink.py, e.g. http://127.0.0.1:8731
  *   token               session secret printed by sink.py; used locally for HMAC proofs
  *   module_only         true for a re-capture: post module-<id> only, never the reference
@@ -71,7 +72,8 @@ const ltCaptureOptions = (opts) => {
   }
   return {
     moduleOnly: bool(g.module_only),
-    transport: String(g.transport || LT_CAPTURE_DEFAULTS.transport) === 'download' ? 'download' : 'sink',
+    transport: g.transport === 'return' ? 'return'
+      : String(g.transport || LT_CAPTURE_DEFAULTS.transport) === 'download' ? 'download' : 'sink',
     sink: String(g.sink || LT_CAPTURE_DEFAULTS.sink).replace(/\/+$/, ''),
     token: String(g.token || ''),
     drop, badPatterns,
@@ -1059,7 +1061,11 @@ const captureLtRun = async (opts) => {
    *
    * A refusal from the sink is a real reply, so it does not trigger the download route. For
    * a reference, 409 says the single permitted copy is on disk already; downloading anyway
-   * would sneak a second copy past that rule. */
+   * would sneak a second copy past that rule.
+   *
+   * Route 3, `return`, is for capture.py only: it drives the browser itself, so the files go
+   * from the page to that process and never to the agent. `ltjs.py render` refuses the value. */
+  const files = [];
   const saveViaDownload = (name, body) => {
     const file = `${name}.json`;
     const url = URL.createObjectURL(new Blob([body], { type: 'application/json' }));
@@ -1074,6 +1080,7 @@ const captureLtRun = async (opts) => {
     // Half of a surrogate pair cannot be encoded as UTF-8; the sink would refuse the document.
     const body = JSON.stringify(doc, (k, v) => typeof v === 'string' ? v.replace(/\p{Cs}/gu, '\uFFFD') : v);
     if (o.transport === 'download') return saveViaDownload(name, body);
+    if (o.transport === 'return') { files.push({ name, body }); return { name, route: 'return', ok: true }; }
     const ac = new AbortController();
     const timer = setTimeout(() => ac.abort(), o.postMs);
     try {
@@ -1119,7 +1126,7 @@ const captureLtRun = async (opts) => {
     gridStatus[s] = (gridStatus[s] || 0) + 1;
   });
 
-  return {
+  const receipt = {
     ok: !!transport[0].ok,               // the module document reached the sink or the browser
     reference_ok: !!transport[1].ok,
     transport,
@@ -1157,6 +1164,7 @@ const captureLtRun = async (opts) => {
       routes: routes.summary
     }
   };
+  return o.transport === 'return' ? { ok: receipt.ok, receipt, files } : receipt;
 };
 
 /* `const` inside eval or Function code is scoped to that code, so the entry point is also

@@ -42,7 +42,7 @@ async function runMedia({ panels = [], pathname, args = {}, reply, entry = false
   const flowList = flow ? flow(clock, pageVm) : [pageVm];
   const root = { lessonFlowPages: () => flowList };
   const sandbox = {
-    console, URL, Blob, AbortController, TextEncoder, crypto: webcrypto,
+    console, URL, Blob, btoa, AbortController, TextEncoder, crypto: webcrypto,
     performance: {now: () => clock.now()},
     document: {
       querySelector: sel => (sel === 'div.pageList' ? { __el: true } : null),
@@ -129,6 +129,26 @@ describe('fetch-media', () => {
     }
     assert.deepEqual(r.receipt.summary.keys_not_fetched, []);
     assert.deepEqual(redactionHits(r.receipt), []);
+  });
+
+  test('fetch-media: return hands the bytes to the caller and posts nothing', async () => {
+    const r = await runMedia({ panels: [author, upload], args: { transport: 'return', token: '' } });
+    assert.deepEqual(r.posts, []);
+    assert.equal(r.requests.some(q => q.url.includes('/hello')), false);
+    assert.equal(r.receipt.receipt.summary.saved, 2);
+    assert.deepEqual(r.receipt.files, [
+      { name: `lt-${H.MODULE_ID}-30.png`, type: 'image/png', b64: PNG.toString('base64') },
+      { name: `lt-${H.MODULE_ID}-u31.png`, type: 'image/png', b64: PNG.toString('base64') }]);
+  });
+
+  test('fetch-media: return stops at 32 MB a call and lists the rest as pending', async () => {
+    const big = size => ({ type: 'basic', ok: true, status: 200, blob: async () => new Blob([Buffer.alloc(size)], { type: 'image/png' }) });
+    const r = await runMedia({ panels: [author, upload], args: { transport: 'return' }, imageReply: () => big(20 << 20) });
+    assert.deepEqual(r.receipt.files.map(f => f.name), [`lt-${H.MODULE_ID}-30.png`]);
+    assert.deepEqual(r.receipt.receipt.pending_keys, ['u31']);
+    const one = await runMedia({ panels: [author], args: { transport: 'return' }, imageReply: () => big(33 << 20) });
+    assert.deepEqual([one.receipt.files, one.receipt.receipt.pending_keys], [[], []]);
+    assert.match(one.receipt.receipt.images[0].error, /32 MB/);
   });
 
   test('fetch-media: the receipt carries URL shapes, never the signed URL', async () => {

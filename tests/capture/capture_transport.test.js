@@ -99,3 +99,20 @@ test('transport-auth: wrong-origin or echoed proofs fail closed', async () => {
     assert.deepEqual(r.downloads, []);
   }
 });
+
+test('transport-auth: return hands the documents to the caller and sends no request', async () => {
+  const r = await H.runCapture(demoEnv(), {args: {transport: 'return', token: '', sink: 'http://nowhere.example.com'}});
+  assert.deepEqual([r.posts, r.hellos, r.downloads], [[], [], []]);
+  assert.equal(r.receipt.ok, true);
+  assert.deepEqual(r.receipt.files.map(f => f.name), [`module-${H.MODULE_ID}`, `reference-${H.MODULE_ID}`]);
+  assert.equal(JSON.parse(r.receipt.files[0].body).module_id, H.MODULE_ID);
+  assert.deepEqual(r.receipt.receipt.transport.map(t => t.route), ['return', 'return']);
+  assert.equal(JSON.stringify(r.receipt.receipt).includes('An invented answer'), false);
+  const only = await H.runCapture(demoEnv(), {args: {transport: 'return', module_only: true}});
+  assert.deepEqual(only.receipt.files.map(f => f.name), [`module-${H.MODULE_ID}`]);
+});
+
+test('transport-auth: only the exact string return selects that route', async () => {
+  const r = await H.runCapture(demoEnv(), {args: {transport: ['return']}});
+  assert.equal(r.receipt.files, undefined);
+});

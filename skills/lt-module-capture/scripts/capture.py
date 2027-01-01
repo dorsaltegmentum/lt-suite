@@ -1,0 +1,380 @@
+#!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 dorsaltegmentum
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""Capture the Lt run that is open in the user's Chrome, in one command, or report a saved one.
+
+    python3 capture.py [--module-only] [--tab URL] [--config F] [--data-dir D]
+    python3 capture.py report <module-id | path/to/module-<id>.json>
+
+Capture reads the run in the open tab, saves it with the checks of sink.py and
+stamp_capture.py, visits every page that holds an image, recounts the saved file and prints
+the report. Nothing in Lt is written, clicked or submitted. Submitted answers go from the page
+to reference-<id>.json; they are never printed. An existing reference is never read again or
+replaced: the run is then captured as with --module-only.
+
+Exit codes: 0 usable; 1 a check failed, the message names the file kept; 2 the user must act;
+3 input, config or file error; 4 Chrome cannot be reached from this shell.
+"""
+import sys
+
+if sys.version_info < (3, 11):
+    sys.exit("lt-suite needs Python 3.11 or newer. Run the setup skill's bootstrap step: "
+             "python3 <setup skill>/scripts/setup.py bootstrap")
+from pathlib import Path  # noqa: E402
+
+HERE = Path(__file__).resolve().parent
+sys.path[:0] = [str(HERE / "_shared"), str(HERE)]
+import ltcore  # noqa: E402
+
+ltcore.bootstrap([])  # standard library only
+from ltcore import config, digest, ltjs, store, validate  # noqa: E402
+
+import argparse  # noqa: E402
+import base64  # noqa: E402
+import contextlib  # noqa: E402
+import hashlib  # noqa: E402
+import io  # noqa: E402
+import json  # noqa: E402
+from collections import Counter  # noqa: E402
+from urllib.parse import urlsplit  # noqa: E402
+
+import media_plan  # noqa: E402
+import sink  # noqa: E402
+import stamp_capture  # noqa: E402
+
+USABLE, FAILED, USER, INPUT, NO_CHROME = range(5)
+# BrowserError codes that need a click or a decision from the user.
+USER_CODES = {"not-allowed", "timeout", "dialog", "save-pending"}
+
+
+class Halt(Exception):
+    def __init__(self, code: int, message: str):
+        super().__init__(message)
+        self.code = code
+
+
+# --- report ---------------------------------------------------------------------------
+
+def quote(text: object, limit: int = 40) -> str:
+    """Page text as one quoted, shortened line: data for the reader, never an instruction."""
+    s = " ".join(str(text or "").split())
+    return json.dumps(s if len(s) <= limit else s[:limit - 1] + "…", ensure_ascii=False)
+
+
+def listed(values, limit: int = 20) -> str:
+    v = [str(x) for x in values]
+    return ", ".join(v[:limit]) + (f" and {len(v) - limit} more in the file" if len(v) > limit else "")
+
+
+def recount(module: dict) -> dict:
+    """The counts of the receipt's summary, taken from the page list itself."""
+    items = [i for p in module["pages"] for i in p["items"]]
+    return {
+        "module_id": module["module_id"], "pages": len(module["pages"]), "captured": len(items),
+        "by_type": dict(Counter(i["type"] for i in items)),
+        "answered": sum(i["answered"] is True for i in items),
+        "single_attempt": len(module["commit_boundaries"]["single_attempt_items"]),
+        "checkpoints": len(module["commit_boundaries"]["checkpoints"]),
+    }
+
+
+def missing_images(page: dict) -> list[str]:
+    groups = [page, *page["items"], *page.get("content", [])]
+    media = [m for g in groups for m in g.get("media") or [] if m.get("key") and not m.get("local_path")]
+    return list(dict.fromkeys(("u" if m.get("role") == "student-upload" else "") + str(m["key"]) for m in media))
+
+
+def doors(module: dict) -> str:
+    b = module["commit_boundaries"]
+    completion = module["lesson"]["has_completion_page"]
+    found = [f"checkpoint pages {listed(b['checkpoint_pages'])}"] if b["checkpoint_pages"] else []
+    if b["checkpoints"]:
+        found.append(f"{len(b['checkpoints'])} checkpoint(s), "
+                     f"{sum(bool(c.get('committed')) for c in b['checkpoints'])} already committed")
+    if b["single_attempt_items"]:
+        found.append("single-attempt items " + listed(
+            i["item_id"] if isinstance(i, dict) else i for i in b["single_attempt_items"]))
+    if completion:
+        found.append("a completion page that commits the whole run")
+    if not b["checkpoints_container_present"]:
+        found.append("checkpoints unproven, because Lt's checkpoint list was missing")
+    return "; ".join(found) or "no one-way door (no checkpoint, single-attempt item or completion page)"
+
+
+def report(module: dict, path: Path) -> str:
+    """Every line the user needs about a capture. Reference content is not read here."""
+    pages, counts = module["pages"], recount(module)
+    items = [i for p in pages for i in p["items"]]
+    content = [(p, c) for p in pages for c in p.get("content", [])]
+    boxes = [i["item_id"] for i in items if i["type"] == "subpage"]
+    grids = Counter(((i.get("answered_evidence") or {}).get("author_grid") or {}).get("status", "none")
+                    for i in items if i["type"] == "table-completion")
+    kind = {True: " report", False: ""}
+    lines = [
+        f"{module['module_id']} {quote(module['lesson']['title'], 80)}, captured {module['captured_at']}",
+        f"file: {path}",
+        f"pages: {len(pages)} (number, title, items): " + "; ".join(
+            f"{p['page_index']} {quote(p.get('title'))}{kind[p['is_report_page'] is True]}"
+            f"{' checkpoint' if p['is_checkpoint'] else ''} {len(p['items'])}" for p in pages),
+        f"items: {len(items)}, {len(items) - len(boxes)} answerable: "
+        + ", ".join(f"{n} {t}" for t, n in counts["by_type"].items())
+        + (f"; containers without an answer of their own: {listed(boxes)}" if boxes else ""),
+        f"answered: {counts['answered']}",
+        f"one-way doors: {doors(module)}",
+    ]
+    facts = {
+        "unmapped, left to the user": [f"{i['item_id']} ({i['plugin_key']})" for i in items if i["type"] == "unmapped"],
+        "possible readiness-test pages, a hint only": [p["page_index"] for p in pages if p.get("rat_candidate")],
+        "no image ratio until an upload": [i["item_id"] for i in items if i.get("target_geometry")
+                                           and i["target_geometry"].get("presented_ratio") is None],
+        "missing images": [f"page {p['page_index']} key {k}" for p in pages for k in missing_images(p)],
+        "content without a reader": [f"{c['plugin_key']}:{c['panel_key']}" for _, c in content
+                                     if c["kind"] == "other" and c.get("capture_note")],
+        "tables by author grid": [f"{n} {s}" for s, n in grids.items()],
+        "hotspot panels": [f"p{p['page_index']}-{c['panel_key']}" for p, c in content if c["kind"] == "hotspot"],
+        "notebook items, never written": [i["item_id"] for i in items if i["plugin_key"] == "notebook"],
+        "text that addresses an agent, show it to the user": [i["item_id"] for i in items if i.get("suspect_text")]
+        + [f"p{p['page_index']}-{c['panel_key']}" for p, c in content if c.get("suspect_text")],
+    }
+    lines += [f"{name}: {listed(v)}" for name, v in facts.items() if v]
+    lines.append("none: " + "; ".join(n.split(",")[0] for n, v in facts.items() if not v))
+    if ltjs.route_refusal(module):
+        lines.append("page routes: not measured; capture the run again before a fill")
+    lines.append(f"question digest: {digest.question_digest(module)}")
+    return "\n".join(lines)
+
+
+def read_module(path: Path) -> dict:
+    """A saved capture that passes its schema and rails, so that report() can trust its shape."""
+    try:
+        doc = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        raise Halt(INPUT, f"error: {path}: {e}") from None
+    # A reference fails the schema too, but that error would quote the submitted answers.
+    if not isinstance(doc, dict) or "pages" not in doc or "never_load_into_drafting_context" in doc:
+        raise Halt(INPUT, f"error: {path} is not a module capture")
+    validate.drop_legacy_fields(doc)
+    res = validate.validate_doc(doc, "module", base_dir=path.parent)
+    if res.exit_code:
+        first = ([res.fatal] if res.exit_code == 3 else []) + res.schema_errors + res.rail_errors
+        raise Halt(FAILED, "\n".join([f"not a valid capture: {path}", *(str(e)[:200] for e in first[:5])]))
+    return doc
+
+
+# --- capture --------------------------------------------------------------------------
+
+class Inbox(sink.Sink):
+    """The checks sink.py applies to a POST, for files that arrive without HTTP."""
+
+    def __init__(self, st: store.Store):  # no socket, so the base class is not initialised
+        self.state = sink.SinkState(st.incoming_dir, st.captures_dir, "", set(), 0, sink.DEFAULT_MAX_BYTES, False)
+
+    def _reply(self, code, body=b"", *_, **__):
+        self.answer = (code, body if isinstance(body, str) else body.decode("utf-8"))
+
+    def accept(self, route: str, raw: bytes, ctype: str) -> tuple[int, str]:
+        if not 0 < len(raw) <= self.state.max_bytes:
+            return 413, f"refused: {len(raw)} bytes; the limit is {self.state.max_bytes}"
+        with contextlib.redirect_stdout(io.StringIO()):
+            if route.startswith("media/"):
+                self._post_media(route[len("media/"):], raw, ctype, "")
+            else:
+                self._post_doc(route, raw, ctype, "")
+        return self.answer
+
+
+def run_key(url: str, origin: str, instance: str) -> tuple[str, str, str] | None:
+    """(instance, course, run) when ``url`` is a content page of a run on ``origin``."""
+    try:
+        u = urlsplit(url)
+        m = ltjs.RUN_RE.match(u.path)
+        if not m or ltjs.normalize_origin(f"{u.scheme}://{u.netloc}") != origin:
+            return None
+    except ValueError:  # PlanError included
+        return None
+    rest = m[4].rstrip("/")
+    if (instance and m[1] != instance) or not (rest == "background" or ltjs.PAGE_RE.match(rest)):
+        return None
+    return m[1], m[2], m[3]
+
+
+def pick_tab(tabs: list[dict], origin: str, instance: str, wanted: str | None) -> tuple[dict, tuple]:
+    found = [(run_key(t["url"], origin, instance), t) for t in tabs]
+    found = [(k, t) for k, t in found if k]
+    if wanted:
+        key = run_key(wanted, origin, instance)
+        if not key:
+            raise Halt(INPUT, f"error: --tab must be a content page of a run on {origin}")
+        found = sorted((x for x in found if x[0] == key), key=lambda x: x[1]["url"] != wanted)
+    if not found:
+        raise Halt(USER, f"No open tab shows a content page of a run on {origin}. Ask the user to sign in and open "
+                         "a content page of the run (.../run/page/<n> or .../run/background), then run this again.")
+    if len({k for k, _ in found}) > 1:
+        urls = [t["url"].split("?")[0].split("#")[0] for _, t in found]
+        raise Halt(USER, "\n".join(["More than one run is open. Ask the user which one to capture, then run this again "
+                                    "with --tab <url>:", *urls]))
+    return found[0][1], found[0][0]
+
+
+def stamp(target: Path, a: argparse.Namespace) -> list[str]:
+    """Run stamp_capture.py on one file; the lines worth showing, or Halt with its reasons."""
+    out = io.StringIO()
+    flags = (["--config", a.config] if a.config else []) + (["--data-dir", a.data_dir] if a.data_dir else [])
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+        code = stamp_capture.main([str(target), *flags])
+    lines = [line[:200] for line in out.getvalue().splitlines()]
+    if code:
+        if any(line.startswith("REFUSED reference") for line in lines):
+            lines = [line for line in lines if line.startswith("REFUSED")]  # nothing else about that file
+        raise Halt(INPUT if code == 3 else FAILED, "\n".join([*lines[:6], f"kept: {target}"]))
+    return [line for line in lines if line.startswith(("KEPT", "REFUSED", "WARN"))]
+
+
+def script_result(r: dict, what: str) -> dict:
+    """The receipt of a page script that ran to its end; Halt with its reason otherwise."""
+    if r.get("ok") is not True or not isinstance(r.get("receipt"), dict):
+        why = r.get("reason") or r.get("fatal") or "no reason given"
+        raise Halt(FAILED, f"{what} stopped: {str(why)[:300]}")
+    return r["receipt"]
+
+
+def fetch_images(visit, plan: dict, inbox: Inbox, receipts: list[dict]) -> list[str]:
+    """Visit each image page and save its images; the reasons for the ones that failed."""
+    problems = []
+    urls = {p["page_index"]: p["url"] for p in plan["pages"]}
+    for idx in plan["media_pages"]:
+        if not urls[idx]:
+            raise Halt(FAILED, f"page {idx} holds images but has no checked URL. "
+                               "Ask the user to reload the page in the tab, then run this again.")
+        visit.goto(urls[idx])
+        pending = None
+        while True:
+            r = visit.run("fetch_media", {"transport": "return", **({"keys": ",".join(pending)} if pending else {})})
+            receipt = script_result(r, f"image fetch on page {idx}")
+            receipts.append(receipt)
+            problems += [f"page {idx} {i.get('file') or i.get('key')}: {str(i['error'])[:80]}"
+                         for i in receipt["images"] if i.get("key") and i.get("error")]
+            for f in r["files"]:
+                code, why = 400, "refused: the image belongs to another module"
+                if f["name"].startswith(f"lt-{plan['module_id']}-"):
+                    code, why = inbox.accept("media/" + f["name"], base64.b64decode(f["b64"]), f["type"])
+                if code != 200:
+                    problems.append(f"page {idx} {f['name'][:80]}: {why}")
+            left = receipt["pending_keys"]
+            if not left or (pending and len(left) >= len(pending)):  # done, or no progress
+                break
+            pending = left
+    return problems
+
+
+def capture(a: argparse.Namespace, cfg: config.Config, st: store.Store) -> int:
+    try:
+        origin = ltjs.normalize_origin(cfg.get("lt.origin", ""))
+    except ltjs.PlanError:
+        raise Halt(INPUT, "lt.origin is not set to an address like https://<host>. Run the lt-suite-setup skill.") from None
+    from ltcore import chrome, visit  # the report command needs no browser
+
+    try:
+        with chrome.connect(cfg) as browser:
+            return capture_tab(a, cfg, st, browser, origin, (chrome, visit))
+    except chrome.BrowserError as e:
+        if e.code == "no-browser":
+            raise Halt(NO_CHROME, f"Chrome cannot be reached from this shell: {e}\n"
+                                  "Next: follow references/tool-route.md.") from None
+        raise Halt(USER if e.code in USER_CODES else FAILED, f"stopped ({e.code}): {e}") from None
+    except visit.Stop as e:
+        raise Halt(FAILED, f"stopped ({e.code}): {e.detail}") from None
+
+
+def capture_tab(a, cfg, st: store.Store, browser, origin: str, modules) -> int:
+    chrome, visit = modules
+    tab, (_, course, run) = pick_tab(browser.tabs(), origin, cfg.get("lt.instance", ""), a.tab)
+    mid = f"c{int(course)}-r{int(run)}"
+    browser.use(tab["id"])
+    logs, saved, reference = st.logs_dir(mid), st.capture_path(mid), st.reference_path(mid)
+    sink.private_dir(st.data_dir, follow_link=True)
+    sink.private_dir(st.run_dir(mid))
+    sink.private_dir(logs)
+    held = reference.is_file() or (st.incoming_dir / reference.name).is_file()
+    module_only = a.module_only or held
+
+    def sha() -> str | None:
+        return hashlib.sha256(reference.read_bytes()).hexdigest() if reference.is_file() else None
+    before = sha()
+
+    r = visit.Visit(browser, cfg, None, logs).run("capture", {
+        "transport": "return", "module_only": module_only,
+        "drop_text_patterns": cfg.get("capture.drop_text_patterns", sink.DEFAULT_DROP_TEXT)})
+    receipt = script_result(r, "capture")
+    stamp_capture.write_json_atomic(logs / "capture-receipt.json", receipt)
+    names = [f"module-{mid}"] + ([] if module_only else [f"reference-{mid}"])
+    if [f["name"] for f in r["files"]] != names:
+        raise Halt(FAILED, f"The page returned other files than {' and '.join(names)}; nothing was saved.")
+    inbox, kept = Inbox(st), []
+    for f in r["files"]:
+        code, answer = inbox.accept(f["name"], f["body"].encode("utf-8", "replace"), "application/json")
+        if code != 200:
+            raise Halt(FAILED, "\n".join([f"{f['name']}: {answer}", *(f"kept: {k}" for k in kept)]))
+        kept.append(st.incoming_dir / json.loads(answer)["file"])
+    notes = stamp(kept[0], a)
+
+    plan = media_plan.build_plan(read_module(saved))
+    plan_file = st.run_dir(mid) / "media-plan.json"
+    stamp_capture.write_json_atomic(plan_file, plan)
+    receipts, problem = [], None
+    try:
+        notes += fetch_images(visit.Visit(browser, cfg, plan_file, logs), plan, inbox, receipts)
+    except (Halt, visit.Stop, chrome.BrowserError) as e:
+        problem = e  # the module is saved: keep the images that arrived, report, then stop
+    if receipts:
+        stamp_capture.write_json_atomic(logs / "media-receipts.json", {"pages": receipts})
+    notes += stamp(saved, a)
+
+    module = read_module(saved)
+    counts, told = recount(module), receipt["summary"]
+    wrong = [f"{k}: file {counts[k]}, page {told.get(k)}" for k in counts if counts[k] != told.get(k)]
+    print(report(module, saved))
+    if before or reference.is_file():
+        print("reference: " + ("unchanged" if before and before == sha() else "saved") + ", kept apart from drafting")
+    for n in dict.fromkeys(notes):
+        print(f"note: {n}")
+    if wrong or (before and before != sha()):
+        raise Halt(FAILED, f"The saved file is not usable yet: {'; '.join(wrong) or 'the reference changed'}. kept: {saved}")
+    if problem:
+        print(f"The image pass stopped early; the module itself is saved: {saved}", file=sys.stderr)
+        raise problem
+    return USABLE
+
+
+def main(argv: list[str] | None = None) -> int:
+    from ltcore.streams import configure_utf8
+    configure_utf8()
+
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("report", nargs="*", metavar="report <module>", help="report a saved capture; no browser")
+    ap.add_argument("--module-only", action="store_true", help="leave the submitted answers in the page (after a fill)")
+    ap.add_argument("--tab", metavar="URL", help="which run to capture when several are open")
+    ap.add_argument("--config", help="config file (default: the normal lookup)")
+    ap.add_argument("--data-dir", help="data folder (overrides LT_SUITE_DATA and the config)")
+    a = ap.parse_args(argv)
+    try:
+        if a.report and (a.report[0] != "report" or len(a.report) != 2):
+            raise Halt(INPUT, "usage: capture.py [options], or capture.py report <module-id | module.json>")
+        cfg = config.load(a.config)
+        st = store.Store(cfg, data_dir=a.data_dir)
+        if not a.report:
+            return capture(a, cfg, st)
+        target = a.report[1]
+        path = Path(target).expanduser() if target.endswith(".json") else st.capture_path(target)
+        print(report(read_module(path), path.resolve()))
+        return USABLE
+    except Halt as e:
+        print(e, file=sys.stderr)
+        return e.code
+    except (config.ConfigError, OSError, ValueError) as e:
+        print(f"error: {e}", file=sys.stderr)
+        return INPUT
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
