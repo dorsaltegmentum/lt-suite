@@ -216,10 +216,15 @@ const captureLtRun = async (opts) => {
    * Looking at `cells` only gives an empty grid, so a completed table would look blank.
    * Header rows and header columns come from the author and never count as answers. */
   const cellsOf = row => { const ra = A(row) || {}; const c = models(ra.cells); return c.length ? c : models(ra.columns); };
-  const cellText = cl => { const ca = A(cl) || {}; return S(U(ca.content ?? ca.text ?? '')); };
+  const cellHtml = cl => { const ca = A(cl) || {}; return String(U(ca.content ?? ca.text ?? '') ?? ''); };
+  // The occupancy rule of fill_lib.js and probe_panels.js: an answer that holds only media is an answer.
+  const hasMedia = h => /<(img|svg|math|table|video|audio|iframe|object|embed|canvas|input|hr)\b/i.test(String(h ?? ''));
   const grid = coll => models(coll).map(row => ({
     header: U((A(row) || {}).headerRow) === true,
-    cells: cellsOf(row).map(cl => ({ text: cellText(cl), header: U((A(cl) || {}).headerColumn) === true }))
+    cells: cellsOf(row).map(cl => {
+      const html = cellHtml(cl), text = S(html);
+      return { text, html, media: hasMedia(html), held: text.length > 0 || hasMedia(html), header: U((A(cl) || {}).headerColumn) === true };
+    })
   }));
   const gridBody = g => g.filter(r => !r.header);
   const gridText = g => gridBody(g).map(r => r.cells.map(c => c.text).join(' | '))
@@ -356,7 +361,8 @@ const captureLtRun = async (opts) => {
   const HANDLERS = {
     'text-question': (c, inp) => {
       const s = S(U(inp.answer));
-      return { type: 'text-response', prompt: S(U(c.question)), answered: s.length > 0, ref: { student_answer: s } };
+      return { type: 'text-response', prompt: S(U(c.question)), answered: s.length > 0 || hasMedia(U(inp.answer)),
+               ref: { student_answer: s } };
     },
 
     'select': (c, inp) => {
@@ -394,7 +400,7 @@ const captureLtRun = async (opts) => {
         if (ag.status !== 'read') return false;
         const a = ag.grid[ri].cells[ci];
         const x = g[ri].cells[ci];
-        return !x.header && a.text.length > 0 && a.text === x.text;
+        return !x.header && a.held && a.text === x.text && (!x.media || a.html === x.html);
       };
       const bodyIdx = g.map((r, ri) => (r.header ? -1 : ri)).filter(ri => ri >= 0);
 
@@ -416,7 +422,7 @@ const captureLtRun = async (opts) => {
        * unmarked body cell shows as '#', which leans `answered` towards true. Skipping a
        * table by mistake costs a TODO; calling it empty by mistake invites an overwrite. */
       const map = bodyIdx.map(ri => g[ri].cells.map((x, ci) =>
-        x.header ? 'h' : (authored(ri, ci) ? 'a' : (x.text.length ? '#' : '.'))).join(''));
+        x.header ? 'h' : (authored(ri, ci) ? 'a' : (x.held ? '#' : '.'))).join(''));
       const answered = map.some(s => s.includes('#'));
       const ev = { filled_map: map, author_grid: {
         status: ag.status, source: 'content.rows',
@@ -432,9 +438,9 @@ const captureLtRun = async (opts) => {
       const filledCols = [];
       for (let ci = 0; ci < nCols; ci++) {
         const col = body.map(r => r.cells[ci]).filter(Boolean);
-        if (col.length && col.every(x => !x.header && x.text.length)) filledCols.push(ci);
+        if (col.length && col.every(x => !x.header && x.held)) filledCols.push(ci);
       }
-      const anyOther = body.some(r => r.cells.some((x, ci) => !x.header && x.text.length && !filledCols.includes(ci)));
+      const anyOther = body.some(r => r.cells.some((x, ci) => !x.header && x.held && !filledCols.includes(ci)));
       if (heuristics && body.length > 1 && nCols > 1 && filledCols.length === 1 && !anyOther) {
         ev.answered_suspect = {
           basis: `text appears in body column ${filledCols[0]} alone, in each of the ${body.length} body rows; author row labels and a one-column answer both produce this`,
@@ -449,12 +455,12 @@ const captureLtRun = async (opts) => {
       if (heuristics && !ev.answered_suspect && body.length > 1 && nCols > 1) {
         const filled = [];
         body.forEach((r, ri) => r.cells.forEach((x, ci) => {
-          if (!x.header && x.text.length) filled.push([ri, ci]);
+          if (!x.header && x.held) filled.push([ri, ci]);
         }));
         const onlyL = filled.length > 0 && filled.every(([ri, ci]) => ri === 0 || ci === 0);
-        const topFull = body[0].cells.every((x, ci) => ci === 0 || x.header || x.text.length);
+        const topFull = body[0].cells.every((x, ci) => ci === 0 || x.header || x.held);
         // The corner of an L is EMPTY, so neither side requires text at [0][0].
-        const leftFull = body.every((r, ri) => ri === 0 || !r.cells[0] || r.cells[0].header || r.cells[0].text.length);
+        const leftFull = body.every((r, ri) => ri === 0 || !r.cells[0] || r.cells[0].header || r.cells[0].held);
         if (onlyL && topFull && leftFull) {
           ev.answered_suspect = {
             basis: `text sits only in body row 0 and body column 0; both are complete and neither carries Lt's header flag; interior ${body.length - 1}x${nCols - 1} holds no text, so the text looks like an author L shape`,
