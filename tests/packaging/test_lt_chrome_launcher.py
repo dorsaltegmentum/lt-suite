@@ -2,12 +2,10 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Synthetic launcher contracts. Never open a browser or an owner's profile."""
 import importlib.util
-import hashlib
 import json
 import os
 from pathlib import Path
 import shutil
-import shlex
 import subprocess
 import sys
 import tomllib
