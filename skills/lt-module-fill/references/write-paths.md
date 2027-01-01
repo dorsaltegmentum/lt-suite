@@ -45,7 +45,7 @@ route and never edit a script.
    Exit 2: no eligible items. 3: invalid or stale input. 4: disabled. Show the user the eligible
    items, refused reasons and candidate pages. A check page holding a single-attempt item needs
    `manual` approval mode; that item is never pressed.
-3. One page per call: `check-url --plan RUN/fill-js/check-plan.json`, navigate, guard, then the `_check-` script.
+3. One page per call: `check-url --plan RUN/fill-js/check-plan.json --from <current URL> <target URL>`, navigate, guard, then the `_check-` script.
    Follow `fill.approval_mode`. Save every receipt in call order. A fallback or unconfirmed save
    needs a fresh-tab verify before any navigation.
 4. Resume only `not-finished` items: add `--resume <all prior check receipts>`. After an unread
