@@ -105,3 +105,28 @@ def test_cli(run_py, tmp_path):
     assert r.returncode == 2
     r = run_py("-m", "ltcore.digest", str(tmp_path / "absent.json"))
     assert r.returncode == 3
+
+
+def test_files_that_are_not_objects_exit_3(run_py, tmp_path):
+    listed = tmp_path / "answers-list.json"
+    listed.write_text("[]", encoding="utf-8", newline="\n")
+    good = str(EX / "module.example.json")
+    for args in ([str(listed)], [good, "--diff", str(listed)], ["--fix-pins", str(tmp_path), "--check"]):
+        r = run_py("-m", "ltcore.digest", *args)
+        assert r.returncode == 3 and "not a JSON object" in r.stderr, r.stdout + r.stderr
+        assert "Traceback" not in r.stderr
+
+
+def test_fix_pins_reports_a_capture_or_report_that_is_not_an_object(tmp_path, capsys):
+    d = tmp_path / "ex"
+    shutil.copytree(EX, d)
+    for name in ("module.example.json", "fill-report.example.json"):
+        (d / name).write_text("[]", encoding="utf-8", newline="\n")
+    assert digest.fix_pins(d, check=True) == 3
+    assert capsys.readouterr().err.count("not a JSON object") == 2
+
+
+def test_a_byte_order_mark_keeps_the_digest(tmp_path):
+    marked = tmp_path / "module.json"
+    marked.write_bytes(b"\xef\xbb\xbf" + (EX / "module.example.json").read_bytes())
+    assert digest.digest_of_file(marked) == digest.digest_of_file(EX / "module.example.json")

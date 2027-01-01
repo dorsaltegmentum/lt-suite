@@ -14,7 +14,7 @@ CLI:
 
 The schema is inferred from the file name when not given:
     module*.json | answers*.json | reference*.json | fill-report*.json | fill-notes*.json |
-    run*.json | approvals*.json
+    run*.json | approvals*.json | reconciled*.json | page-kinds*.json
 
 --module        cross-checks a fill report or an answers file against its capture.
 --approvals     the run's approvals file, which every approval id (single-attempt
@@ -55,7 +55,7 @@ from ltcore.boundaries import (  # noqa: E402,F401
     lock_evidence, lock_reach, single_pass_pages, submitted_single)
 from ltcore import rat, page_kinds
 from ltcore import schema as json_schema  # noqa: E402
-from ltcore.digest import question_digest  # noqa: E402
+from ltcore.digest import question_digest, resolve_pinned  # noqa: E402
 
 NEEDS = [
     "schemas/module.schema.json",
@@ -137,7 +137,7 @@ def quarantined_source(value, base_dir, roots=()) -> bool:
         path = Path(base_dir) / Path(m.group(1)).expanduser()
         if any(rat.within(path, r) for r in roots) or not path.is_file():
             return False
-        marked = json.loads(path.read_text(encoding="utf-8"))
+        marked = json.loads(path.read_text(encoding="utf-8-sig"))
     except (OSError, ValueError, RuntimeError):
         return False
     return isinstance(marked, dict) and marked.get("never_load_into_drafting_context") is True
@@ -145,7 +145,8 @@ def quarantined_source(value, base_dir, roots=()) -> bool:
 # ltcore.schema accepts the date-time format without asserting it. Timestamps are checked
 # here instead.
 DATETIME_KEYS = {"captured_at", "checked_at", "drafted_at", "started_at", "ended_at",
-                 "submitted_at", "recorded_at", "run_ts", "at", "created_at", "observed_at"}
+                 "submitted_at", "recorded_at", "run_ts", "at", "created_at", "observed_at",
+                 "reconciled_at"}
 DATE_KEYS = {"accessed", "death_date"}
 
 # Each degrade reason implies exactly one class and a fact about the item that must be
@@ -619,13 +620,6 @@ def _degrade_rails(pages):
 
 # --- answers.json --------------------------------------------------------------------
 
-def _resolve_source(rel: str, base_dir: Path) -> Path | None:
-    p = Path(rel).expanduser()
-    if not p.is_absolute():
-        p = base_dir / p
-    return p if p.is_file() else None
-
-
 def _unique_item_ids(doc: dict) -> list[str]:
     seen = set()
     errors = []
@@ -644,7 +638,7 @@ def source_binding_errors(doc, ctx: _Ctx):
     want, rel = src.get("sha256"), src.get("path")
     want_q = src.get("question_digest")
     got_q = None
-    cand = _resolve_source(rel, ctx.base_dir) if rel else None
+    cand = resolve_pinned(ctx.base_dir, rel)
     if cand is None:
         errs.append(f"source_module.path {rel!r} does not resolve to a readable capture; "
                     "the binding cannot be verified")
@@ -1034,7 +1028,7 @@ def rails_fill(doc, ctx: _Ctx):
     errs = _unique_item_ids(doc) + _check_plan_errors(doc, ctx)
     source = doc.get("source_answers") or {}
     rel, want = source.get("path"), source.get("sha256")
-    answers_path = _resolve_source(rel, ctx.base_dir) if rel else None
+    answers_path = resolve_pinned(ctx.base_dir, rel)
     drafts = {}
     if answers_path is None:
         errs.append(f"source_answers.path {rel!r} does not resolve to a readable answers file; "
@@ -1293,8 +1287,8 @@ def rails_rat_drafts(doc, ctx):
         if rel and not _rat_source(rel, ctx):
             path = Path(rel) if Path(rel).is_absolute() else ctx.base_dir / rel
             try:
-                drafted = {a["item_id"] for a in json.loads(path.read_text(encoding="utf-8"))["items"] if a.get("status") == "drafted"}
-            except (OSError, ValueError, KeyError):
+                drafted = {a["item_id"] for a in json.loads(path.read_text(encoding="utf-8-sig"))["items"] if a.get("status") == "drafted"}
+            except (OSError, ValueError, KeyError, TypeError):
                 pass
     errors = []
     for page in ctx.module["pages"]:
@@ -1515,9 +1509,13 @@ def _read_json(path: str | os.PathLike, what: str):
     if not p.is_file():
         raise ValidationSetupError(f"no such {what} file: {p}")
     try:
-        return json.loads(p.read_text(encoding="utf-8"))
+        # utf-8-sig: Windows PowerShell 5 can write a byte order mark.
+        doc = json.loads(p.read_text(encoding="utf-8-sig"))
     except (OSError, UnicodeDecodeError, json.JSONDecodeError) as e:
         raise ValidationSetupError(f"{p}: {e}") from e
+    if what == "module" and not isinstance(doc, dict):
+        raise ValidationSetupError(f"{p}: not a JSON object")
+    return doc
 
 
 def validate_file(path: str | os.PathLike, schema: str | None = None, *,

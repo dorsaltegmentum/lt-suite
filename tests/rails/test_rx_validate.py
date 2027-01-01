@@ -36,6 +36,8 @@ def test_a_marked_file_is_quarantined_under_any_name(tmp_path):
     assert validate.quarantined_source("week3-notes.json#a", tmp_path)
     assert validate.quarantined_source(p.as_uri(), tmp_path)
     assert not validate.quarantined_source("week3-notes.json", tmp_path, roots=[tmp_path])
+    p.write_text('{"never_load_into_drafting_context": true}', encoding="utf-8-sig")
+    assert validate.quarantined_source("week3-notes.json", tmp_path)
     p.write_text('{"never_load_into_drafting_context": false}', encoding="utf-8")
     assert not validate.quarantined_source("week3-notes.json", tmp_path)
 

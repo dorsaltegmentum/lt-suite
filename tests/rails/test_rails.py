@@ -1367,6 +1367,14 @@ def test_T20_informed_ordinary_mark_allows_an_ordinary_draft(tmp_path):
     assert not next(r for r in page_kinds.page_status(mod, record) if r['page_index'] == 2)['check_allowed']
 
 
+def test_T31_bound_answers_with_a_byte_order_mark_are_read(tmp_path):
+    mod = json.loads((REPO / 'tests/fixtures/modules/module-c1-r109.json').read_text(encoding="utf-8"))
+    (tmp_path / 'answers.json').write_text('{"items": [{"item_id": "p2-81", "status": "drafted"}]}', encoding="utf-8-sig")
+    ctx = validate._Ctx(base_dir=tmp_path, module=mod)
+    errors = validate.rails_rat_drafts({'source_answers': {'path': 'answers.json'}}, ctx)
+    assert any('rat-irat-drafted' in message for message in errors)
+
+
 def test_T31_custom_individual_marker_also_forbids_drafting(tmp_path):
     from ltcore import rat
     fixtures = REPO / 'tests/fixtures'

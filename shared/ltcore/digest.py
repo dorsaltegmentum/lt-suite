@@ -131,8 +131,16 @@ def write_atomic(path: str | Path, text: str) -> None:
             os.unlink(scratch)
 
 
+def _parse(raw: bytes) -> dict:
+    """The JSON object in ``raw``, with or without a byte order mark; ValueError otherwise."""
+    doc = json.loads(raw.decode("utf-8-sig"))
+    if not isinstance(doc, dict):
+        raise ValueError("not a JSON object")
+    return doc
+
+
 def digest_of_file(path: str | Path) -> str:
-    return question_digest(json.loads(Path(path).read_text(encoding="utf-8")))
+    return question_digest(_parse(Path(path).read_bytes()))
 
 
 def question_diff(old: dict, new: dict) -> list[str]:
@@ -170,14 +178,15 @@ def dump_json(doc) -> str:
     return json.dumps(doc, indent=1, ensure_ascii=False) + "\n"
 
 
-def resolve_pinned(base: Path, rel: str) -> Path | None:
+def resolve_pinned(base: Path, rel: str | None) -> Path | None:
     """The file a pin names: absolute, else relative to the pinned file's folder."""
     if not rel:
         return None
-    p = Path(rel).expanduser()
-    if not p.is_absolute():
-        p = base / p
-    return p if p.is_file() else None
+    try:
+        p = base / Path(rel).expanduser()
+        return p if p.is_file() else None
+    except (OSError, RuntimeError):  # an overlong path, or ~ with no home folder
+        return None
 
 
 def _sha256_file(path: Path) -> str:
@@ -203,7 +212,7 @@ def plan_pins(folder: Path) -> tuple[dict[Path, str], list[str], list[str]]:
     reports = [p for p in files if p.name.startswith("fill-report")]
     for p in answers:
         try:
-            doc = json.loads(p.read_text(encoding="utf-8"))
+            doc = _parse(p.read_bytes())
         except (OSError, ValueError) as e:
             errors.append(f"{p}: {e}")
             continue
@@ -214,7 +223,7 @@ def plan_pins(folder: Path) -> tuple[dict[Path, str], list[str], list[str]]:
             continue
         try:
             mod_bytes = current_bytes(mod_path.resolve())
-            mod = json.loads(mod_bytes)
+            mod = _parse(mod_bytes)
         except (OSError, ValueError) as e:
             errors.append(f"{p}: {mod_path}: {e}")
             continue
@@ -231,7 +240,7 @@ def plan_pins(folder: Path) -> tuple[dict[Path, str], list[str], list[str]]:
             new_text[p.resolve()] = text
     for p in reports:
         try:
-            doc = json.loads(p.read_text(encoding="utf-8"))
+            doc = _parse(p.read_bytes())
         except (OSError, ValueError) as e:
             errors.append(f"{p}: {e}")
             continue
@@ -317,15 +326,15 @@ def main(argv: list[str] | None = None) -> int:
         return fix_pins(args.path, check=args.check)
 
     try:
-        doc = json.loads(args.path.read_text(encoding="utf-8"))
+        doc = _parse(args.path.read_bytes())
     except (OSError, ValueError) as e:
-        print(f"FATAL: {e}", file=sys.stderr)
+        print(f"FATAL: {args.path}: {e}", file=sys.stderr)
         return 3
     if args.diff:
         try:
-            new = json.loads(args.diff.read_text(encoding="utf-8"))
+            new = _parse(args.diff.read_bytes())
         except (OSError, ValueError) as e:
-            print(f"FATAL: {e}", file=sys.stderr)
+            print(f"FATAL: {args.diff}: {e}", file=sys.stderr)
             return 3
         diffs = question_diff(doc, new)
         print(f"{args.path.name}: {question_digest(doc)}")
