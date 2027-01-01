@@ -209,6 +209,26 @@ def test_a_second_capture_leaves_the_reference_in_the_page(world):
 
 
 @pytest.mark.requires_bin("node")
+@pytest.mark.parametrize("first", [[], ["--module-only"]])
+def test_a_capture_that_lost_questions_leaves_the_saved_file(world, first):
+    assert world.run(*first)[0] == 0
+    before = saved(world)
+    full = world.spec.read_bytes()
+    spec = view_model()
+    del spec["pages"][2]["allPanels"][1]
+    world.spec.write_text(json.dumps(spec), encoding="utf-8", newline="\n")
+    code, _, err = world.run()
+    assert code == 1 and saved(world) == before
+    assert '1 item(s) ["p3-32"]' in err and "move the saved file" in err
+    assert str(world.data / "captures" / f"module-{MID}.json") in err
+    assert str(world.data / "incoming" / f"module-{MID}.json") in err
+    assert not (world.data / "incoming" / f"reference-{MID}.json").exists(), "a partial reference would be saved next"
+    world.spec.write_bytes(full)
+    assert world.run()[0] == 0
+    assert (world.data / "captures" / f"reference-{MID}.json").is_file()
+
+
+@pytest.mark.requires_bin("node")
 def test_pending_keys_are_asked_for_until_done(world):
     world.slow = True
     assert world.run()[0] == 0
@@ -351,6 +371,17 @@ def test_report_answers_for_a_saved_module_without_a_browser(world):
         assert part in out
     code, out, _ = world.run("report", FIXTURES / "module-c1-r101.json")
     assert "single-attempt items p2-13, p4-32; a completion page" in out and "no one-way door" not in out
+
+
+def test_report_names_content_pages_without_an_address(world):
+    doc = json.loads((FIXTURES / "module-demo.json").read_text(encoding="utf-8"))
+    doc["route_source"] = "datakey+location"
+    path = world.tmp / "module-x.json"
+    path.write_text(json.dumps(doc), encoding="utf-8", newline="\n")
+    assert "page routes" not in world.run("report", path)[1]
+    doc["pages"][1]["url"] = None
+    path.write_text(json.dumps(doc), encoding="utf-8", newline="\n")
+    assert "page routes: not measured for page 2; capture" in world.run("report", path)[1]
 
 
 def test_report_never_quotes_a_reference(world):

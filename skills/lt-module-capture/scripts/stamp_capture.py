@@ -15,7 +15,8 @@ Steps, in order; nothing moves unless the module validates:
      incoming/ and the validator's exit code is returned.
   4. Fill `media[].local_path` from captures/media/lt-<id>-<key>.<ext> (student uploads:
      lt-<id>-u<key>.<ext>), counting the images waiting in incoming/media/ as present, and
-     validate again. Paths are relative to the capture file. `--media-dir DIR` resolves the
+     validate again. Before that, a capture without an item id or a page address that
+     captures/module-<id>.json has is refused (exit 1); both files stay. Paths are relative to the capture file. `--media-dir DIR` resolves the
      paths against DIR instead and leaves incoming/media alone; the module is still stamped.
   5. Validate any incoming reference (JSON object, same module_id, reference schema) before
      any file moves; on failure every incoming file stays. Then move
@@ -30,7 +31,8 @@ Steps, in order; nothing moves unless the module validates:
      file holds what Lt returned, and a hash saved next to that data would go stale after
      any edit.
 
-Exit codes: 0 when the capture is stamped and valid; 1 when a rail fails; 2 when the schema
+Exit codes: 0 when the capture is stamped and valid; 1 when a rail fails or the saved module
+holds questions or page addresses that the new one lacks; 2 when the schema
 fails; 3 for a usage, file or config error, or a missing Python package.
 """
 import sys
@@ -258,6 +260,31 @@ def same_json(a: Path, b: Path) -> bool:
         return False
 
 
+def lost_refusal(new: dict, src: Path, dest: Path) -> str | None:
+    """Why ``new``, read from ``src``, may not replace the saved module ``dest``: it lacks item
+    ids or page addresses, as a capture does when Lt has not loaded every page. None when it may."""
+    if src.resolve() == dest.resolve():
+        return None
+    def held(doc: dict) -> tuple[list[str], list[str]]:
+        return ([i["item_id"] for p in doc["pages"] for i in p["items"]],
+                [p["url"] for p in doc["pages"] if p.get("url")])
+    try:
+        old = json.loads(dest.read_text(encoding="utf-8-sig"))
+        missing = [[v for v in had if v not in has] for had, has in zip(held(old), held(new))]
+        if not old.get("route_source"):
+            missing[1] = []  # an early capture numbered its addresses itself, and a recapture corrects them
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return None  # no saved module to lose, or a file the schema check refuses
+    lost = [f"{len(v)} {what} {json.dumps(v[:10])}{' and more' if len(v) > 10 else ''}"
+            for what, v in zip(("item(s)", "page address(es)"), missing) if v]
+    if not lost:
+        return None
+    return (f"REFUSED: the new capture lacks {' and '.join(lost)}, so the saved file stays.\n"
+            f"saved: {dest}\nnew: {src}\n"
+            "next: ask the user to open the run's pages in the Lt tab and let them load, then capture again. If the user "
+            "wants the smaller capture, move the saved file to another folder first.")
+
+
 def print_result(res, name: str, quarantined: bool = False) -> None:
     """Print a failed validation. Schema messages quote the offending value, so for a
     quarantined document only their locations are printed."""
@@ -354,6 +381,11 @@ def main(argv: list[str] | None = None) -> int:
         print_result(res, dest.name)
         print(f"REFUSED: {src.name} failed validation and stays where it is.", file=sys.stderr)
         return res.exit_code
+
+    refusal = lost_refusal(doc, src, dest)
+    if refusal:
+        print(refusal, file=sys.stderr)
+        return 1
 
     # 4. media paths, then validate again with them filled in
     incoming_media = st.incoming_dir / "media"

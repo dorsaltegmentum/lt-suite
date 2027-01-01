@@ -44,7 +44,7 @@ Also:
 | Exit | Do |
 |---|---|
 | 0 | Give the user the report. |
-| 1 | A check failed. Give the printed reason and the file it names; do not draft from it. |
+| 1 | A check failed. Give the printed reason and the file it names; do not draft from it. If it says that the new capture lacks items or page addresses, the saved file is unchanged: do its `next:` step. |
 | 2 | Ask the user for the printed action, then run `C` again. |
 | 3 | Fix the printed input or setting. No `lt.origin`: use lt-suite-setup. |
 | 4 | This shell cannot reach Chrome. Do the printed next step; `references/tool-route.md` is the route through a browser tool. |

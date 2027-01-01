@@ -26,6 +26,7 @@ The page writes the module, the reference and the images to disk itself. The bro
 | `check-url` exit 2: "both claim" or "numbered pages reach it" | The routes conflict. Capture again; never edit routes by hand. |
 | Recount differs from Lt's page list | The walk missed a panel shape. Find it before using the file. |
 | Downloads never arrive | The site needs permission for automatic downloads, or the browser saves elsewhere (`paths.downloads_dir`). |
+| `REFUSED: the new capture lacks ...` | The saved module held more and stays. Do the printed `next:` step. |
 | One image is missing after stamping | Go to its page again, run `fetch_media` with `--arg keys=<key>`, then collect and stamp. |
 | Image blocked cross-origin | The user can save it with "Save image as". |
 

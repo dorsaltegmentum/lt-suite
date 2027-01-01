@@ -154,8 +154,10 @@ def report(module: dict, path: Path) -> str:
     }
     lines += [f"{name}: {', '.join(v)}" for name, v in facts.items() if v]
     lines.append("none: " + "; ".join(n.split(",")[0] for n, v in facts.items() if not v))
-    if ltjs.route_refusal(module):
-        lines.append("page routes: not measured; capture the run again before a fill")
+    bare = [str(p["page_index"]) for p in pages if not p.get("url") and not p.get("route")]
+    if ltjs.route_refusal(module) or bare:
+        lines.append(f"page routes: not measured{f' for page {listed(bare)}' if bare else ''}; "
+                     "capture the run again before a fill")
     lines.append(f"question digest: {digest.question_digest(module)}")
     return "\n".join(lines)
 
@@ -368,6 +370,10 @@ def capture_tab(a, cfg, st: store.Store, browser, origin: str, modules) -> int:
         if code != 200:
             raise Halt(FAILED, "\n".join([f"{f['name']}: {answer}", *(f"kept: {k}" for k in kept)]))
         kept.append(st.incoming_dir / json.loads(answer)["file"])
+        # Checked before a reference of the same partial capture arrives: the next run would save that one.
+        refusal = len(kept) == 1 and stamp_capture.lost_refusal(json.loads(f["body"]), kept[0], saved)
+        if refusal:
+            raise Halt(FAILED, refusal)
     notes = stamp(kept[0], incoming_ref, a)
     if filled and not held and not a.module_only:
         notes.append("a fill is on record, so the answers stayed in the page and no reference was saved")

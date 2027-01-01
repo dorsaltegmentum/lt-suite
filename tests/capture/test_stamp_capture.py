@@ -300,6 +300,39 @@ def test_stamping_an_older_copy_leaves_newer_copies_alone(tmp_path):
     assert (inc / "superseded" / f"module-{mid}.json").is_file()
 
 
+@pytest.mark.parametrize("lose, named", [
+    (lambda d: d["pages"][0]["items"][0].update(item_id="p1-99"), "1 item(s)"),
+    (lambda d: d["pages"][0].update(url=None), "1 page address(es)")])
+def test_a_smaller_capture_never_replaces_the_saved_one(tmp_path, lose, named):
+    inc, cap = layout(tmp_path)
+    doc = json.loads((REPO / "tests/fixtures/modules/module-demo.json").read_text(encoding="utf-8"))
+    doc["route_source"] = "datakey+location"
+    name = f"module-{doc['module_id']}.json"
+    put(cap / name, doc)
+    before = (cap / name).read_bytes()
+    smaller = json.loads(json.dumps(doc))
+    lose(smaller)
+    put(inc / name, smaller)
+    r = run(tmp_path, doc["module_id"])
+    assert r.returncode == 1 and named in r.stderr, r.stdout + r.stderr
+    assert str(cap / name) in r.stderr and str(inc / name) in r.stderr
+    assert (cap / name).read_bytes() == before and (inc / name).is_file()
+    (cap / name).rename(tmp_path / name)
+    assert run(tmp_path, doc["module_id"]).returncode == 0
+
+
+def test_a_recapture_may_correct_the_addresses_an_early_capture_guessed(tmp_path):
+    inc, cap = layout(tmp_path)
+    doc = json.loads((REPO / "tests/fixtures/modules/module-demo.json").read_text(encoding="utf-8"))
+    name = f"module-{doc['module_id']}.json"
+    put(cap / name, doc)
+    doc["route_source"] = "datakey+location"
+    doc["pages"][0]["url"] = None
+    put(inc / name, doc)
+    r = run(tmp_path, doc["module_id"])
+    assert r.returncode == 0, r.stderr
+
+
 def test_superseded_copies_never_overwrite_each_other(tmp_path):
     inc, cap = layout(tmp_path)
     mid = example()["module_id"]
