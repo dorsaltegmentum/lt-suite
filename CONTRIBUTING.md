@@ -42,7 +42,7 @@ python3 tools/node_tests.py tests
 python3 tools/check_skills.py
 python3 tools/sync_shared.py --check --strict
 python3 tools/privacy_gate.py --all
-uvx reuse@6.2.0 lint
+uvx reuse@6.3.0 lint
 ```
 
 The `uv` commands can download dependencies; review the dependency groups in `pyproject.toml` first.
