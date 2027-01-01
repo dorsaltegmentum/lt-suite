@@ -4,7 +4,7 @@
 name: mechanistic-diagram
 description: "Draw, restyle or audit a disease mechanism, pathway, cascade or flow chart (draw.io, SVG, PDF, PNG, HTML), or an item flagged needs_diagram. Never writes to Lt."
 license: AGPL-3.0-or-later
-compatibility: "Python 3.11+, rsvg-convert, pdfinfo, pdftoppm, xmllint. --final: exiftool, qpdf/pikepdf"
+compatibility: "Python 3.11+ and Chrome, Edge or Chromium. Full route: see references/full-route.md"
 metadata:
   version: "0.2.4"
 ---
@@ -22,29 +22,37 @@ metadata:
 9. Captures and answers stay on the user's machine; never paste Lt content into issues or public places.
 <!-- lt-suite safety: end -->
 
-# Build a mechanism diagram
+# Draw a mechanism diagram
 
-`E` is `<this folder>/engine`, absolute. Add `--config <file>` to any script for a non-default config.
+`E` is `<this folder>/engine`, absolute. Write one text file and run one command.
+Read `references/full-route.md` only for a time course, an illustration, a draw.io file or an interactive page.
+For an audit, a variant, study cards or an Lt panel, read `references/extras.md`.
 
-Read `engine/README.md` (case format) and the rubric (`diagram.rubric_path` in the config, else `references/rubric-template.md`) first.
-Read `references/extras.md` only for an illustration, a variant, study cards, an audit, or an Lt panel.
+1. **Content.** Use the user's case material, then the configured sources, then a guideline for treatments. Never read `reference*.json`. Each finding needs a chain of arrows that ends in it. Leave out an arrow you cannot defend and say so.
+2. **Write** `CASE.txt`:
 
-1. **Content.** Use the user's case material, then the configured source tiers, then a guideline for treatments. Never read `reference*.json`. State the claim in one sentence. List the findings; each needs a chain ending in it. Drop a connector you cannot defend and say so.
-2. **Scaffold.** `python3 E/new_case.py CASE [--n N]`, in the user's folder or the lt-suite data folder. If CASE is not empty, ask. Ask whom to credit if `group` or `members` is required. Fill `case.json` and `content.py`.
-3. **Place.** `python3 E/autoplace.py CASE [--seed N]` writes `layout.draft.py` (minutes for a large case). Copy it to `layout.py`, then edit and rerun `python3 E/layout_engine.py CASE` until problems, crossings and unrouted are 0.
-4. **Treatments.** Check each `tx` box against the guideline and record it in `guideline-ledger.json`. No access: ask the user to paste the section. Not covered: name another source in the notes.
-5. **Build.** `python3 E/build.py CASE`. Fix every failed gate and read every warning.
-6. **Look.** `python3 E/grade_prep.py CASE PREP`, then view the full page in each palette and all 12 tiles. If you cannot view images, read `diagram-dump.md` and ask the user to look.
-7. **Grade.** Follow `references/grade-through.md`. Fix everything below the rubric's passing level, rebuild, look again.
-8. **Finish.** `python3 E/build.py CASE --final`. Hand over `deliver/<slug>.pdf` (submission copy), the `.drawio` masters and the HTML page as files. The user submits. Publish nothing.
+```text
+title: Enzyme X deficiency
+source: case notes
+[mech] MECHANISM · over years
+low: Enzyme X activity falls | mech key
+[find] FINDINGS
+lev: Substrate S 48 µmol/L ↑ (normal 2–10) | inv = lab report
+diet: High intake (ruled out) | dx pitfall = mimics it until the assay
+low -> lev: substrate S
+lev -x diet
+```
 
-`--trust-case` runs a case's Python from outside the data folder. Read every `.py` file in the case first.
+- Box: `id: text | role flags = source`. Roles: `risk`, `mech`, `anat` (normal function), `sign`, `inv`, `dx`, `tx`.
+- `source:` covers boxes that name none. Flags: `key` (bold), or `urgent`, `pitfall`, `high_yield` with the reason after `=`.
+- Arrows: `->` causes, `-|` blocks, `-x` evidence against a `dx`, `..` from an `anat` that the next box needs. A label names what moves.
+
+3. **Draw.** `python3 E/quick.py CASE.txt [--out DIR] [--palette NAME] [--check]` writes an SVG, a one-page A4 PDF and a PNG. Fix each `line N` it prints. Under 7 pt: split the case where it says.
+4. **Look** at the PNG, then check every box and arrow against its source. Hand over the files. The user submits. Publish nothing.
 
 ## Rules
 - No Lt navigation, upload or click here; `lt-module-fill` does that.
-- Every box, flag and range restates the case or a configured source, with the reason in `content.py`. Invent nothing.
-- Fix the diagram, never `floor.json` or `access.py`. If a gate cannot pass, stop and ask.
-- Never hand-edit an output; change the case and rebuild. Ask before rebuilding over the user's own draw.io edits.
-- Never change an accepted version; copy it to a new folder (`v2`).
-- Ask before changing palettes, fonts or page limits.
+- Every box, flag and range restates the case or a configured source. Invent nothing.
+- Never hand-edit an output; change the text and draw again.
+- Never change an accepted version; copy it to a new name (`-v2`).
 - Send no case text, names or answers to an outside service.

@@ -1,0 +1,32 @@
+# SPDX-FileCopyrightText: 2026 dorsaltegmentum
+# SPDX-License-Identifier: AGPL-3.0-or-later
+title: Fictional enzyme X deficiency
+source: case notes
+
+[cause] CAUSE · from birth
+rf_gene: Two faulty copies of gene XA, inherited from both parents | risk
+an_clear: Enzyme X normally clears substrate S from the blood | anat
+[mech] MECHANISM · over years
+m_low: Enzyme X activity falls below 10 % of normal | mech key
+m_build: Substrate S builds up in skin and muscle over years | mech key
+[find] FINDINGS AND DIAGNOSIS · at the visit
+s_tired: Tiredness after light exercise and pale skin patches | sign
+i_level: Blood substrate S 48 µmol/L ↑ (normal 2–10) | inv = laboratory report
+i_assay: Enzyme X assay in blood cells: 6 % of normal activity | inv = laboratory report
+dx_main: Fictional enzyme X deficiency, confirmed by the assay | dx key high_yield = the assay, not the blood level, makes the diagnosis
+x_diet: Too much substrate S in the diet (ruled out) | dx pitfall = a high blood level alone looks like a dietary excess
+[care] TREATMENT · after the assay
+tx_enz: Weekly enzyme X replacement given by infusion | tx = fictional guideline
+tx_diet: Low substrate S diet to slow the build-up | tx = fictional guideline
+
+rf_gene -> m_low
+an_clear .. m_low
+m_low -> m_build
+m_build -> s_tired
+m_build -> i_level
+m_low -> i_assay
+i_level -> dx_main
+i_assay -> dx_main
+i_assay -x x_diet
+tx_enz -| m_build
+tx_diet -| m_build

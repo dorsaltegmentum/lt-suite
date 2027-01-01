@@ -1,0 +1,157 @@
+# SPDX-FileCopyrightText: 2026 dorsaltegmentum
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""The quick route: one text file in, one A4 figure out (engine/quick.py)."""
+from __future__ import annotations
+
+import hashlib
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+from xml.etree import ElementTree
+
+import pytest
+from diagram_testkit import ENGINE
+
+sys.path.insert(0, str(ENGINE))
+import quick  # noqa: E402
+
+SKILL = ENGINE.parent
+TOY = SKILL / "examples" / "quick-toy.txt"
+PLAYWRIGHT = Path("/opt/pw-browsers/chromium")
+BROWSER = str(PLAYWRIGHT) if PLAYWRIGHT.exists() else quick.find_browser()
+needs_browser = pytest.mark.skipif(not BROWSER, reason="needs Chrome, Edge or Chromium")
+SMALL = """title: T
+source: notes
+[a] FIRST
+x: Cause of it | risk
+[b] SECOND
+y: Finding | sign
+x -> y
+"""
+
+
+@pytest.fixture
+def run(tmp_path, monkeypatch, capsys):
+    """run(text, *flags) -> (exit code, printed text); the case is tmp_path/case.txt."""
+    if BROWSER:
+        monkeypatch.setattr(quick, "find_browser", lambda: BROWSER)
+
+    def go(text, *flags):
+        (tmp_path / "case.txt").write_text(text, encoding="utf-8")
+        code = quick.main([str(tmp_path / "case.txt"), *flags])
+        return code, capsys.readouterr().out
+    return go
+
+
+def made(folder):
+    return sorted(p.name for p in folder.iterdir() if p.name != "case.txt")
+
+
+def test_the_worked_example_uses_the_whole_grammar():
+    case, errors = quick.parse(TOY.read_text(encoding="utf-8"))
+    boxes = [b for s in case["stages"] for b in s["boxes"]]
+    assert errors == [] and len(boxes) == 11 and len(case["arrows"]) == 11
+    assert {b["role"] for b in boxes} == set(quick.themes.ROLES)
+    assert {a["kind"] for a in case["arrows"]} == set(quick.themes.EDGE_KINDS)
+    assert all(b["source"] for b in boxes)
+
+
+@pytest.mark.parametrize("old, new, line, expected", [
+    ("| risk", "| cause", 4, "risk, mech, anat, sign, inv, dx, tx"),
+    ("| sign", "| sign loud", 6, "key, urgent, pitfall, high_yield"),
+    ("| sign", "| sign pitfall", 6, "= reason"),
+    ("x -> y", "x -> z", 7, "no box 'z'"),
+    ("x -> y", "x => y", 7, "a -> b"),
+    ("x -> y", "x .. y", 7, "anat"),
+    ("x -> y", "x -x y", 7, "dx"),
+    ("x -> y", "x -> x", 7, "two different boxes"),
+    ("x -> y", "x -> y\nx -| y", 8, "line 7"),
+    ("y: Finding", "x: Finding", 6, "line 4"),
+    ("source: notes\n", "", 3, "= source"),
+    ("title: T", "# no title", 1, "title:"),
+    ("[b] SECOND", "[b] SECOND\n[c] THIRD", 5, "no box"),
+])
+def test_an_error_names_the_line_and_what_was_expected(run, tmp_path, old, new, line, expected):
+    code, out = run(SMALL.replace(old, new))
+    assert code == 2 and made(tmp_path) == []
+    assert any(ln.startswith(f"line {line}:") and expected in ln for ln in out.splitlines()), out
+
+
+def test_a_finding_without_an_arrow_into_it_is_a_problem():
+    case, errors = quick.parse(SMALL.replace("x -> y", "y -> x"))
+    assert not errors
+    assert [(n, "no arrow" in text) for n, text in quick.problems(case)] == [(6, True)]
+
+
+def test_no_browser_is_exit_3_and_names_the_full_route(run, tmp_path, monkeypatch):
+    monkeypatch.setattr(quick, "find_browser", lambda: None)
+    code, out = run(SMALL)
+    assert code == 3 and "full-route.md" in out and made(tmp_path) == []
+
+
+@pytest.mark.skipif(os.name == "nt", reason="uses /bin/false as the browser")
+def test_a_browser_that_fails_is_exit_4(run, tmp_path, monkeypatch):
+    monkeypatch.setattr(quick, "find_browser", lambda: "/bin/false")
+    code, _ = run(SMALL)
+    assert code == 4 and made(tmp_path) == []
+
+
+def test_another_file_of_the_same_name_is_kept(run, tmp_path):
+    (tmp_path / "case.pdf").write_text("my notes")
+    code, out = run(SMALL)
+    assert code == 2 and "--out" in out and (tmp_path / "case.pdf").read_text() == "my notes"
+
+
+def test_the_page_policy_allows_no_network_and_escapes_the_text():
+    page = quick.layout_page({"title": "</script><script>alert(1)</script>"})
+    assert "default-src 'none'" in page and "http" not in page.split("<script", 1)[0].replace("http-equiv", "")
+    assert "alert(1)</script>" not in page
+
+
+def test_the_bundled_elkjs_is_the_published_file():
+    digest = hashlib.sha256((ENGINE / "elk.bundled.js").read_bytes()).hexdigest()
+    assert digest == "f17e0d78eb2b7262907c4503376399f75a4c6e78cfbc6ad677c94a3def5cd54c"
+
+
+@needs_browser
+def test_the_worked_example_is_drawn_on_one_page(run, tmp_path):
+    code, out = run(TOY.read_text(encoding="utf-8"))
+    assert code == 0, out
+    assert made(tmp_path) == ["case.pdf", "case.png", "case.svg"] and len(out.encode()) <= 600
+    assert "0 crossings" in out and float(re.search(r"([\d.]+) pt", out)[1]) >= 7
+    svg = (tmp_path / "case.svg").read_text(encoding="utf-8")
+    words = "".join(ElementTree.fromstring(svg).itertext())
+    for word in quick.themes.ROLE_NAME.values():
+        assert word in words, word
+    assert svg.count('class="box"') == 11 and svg.count('class="arrow ') == 11
+    assert re.findall(rb"/Count (\d+)", (tmp_path / "case.pdf").read_bytes()) == [b"1"]
+    assert (tmp_path / "case.png").read_bytes()[:4] == b"\x89PNG"
+    assert run(TOY.read_text(encoding="utf-8"))[0] == 0, "a second run replaces its own files"
+
+
+@needs_browser
+def test_markup_in_the_text_is_drawn_as_text(run, tmp_path):
+    code, out = run(SMALL.replace("Cause of it", "K < 3 & <script>alert(1)</script>"))
+    assert code == 0, out
+    root = ElementTree.parse(tmp_path / "case.svg").getroot()
+    assert not [e for e in root.iter() if e.tag.endswith("script")]
+    assert "<script>" in "".join(root.itertext()).replace(" ", "")
+
+
+@needs_browser
+def test_a_case_too_big_for_a4_names_where_to_split_and_check_writes_nothing(run, tmp_path):
+    stages = "".join(f"[s{s}] STAGE {s}\n" + "".join(
+        f"b{s}x{i}: A long label that says what happens in step {i} | mech\n" for i in range(20)) for s in range(4))
+    arrows = "".join(f"b{s}x{i} -> b{s + 1}x{i}\n" for s in range(3) for i in range(20))
+    code, out = run(f"title: Big\nsource: notes\n{stages}{arrows}", "--check")
+    assert code == 1 and made(tmp_path) == [] and len(out.encode()) <= 600
+    assert re.search(r"[\d.]+ pt.*split the case after stage 2", out, re.S), out
+
+
+def test_it_runs_without_any_installed_package(tmp_path):
+    (tmp_path / "case.txt").write_text("nothing\n")
+    r = subprocess.run([sys.executable, "-S", str(ENGINE / "quick.py"), str(tmp_path / "case.txt")],
+                       capture_output=True, text=True, timeout=60)
+    assert r.returncode == 2 and "line 1:" in r.stdout, r.stderr

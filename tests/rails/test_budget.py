@@ -20,7 +20,7 @@ MAX_BYTES = {
     "skills/lt-module-answer/SKILL.md": 4700,
     "skills/lt-module-export/SKILL.md": 4700,
     "skills/lt-suite-setup/SKILL.md": 4700,
-    "skills/mechanistic-diagram/SKILL.md": 4700,
+    "skills/mechanistic-diagram/SKILL.md": 4200,
 }
 MAX_RULE_BYTES = 1700
 MAX_DESCRIPTION = 180
