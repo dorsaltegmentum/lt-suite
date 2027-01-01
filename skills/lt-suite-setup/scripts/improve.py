@@ -88,17 +88,34 @@ def tag_regex(cfg=None):
     return re.compile("|".join(parts) if parts else DEFAULT_TAG)
 
 
+def diff_changes(diff_text):
+    """(sign, text, line number on the page) for each changed line, minus the ones that
+    change on every run. `-` lines and context advance the page's line counter. A `+` line
+    takes the page line before it, which belongs to the item it was deleted from. The
+    number is None in a diff without hunk headers."""
+    out, old_n = [], None
+    for line in diff_text.splitlines():
+        if HUNK.match(line):
+            old_n = int(HUNK.match(line).group(1))
+            continue
+        # After the first @@ a leading --- or +++ is a changed line that starts with -- or ++.
+        if old_n is None and line.startswith(("---", "+++")):
+            continue
+        if line[:1] in ("-", "+") and not VOLATILE.match(line[1:]):
+            out.append((line[0], line[1:], old_n - (line[0] == "+") if old_n is not None else None))
+        if old_n is not None and not line.startswith("+"):
+            old_n += 1
+    return out
+
+
 def changed_lines(diff_text):
     """The changed lines, minus the ones that change on every run.
 
     Export diffs the file ON DISK against the draft THIS RUN would write, so the `-`
     side is the person's edited text and the `+` side is the regenerated draft. The
     person's words are in `before`."""
-    minus = [ln[1:] for ln in diff_text.splitlines()
-             if ln.startswith("-") and not ln.startswith("---") and not VOLATILE.match(ln[1:])]
-    plus = [ln[1:] for ln in diff_text.splitlines()
-            if ln.startswith("+") and not ln.startswith("+++") and not VOLATILE.match(ln[1:])]
-    return minus, plus
+    changes = diff_changes(diff_text)
+    return [t for sign, t, _n in changes if sign == "-"], [t for sign, t, _n in changes if sign == "+"]
 
 
 def page_item_map(path):
@@ -119,55 +136,19 @@ def slice_by_item(diff_text, item_id, page):
 
     A unified diff cannot be sliced alone: three lines of context do not reach the
     `item::` property above the first segment. The page on disk holds it and the hunk
-    headers count its lines, so the attribution is arithmetic. `-` lines and context
-    advance the old-file counter; `+` lines take the item at the current old-file
-    position, which is the item they replace text inside."""
+    headers count its lines, so the attribution is arithmetic."""
     try:
         line_item = page_item_map(page)
     except OSError:
         return None
-    minus, plus = [], []
-    old_n = None
-    for line in diff_text.splitlines():
-        m = HUNK.match(line)
-        if m:
-            old_n = int(m.group(1))
-            continue
-        if old_n is None or line.startswith("---") or line.startswith("+++"):
-            continue
-        if line.startswith("-"):
-            if line_item.get(old_n) == item_id and not VOLATILE.match(line[1:]):
-                minus.append(line[1:])
-            old_n += 1
-        elif line.startswith("+"):
-            if line_item.get(old_n) == item_id and not VOLATILE.match(line[1:]):
-                plus.append(line[1:])
-        else:
-            old_n += 1
-    return minus, plus
+    mine = [(sign, t) for sign, t, n in diff_changes(diff_text) if line_item.get(n) == item_id]
+    return [t for sign, t in mine if sign == "-"], [t for sign, t in mine if sign == "+"]
 
 
 def items_touched(diff_text, page):
     """Item ids the diff has changed lines inside, for error messages."""
     line_item = page_item_map(page)
-    out, old_n = set(), None
-    for line in diff_text.splitlines():
-        m = HUNK.match(line)
-        if m:
-            old_n = int(m.group(1))
-            continue
-        if old_n is None or line.startswith("---") or line.startswith("+++"):
-            continue
-        if line.startswith("-"):
-            if not VOLATILE.match(line[1:]) and line_item.get(old_n):
-                out.add(line_item[old_n])
-            old_n += 1
-        elif line.startswith("+"):
-            if not VOLATILE.match(line[1:]) and line_item.get(old_n):
-                out.add(line_item[old_n])
-        else:
-            old_n += 1
-    return out
+    return {line_item.get(n) for _sign, _t, n in diff_changes(diff_text)} - {None}
 
 
 def norm(s):
@@ -216,9 +197,8 @@ def resolve_run(arg, st):
 
 
 def validate(path):
-    """Check a run record against run.schema.json after every write. Returns the exit
-    code of the validator; 0 when the validator is not installed or cannot run (the
-    record was still written)."""
+    """Check a run record against run.schema.json. Returns the exit code of the
+    validator; 0 when the validator is not installed or cannot run."""
     try:
         importlib.import_module("ltcore.validate")
     except ImportError:
@@ -294,10 +274,16 @@ def ingest(a, st, cfg):
         print(json.dumps(entry, indent=1))
         print("\ndry run: %s not written" % rec_path)
         return 0
-    rec_path.write_text(json.dumps(rec, indent=1, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
-    rc = validate(rec_path)
+    draft = rec_path.with_name(rec_path.name + ".tmp")
+    try:
+        draft.write_text(json.dumps(rec, indent=1, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
+        rc = validate(draft)
+        if rc == 0:
+            os.replace(draft, rec_path)
+    finally:
+        draft.unlink(missing_ok=True)
     print("%s: %d classified change(s); schema %s"
-          % (rec_path, len(rec["diff_classification"]), "ok" if rc == 0 else "FAILED"))
+          % (rec_path, len(rec["diff_classification"]), "ok" if rc == 0 else "FAILED, record unchanged"))
     return rc
 
 
@@ -561,22 +547,22 @@ def main(argv=None):
         print("error: %s" % exc, file=sys.stderr)
         return 3
     st = store.Store(cfg, data_dir=a.data_dir)
-    if a.cmd == "classify":
-        text = Path(a.diff).read_text(encoding="utf-8")
-        if a.item_id:
-            page = Path(a.page) if a.page else None
-            if page is None:
-                m = OLD_PATH.search(text)
-                page = Path(m.group(1)) if m else None
-            sliced = slice_by_item(text, a.item_id, page) if page else None
-            if sliced is None:
-                print("FATAL: need the exported page to slice by item; pass --page", file=sys.stderr)
-                return 2
-            text = "\n".join(["--- x (on disk)", "+++ y (this run)"]
-                             + ["-" + ln for ln in sliced[0]] + ["+" + ln for ln in sliced[1]])
-        print(json.dumps(classify(text, tag_regex(cfg)), indent=1))
-        return 0
     try:
+        if a.cmd == "classify":
+            text = Path(a.diff).read_text(encoding="utf-8")
+            if a.item_id:
+                page = Path(a.page) if a.page else None
+                if page is None:
+                    m = OLD_PATH.search(text)
+                    page = Path(m.group(1)) if m else None
+                sliced = slice_by_item(text, a.item_id, page) if page else None
+                if sliced is None:
+                    print("FATAL: need the exported page to slice by item; pass --page", file=sys.stderr)
+                    return 2
+                text = "\n".join(["--- x (on disk)", "+++ y (this run)", "@@ -1 +1 @@"]
+                                 + ["-" + ln for ln in sliced[0]] + ["+" + ln for ln in sliced[1]])
+            print(json.dumps(classify(text, tag_regex(cfg)), indent=1))
+            return 0
         if a.cmd == "ingest":
             return ingest(a, st, cfg)
         if a.cmd == "applied":

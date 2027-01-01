@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import difflib
 import hashlib
 import json
 import os
@@ -524,6 +525,91 @@ def test_classify_reports_no_changed_lines_for_an_untouched_item(
     assert classification["suggested"] is None
     assert classification["confidence"] == "none"
     assert "no changed lines" in classification["why"]
+
+
+@pytest.fixture
+def page_diff(tmp_path):
+    """Write a page and the export diff from it to a draft."""
+    def make(old, new):
+        page = tmp_path / "page.md"
+        page.write_text("\n".join(old) + "\n", encoding="utf-8", newline="\n")
+        diff = tmp_path / "page.md.diff"
+        diff.write_text("\n".join(difflib.unified_diff(
+            old, new, f"{page} (on disk)", f"{page} (this run)", lineterm="")) + "\n",
+            encoding="utf-8", newline="\n")
+        return diff
+    return make
+
+
+def _slice(workspace, diff, item_id, expected=0):
+    """The entry ingest would record for one item, or the refusal text."""
+    _, data = workspace
+    run = _write_run(data)
+    result = _run(workspace, "ingest", "--run", str(run), "--diff", str(diff), "--item-id", item_id,
+                  "--class", "factual", "--dry-run", expected=expected)
+    return result.stderr if expected else json.loads(result.stdout.split("\ndry run:", 1)[0])
+
+
+def test_text_deleted_at_the_end_of_an_item_stays_with_that_item(workspace, page_diff):
+    diff = page_diff(["item:: p1-1", "answer one", "item:: p1-2", "answer two"],
+                     ["item:: p1-1", "answer one", "deleted one", "item:: p1-2", "answer two", "deleted two"])
+
+    assert "touch: p1-1, p1-2" in _slice(workspace, diff, "p9-9", expected=2)
+    assert _slice(workspace, diff, "p1-1")["after"] == "deleted one"
+    assert _slice(workspace, diff, "p1-2")["after"] == "deleted two"
+
+
+def test_changed_lines_that_look_like_diff_headers_are_evidence(workspace, page_diff):
+    diff = page_diff(["item:: p1-1", "-- aside", "item:: p1-2", "answer two"],
+                     ["item:: p1-1", "++ drafted", "item:: p1-2", "answer 2"])
+
+    assert "touch: p1-1, p1-2" in _slice(workspace, diff, "p9-9", expected=2)
+    first = _slice(workspace, diff, "p1-1")
+    assert (first["before"], first["after"]) == ("-- aside", "++ drafted")
+    second = _slice(workspace, diff, "p1-2")
+    assert (second["before"], second["after"]) == ("answer two", "answer 2")
+
+
+def test_a_diff_without_hunk_headers_is_not_sliced_by_guess(workspace, tmp_path):
+    page = tmp_path / "page.md"
+    page.write_text("item:: p1-1\nanswer\n", encoding="utf-8", newline="\n")
+    diff = tmp_path / "page.md.diff"
+    diff.write_text(f"--- {page} (on disk)\n+++ {page} (this run)\n-answer\n+draft\n",
+                    encoding="utf-8", newline="\n")
+
+    assert "touch: (none)" in _slice(workspace, diff, "p1-1", expected=2)
+
+
+@pytest.mark.parametrize("item", [[], ["--item-id", "p1-1"]])
+def test_classify_reads_changed_lines_that_look_like_diff_headers(workspace, page_diff, item):
+    diff = page_diff(["item:: p1-1", "-- aside."], ["item:: p1-1", "-- aside"])
+
+    result = _run(workspace, "classify", "--diff", str(diff), *item)
+
+    assert json.loads(result.stdout)["suggested"] == "style"
+
+
+def test_ingest_leaves_a_record_that_fails_the_schema_unchanged(workspace, tmp_path):
+    _, data = workspace
+    run = _write_run(data)
+    record = json.loads(run.read_text(encoding="utf-8"))
+    record["outcome"] = "no-such-outcome"
+    run.write_text(json.dumps(record) + "\n", encoding="utf-8", newline="\n")
+    before = run.read_bytes()
+
+    result = _run(workspace, "ingest", "--run", str(run), "--diff", str(_write_diff(tmp_path)),
+                  "--item-id", "p3-12", "--class", "factual", expected=2)
+
+    assert "schema FAILED" in result.stdout
+    assert run.read_bytes() == before
+    assert _files(run.parent) == {run}
+
+
+def test_classify_reports_a_missing_diff(workspace, tmp_path):
+    result = _run(workspace, "classify", "--diff", str(tmp_path / "absent.diff"), expected=3)
+
+    assert result.stderr.startswith("FATAL:")
+    assert "Traceback" not in result.stderr
 
 
 def _applied_args(applied_file):
