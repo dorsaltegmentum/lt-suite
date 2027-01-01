@@ -157,10 +157,10 @@
   function wrapForm() {
     const FP = G.HTMLFormElement && G.HTMLFormElement.prototype;
     if (!FP) { st.form = 'absent'; return; }
+    const again = st.form === 'wrapped' || st.form === 'rewrapped';
     for (const name of ['submit', 'requestSubmit']) {
       const cur = FP[name];
       if (typeof cur !== 'function' || st.ours.has(cur)) continue;
-      const again = st.form === 'wrapped' || st.form === 'rewrapped';
       try {
         Object.defineProperty(FP, name, { value: thrower('form:' + name), writable: true, configurable: true, enumerable: false });
       } catch (e) { st.form = 'failed'; continue; }
@@ -755,8 +755,9 @@
       await ck.sleep(Math.min(50, limit - (ck.now() - start)));
       check();
     }
-    /* The wait ran out before Lt painted: end start-up and lock all four anyway. */
-    if (unlocked().length && !st.started) {
+    /* The wait ran out before Lt painted: end start-up and lock all four anyway. Before $root
+     * binds there is nothing to lock, and Lt's own start-up calls are still to come. */
+    if (unlocked().length && !st.started && st.root_at != null) {
       st.started = true;
       check();
     }

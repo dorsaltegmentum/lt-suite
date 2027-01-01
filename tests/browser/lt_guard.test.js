@@ -737,3 +737,21 @@ test('lt_guard: a control the guard cannot read is blocked', () => {
   assert.equal(calls, 0);
   assert.equal(G.status().guard_trips, 1);
 });
+
+test('lt_guard: a run that ends before $root binds leaves Lt start-up working', async () => {
+  const { env, G } = setup({ rootReady: false, pages: [H.page({ title: 'P1' })] });
+  const r = await run(G, null, async () => ({ ok: true }), { render_wait_ms: 5000 });
+  assert.equal(r.fatal, 'guard-degraded');
+  env.setRootReady(true);
+  await env.clock.advance(1000);
+  env.root.removeCommittedCheckpoints();
+  assert.equal(env.commits.length, 1);
+  assert.throws(() => env.root.commitClicked(), /never-submit/);
+  await env.clock.advance(6000);
+  assert.throws(() => env.root.removeCommittedCheckpoints(), /never-submit/);
+});
+test('lt_guard: a first install reports wrapped forms and no rewraps', () => {
+  const st = setup().G.status();
+  assert.equal(st.form, 'wrapped');
+  assert.equal(st.rewraps, 0);
+});
