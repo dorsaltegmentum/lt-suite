@@ -26,7 +26,7 @@ Use this route only after `capture.py` exited with 4. The safety rules in `SKILL
 6. `python3 "$SKILL_DIR/scripts/media_plan.py" <module_id>` writes `PLAN` (`<data>/runs/<module_id>/media-plan.json`) and prints the image pages. For each, in order:
    1. `LTJS check-url --plan PLAN --from <current-url> <url>` must exit 0. Navigate.
    2. Next call: `LTJS render guard FLAGS --plan PLAN`, run it, require `ok: true`.
-   3. `LTJS render fetch_media FLAGS ARGS --plan PLAN`, run it. While `pending_keys` is not empty, repeat with `--arg keys=<comma-separated pending_keys>`. `ok: false`: stop and report.
+   3. `LTJS render fetch_media FLAGS ARGS --plan PLAN`, run it. While `pending_keys` is not empty, repeat with `--arg keys=<comma-separated pending_keys>`. Report `imgs_without_a_key_not_fetched` and `unknown_keys` when present. `ok: false`: stop and report.
 
    Then repeat step 4 (download route) and step 5.
 7. Compare pages, items per type and `answered` in the report below with the receipt's `summary`. A mismatch means the capture is not usable yet.

@@ -487,6 +487,24 @@ test('fetch-media: a keyed call reports only the keys it was asked for',async()=
   assert.deepEqual(r.receipt.summary.keys_not_fetched,[]);
 });
 
+test('fetch-media: a requested key the page does not hold is named',async()=>{
+  const panels=[{vm:vmPanel('1',{},{imageKey:'31'}),imgs:[{src:IMG_HOST+'31'}]}];
+  const r=await runMedia({panels,args:{keys:'31'}});
+  assert.deepEqual(r.receipt.summary.unknown_keys,['31'],'the upload is u31');
+  assert.equal('unknown_keys' in (await runMedia({panels,args:{keys:'u31'}})).receipt.summary,false);
+});
+
+test('fetch-media: images without a key that the budget left out are counted',async()=>{
+  const panels=[{vm:vmPanel('1',{}),imgs:Array.from({length:10},(_,i)=>({src:IMG_HOST+'prose'+i}))}];
+  const r=await runMedia({panels,args:{budget_ms:6000,fetch_delay_ms:900}});
+  const {saved,imgs_without_a_captured_key:seen,imgs_without_a_key_not_fetched:left}=r.receipt.summary;
+  assert.equal(r.receipt.budget_exhausted,true);
+  assert.deepEqual(r.receipt.pending_keys,[]);
+  assert.ok(saved>0&&seen===saved,JSON.stringify(r.receipt.summary));
+  assert.equal(left,10-saved);
+  assert.equal('imgs_without_a_key_not_fetched' in (await runMedia({panels})).receipt.summary,false);
+});
+
 test('fetch-media: a saved image costs the agent under 130 bytes',async()=>{
   const panels=Array.from({length:12},(_,i)=>({vm:vmPanel(String(i+1),{imageResourceKey:String(i+100)}),imgs:[{src:IMG_HOST+(i+100)}]}));
   const r=await runMedia({panels});

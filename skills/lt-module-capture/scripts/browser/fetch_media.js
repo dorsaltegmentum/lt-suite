@@ -434,6 +434,8 @@ const fetchLtMedia = async (opts) => {
   }
   const keysOnPage = new Set();
   for (const es of keysByPanel.values()) for (const e of es) keysOnPage.add(tag(e.key, e.role));
+  const unknown = selected ? Array.from(selected).filter(k => !keysOnPage.has(k)) : [];
+  const keyless = selected ? 0 : planned.filter(p => !p.key).length - out.filter(o => !o.key).length;
   const fetched = new Set(out.filter(o => o.result === 'saved' && o.key).map(o => tag(o.key, o.role)));
 
   const receipt = {
@@ -461,10 +463,14 @@ const fetchLtMedia = async (opts) => {
       cross_origin_blocked: out.filter(o => /blocked-cross-origin/.test(o.error || '')).length,
       /* keys_not_fetched: requested keys module.json lists for this page with no saved image (uploads
        * appear as u<key>, their file stem). imgs_without_a_captured_key: <img> elements no
-       * captured key matched, such as pictures inside authored prose. */
+       * captured key matched, such as pictures inside authored prose; no key can ask for the ones the
+       * budget left out, so imgs_without_a_key_not_fetched counts them. unknown_keys: requested keys
+       * this page does not hold. The last two appear only when there is something to report. */
       keys_on_page: keysOnPage.size,
       keys_not_fetched: Array.from(keysOnPage).filter(k => (!selected || selected.has(k)) && !fetched.has(k)),
-      imgs_without_a_captured_key: out.filter(o => !o.key).length
+      imgs_without_a_captured_key: out.filter(o => !o.key).length,
+      ...(keyless ? { imgs_without_a_key_not_fetched: keyless } : {}),
+      ...(unknown.length ? { unknown_keys: unknown } : {})
     }
   };
   return transport === 'return' ? { ok: true, receipt, files } : receipt;
