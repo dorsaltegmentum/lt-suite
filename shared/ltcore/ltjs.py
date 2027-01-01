@@ -1223,6 +1223,9 @@ def _delete_old(folder: Path) -> None:
                 pass
 
 
+WRITTEN: list[Path] = []   # every file _write created in this process, so a caller can delete its own
+
+
 def _write(out_dir: Path, name: str, text: str) -> tuple[Path, str]:
     """Write a new file ``<name>-<sha8>-<random8>.js`` with mode 0600; never follow or reuse."""
     import hashlib
@@ -1234,9 +1237,11 @@ def _write(out_dir: Path, name: str, text: str) -> tuple[Path, str]:
              | getattr(os, "O_BINARY", 0))
     for _ in range(8):
         path = out_dir / f"{_safe_name(name)}-{digest[:8]}-{secrets.token_hex(4)}.js"
+        WRITTEN.append(path)   # before the file exists: a signal can end the process at any line
         try:
             fd = os.open(path, flags, 0o600)
         except FileExistsError:
+            WRITTEN.pop()
             continue
         try:
             with os.fdopen(fd, "wb") as fh:

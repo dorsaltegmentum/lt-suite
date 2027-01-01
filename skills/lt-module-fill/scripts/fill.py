@@ -180,7 +180,6 @@ class Run:
         tried = set()
         while self.todo:
             before = self.calibration()
-            kept = self.scripts()
             try:   # a stop during the rendering leaves drafted answers too
                 man = emit_fill.write_scripts(self.pay, self.out, self.payload, self.cfg, self.st,
                                               requested=int(self.cfg.get("fill.max_pages_per_call") or 1),
@@ -196,12 +195,8 @@ class Run:
                     if again or call.get("ticket") or self.calibration() != before:
                         break
             finally:
-                for path in self.scripts() - kept:
+                for path in ltjs.WRITTEN:   # another fill.py may keep its own scripts in the same folder
                     path.unlink(missing_ok=True)
-
-    def scripts(self) -> set[Path]:
-        """The rendered scripts of this run."""
-        return set(ltjs.out_dir_for(self.cfg).glob(f"*-{self.mid}-*.js"))
 
     def calibration(self):
         cal = emit_fill.load_calibration(self.st.calibration_path)
@@ -283,9 +278,10 @@ class Run:
     def finish(self, stopped: str = "", code: int | None = None) -> int:
         """Print totals, the items that need attention and the next step; return the exit code."""
         told, problems, step = report(self, stopped)
-        done = set()   # what the built report settles: a placement with a note is no next step
+        noted = {}   # what the built report says: a placement with a note is no next step, unless it failed
         if told.startswith("report: "):
-            done = {r["item_id"] for r in emit_fill.load(self.dir / "fill-report.json")["items"] if r["result"] != "todo"}
+            noted = {r["item_id"]: r["result"] for r in emit_fill.load(self.dir / "fill-report.json")["items"]}
+        done = {i for i, result in noted.items() if result not in ("todo", "failed")}
         held = {*self.manual, *self.rat}
         kinds = Counter(s for s, _ in self.status.values())
         lines = [f"{iid} page {self.page_of[iid]}: " + (why if kind != "unconfirmed" else f"unconfirmed ({why})")
@@ -294,7 +290,7 @@ class Run:
         # An approval is asked for in its own step; any other refused draft leaves the plan unfinished.
         gaps = [r["item"] for r in self.pay["refused"] if r["reason"] != "refused-single-attempt"
                 and (self.wanted is None or r["page"] in self.wanted)]
-        unfit = set(gaps) - done
+        unfit = sorted(i for i in gaps if noted.get(i, "failed") == "failed")
         by_hand = [t for t in self.pay["todo"] if t["item"] not in done]
         lines += [f"{t['item']} page {t['page']}: {t['kind']}, see "
                   + ("references/micrographs.md" if t["kind"] == "upload" else "references/write-paths.md")
@@ -329,6 +325,8 @@ class Run:
         skipped = [i for i, (kind, _) in self.status.items() if kind == "skipped" and i not in done]
         if skipped:
             steps.append("ask the user about each skipped target; replacing is in references/tool-route.md")
+        if unfit and noted:
+            steps.append(f"tell the user what was not written: {', '.join(unfit)}")
         if self.manual:
             pages = ",".join(map(str, self.manual))
             steps.append(f"pages {pages} need manual approval: ask the user about each, then add --manual-pages {pages}")
@@ -391,7 +389,7 @@ def record_mode(run: Run, mode: str) -> None:
     notes = emit_fill.load(path)
     must = run.pay["plan"]["manual_mode_pages"]
     waived = isinstance(notes, dict) and notes.get("user_decisions")   # the report check decides what those cover
-    if mode != "manual" and must and not waived:   # the report check rejects any other mode, after the writes
+    if mode != "manual" and must and not waived:   # one mode for the whole run, and these pages need manual
         raise emit_fill.Refusal(f"page {must[0]['page_index']} ({must[0]['rule']}) needs a manual run. Ask the user "
                                 "to approve each page to fill, then use --approval-mode manual. This command wrote nothing")
     had = notes.get("approval_mode") if isinstance(notes, dict) else "no JSON object"
@@ -418,7 +416,8 @@ def report(run: Run, stopped: str) -> tuple[str, list[str], str]:
     except make_fill_report.Refused as e:
         run.trace.append(make_fill_report.refusal_text(e))
         if len(e.problems) > bool(e.missing):
-            return (f"no report: {len(e.problems)} problem(s)", [textwrap.shorten(p, 400, placeholder="...") for p in e.problems],
+            return (f"no report: {len(e.problems)} problem(s)", [p if "repin" in p else textwrap.shorten(p, 400, placeholder="...")
+                                                                 for p in e.problems],
                     "fix what the report names, then run the same command")
         more = f" and {len(e.missing) - 10} more" if len(e.missing) > 10 else ""
         return (f"no report: {len(e.missing)} item(s) have neither a receipt nor a note: {', '.join(e.missing[:10])}{more}", [],

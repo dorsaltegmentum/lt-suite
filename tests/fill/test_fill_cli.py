@@ -834,6 +834,10 @@ def test_a_placement_with_a_note_is_no_next_step(rig):
     code, out = rig.run()
     assert code == 0 and "report: " in out and "see references/placement.md" not in out, out
     assert "placement(s)" not in out and "next: Check Answer" in out, out
+    rig.kit.write(path, dict(rig.kit.read(path), items={"p1-77": {
+        "result": "failed", "stopped_reason": "the fresh load read another value", "attempted": True}}))
+    out = rig.run()[1]
+    assert "p1-77 page 1: placement" in out and "next: 1 placement(s)" in out, out
 
 
 def test_an_occupied_panel_that_the_user_keeps_is_no_next_step(rig):
@@ -881,6 +885,44 @@ def test_the_printed_exclude_is_quoted_for_the_shell(rig):
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="Windows ends a process without a signal")
+@pytest.mark.parametrize("result, code, step", [("todo", 0, ""), ("failed", 2, "next: tell the user what was not written: p2-20")])
+def test_a_refused_draft_with_a_note_is_settled_or_names_its_step(rig, result, code, step):
+    rig.kit.write("module.json", module([*text_pages(1), (2, [choice("p2-20", "20")])]))
+    rig.kit.write("answers.json", answers([drafted("p1-10"), drafted("p2-20")]))
+    rig.run()
+    path = rig.kit.run_dir() / "fill-notes.json"
+    todo = {"todo": {"blocker": "The user picks the option.", "placement": "page 2, panel 20"}} if result == "todo" else {}
+    rig.kit.write(path, dict(rig.kit.read(path), items={"p2-20": {
+        "result": result, "stopped_reason": "left for the user", "attempted": result == "failed", **todo}}))
+    got, out = rig.run()
+    assert got == code and "report: " in out and step in out, out
+
+
+def test_the_scripts_of_another_fill_are_left_alone(rig, tmp_path):
+    """Another data folder can hold a run of the same module, with its own fill.py at work."""
+    js, fill = tmp_path / "js", rig.tab.fill
+    rig.kit.config(f"[browser]\njs_tmp_dir = '{js}'\n")
+    rig.setup(text_pages(1))
+
+    def beside(cfg, jobs, head):
+        (js / "fill-c1-r101-p7-0.js").write_text("other", encoding="utf-8", newline="\n")
+        return fill(cfg, jobs, head)
+    rig.tab.fill = beside
+    assert rig.run()[0] == 0
+    assert [p.name for p in js.iterdir()] == ["fill-c1-r101-p7-0.js"]
+
+
+def test_a_command_in_a_problem_is_printed_whole(rig, monkeypatch):
+    import fill
+    path = "/x" * 200 + "/fill-payload.json"
+
+    def make(args):
+        raise fill.make_fill_report.Refused(f"run emit_fill.py repin --payload {path}")
+    monkeypatch.setattr(fill.make_fill_report, "make", make)
+    rig.setup(text_pages(1))
+    assert path in rig.run()[1]
+
+
 def test_an_end_during_the_rendering_leaves_no_script(rig, tmp_path, monkeypatch):
     import emit_fill
     js, render, made = tmp_path / "js", emit_fill.render_script, []
