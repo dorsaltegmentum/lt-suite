@@ -418,7 +418,7 @@ A plan from a capture without the mark maps nothing, whatever its titles or boun
 A plan without the `route_source` key was built before measured routes and is refused the same way.
 Two pages claiming one route, or a URL number above the pages that come before it, make the plan invalid (exit 2).
 
-With `--from`, `check-url` also checks every flow position strictly between the current page and the destination, in either direction.
+`check-url` also checks every flow position strictly between the current page and the destination, in either direction.
 A checkpoint page or a position at or past `stop_before_page` on the way forbids the move.
 Report pages and excluded pages on the way do not, because a direct navigation never visits them.
 
@@ -431,13 +431,13 @@ Report pages and excluded pages on the way do not, because a direct navigation n
 | `bad-from-url` | The `--from` value is not a URL (exit 2). |
 
 A `--from` URL outside the plan's run skips the crossing check and reports `crossing: "outside-run"`.
-Without `--from`, the result reports `crossing: "not-checked"`.
+`--from` is required: `check-url` without it exits 2.
 
 | Plan field | How `check-url` and the guard use it |
 |---|---|
 | `origin` | Uses this origin, or config `lt.origin` when absent. Conflicting configured and planned origins forbid navigation. |
 | `instance`, `course_id`, `run_id` | Requires each supplied identifier to match the target URL. |
-| `stop_before_page` | Forbids flow indexes greater than or equal to this integer; `null` adds no limit. |
+| `stop_before_page` | Forbids flow indexes greater than or equal to this integer; `null` adds no limit. A plan without the key is invalid (exit 2). |
 | `never_navigated` | Excludes route strings, integer flow indexes, `{"route": ...}`, or `{"page_index": n}` entries. |
 | `boundary_map.never_navigated` | Supplies exclusions only when top-level `never_navigated` is absent. |
 | `report_pages` | Identifies report pages by their flow indexes. |

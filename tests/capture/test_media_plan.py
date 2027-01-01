@@ -83,7 +83,8 @@ def test_check_url_follows_the_written_plan(tmp_path):
     assert f"visit page_index 1: {BASE}/page/1" in r.stdout
 
     def check(url):
-        return subprocess.run([sys.executable, str(LTJS), "check-url", "--config", str(cfg), "--plan", str(plan), url],
+        return subprocess.run([sys.executable, str(LTJS), "check-url", "--config", str(cfg), "--plan", str(plan),
+                               "--from", f"{BASE}/page/1", url],
                               capture_output=True, text=True, env=env, cwd=tmp_path, timeout=60, encoding="utf-8").returncode
 
     assert check(f"{BASE}/page/1") == 0

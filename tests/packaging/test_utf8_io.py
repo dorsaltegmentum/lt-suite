@@ -127,7 +127,7 @@ def test_cli_utf8_streams_ignore_cp1252(entry, tmp_path):
     elif entry == 'raster':
         args = ['-m', 'ltcore.raster', '--help']
     else:
-        args = ['-c', "from ltcore.ltjs import main; main(['check-url', " + ascii('https://lt.example.invalid/' + word) + "])"]
+        args = ['-c', "from ltcore.ltjs import main; main(['check-url', '--from', 'https://lt.example.invalid/', " + ascii('https://lt.example.invalid/' + word) + "])"]
     result = subprocess.run([sys.executable, *args], input=data, capture_output=True,
                             cwd=tmp_path, env=env)
     assert result.returncode == 0, result.stderr.decode('utf-8', 'replace')

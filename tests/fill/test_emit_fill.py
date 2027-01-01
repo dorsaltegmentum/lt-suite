@@ -301,7 +301,8 @@ def test_plan_carries_background_routes_or_refuses_them(kit, measured):
     rc, _, out = kit.payload(mod, answers([drafted("p2-10"), drafted("p3-20")]))
     assert rc == 0, out
     plan = kit.read("out/plan.json")
-    r = kit.run("_shared/ltcore/ltjs.py", "check-url", "--plan", "out/plan.json", f"{run}/page/1")
+    r = kit.run("_shared/ltcore/ltjs.py", "check-url", "--plan", "out/plan.json", "--from", f"{run}/background",
+                f"{run}/page/1")
     if measured:
         assert (plan["route_source"], plan["route_refusal"]) == ("datakey+location", None)
         assert [p["url"] for p in plan["pages"]] == [f"{run}/page/1", f"{run}/page/2"]
@@ -361,9 +362,9 @@ def test_every_legacy_capture_gets_a_refused_fill_plan(kit, checkpoint):
     assert plan["route_refusal"] == ltjs.LEGACY_CAPTURE
     assert plan["checkpoint_pages"] == ([3] if checkpoint else [])
     assert all(p["url"] is None and p["page_no"] is None for p in plan["pages"] + plan["flow_pages"])
-    for frm, to in ((None, "page/1"), ("page/1", "page/2"), (None, "background")):
+    for frm, to in (("page/2", "page/1"), ("page/1", "page/2"), ("page/1", "background")):
         r = kit.run("_shared/ltcore/ltjs.py", "check-url", "--plan", "out/plan.json",
-                    *(["--from", f"{run}/{frm}"] if frm else []), f"{run}/{to}")
+                    "--from", f"{run}/{frm}", f"{run}/{to}")
         assert (r.returncode, json.loads(r.stdout)["reason"]) == (1, "recapture-needed"), (frm, to)
 
 

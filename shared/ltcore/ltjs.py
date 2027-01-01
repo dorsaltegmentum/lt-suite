@@ -33,7 +33,7 @@ CLI:
             [--plan plan.json] [--net|--no-net] [--out-dir D] [--config F] [--data-dir D]
             [--with-guard] [--brief]
     python3 ltjs.py adapter <host>
-    python3 ltjs.py check-url [--plan plan.json] [--from <current tab URL>] [--config F] <url>
+    python3 ltjs.py check-url [--plan plan.json] --from <current tab URL> [--config F] <url>
     python3 ltjs.py check-upload [--config F] [--data-dir D] <path>
 
 render prints {"path", "sha256", "form", "bytes", ...}; --with-guard adds the guard's own
@@ -43,11 +43,11 @@ model_answer.js while model_answer.read is false. check-url 0 allowed, 1 forbidd
 (also forbids). check-upload 0 allowed, 1 refused, 2 error.
 
 check-url maps URL page numbers to flow positions through the plan's own map (route numbers
-count content pages only, and a Background page at /run/background has none). With --from it
-also refuses a move that would pass a checkpoint page or the stop on the way, in either
+count content pages only, and a Background page at /run/background has none). It also refuses
+a move from the --from URL that would pass a checkpoint page or the stop on the way, in either
 direction. A plan from a capture without route_source, or a plan without the route_source
 key (built before measured routes), maps no route: every page URL fails with
-recapture-needed. Two pages on one route make it a bad plan.
+recapture-needed. Two pages on one route, or no stop_before_page key, make it a bad plan.
 
 Rendered files go to a folder only this user can open: --out-dir, else browser.js_tmp_dir,
 else ``<OS temp>/lt-suite-js-<uid>`` (``lt-suite-js`` where there are no uids). The folder
@@ -598,7 +598,9 @@ def policy_from_plan(plan: Mapping[str, Any] | None, origin: str | None = None,
     for k in ("course_id", "run_id"):
         v = plan.get(k, lesson.get(k))
         pol[k] = None if v is None else _int(v, k)
-    sb = plan.get("stop_before_page")
+    if "stop_before_page" not in plan:  # null says no stop was found; no key says nobody looked
+        raise PlanError("the plan has no stop_before_page key, so its checkpoints are unmapped. Rebuild the plan.")
+    sb = plan["stop_before_page"]
     pol["stop_before_page"] = None if sb is None else _int(sb, "stop_before_page", minimum=1)
 
     never = plan.get("never_navigated")
@@ -1467,7 +1469,7 @@ def main(argv: list[str] | None = None) -> int:
     c = sub.add_parser("check-url", help="may the agent navigate to this URL?")
     c.add_argument("url")
     c.add_argument("--plan", help="fill plan (without one every page URL is forbidden)")
-    c.add_argument("--from", dest="from_url", metavar="URL",
+    c.add_argument("--from", dest="from_url", metavar="URL", required=True,
                    help="the tab's current URL; refuses a move past a checkpoint page or the stop")
     c.add_argument("--config", help="config file")
 

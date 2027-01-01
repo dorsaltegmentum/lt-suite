@@ -19,13 +19,14 @@ PLAN = {"origin": ORIGIN, "instance": "demo", "course_id": 1, "run_id": 2,
 
 # Rule 4: credentials never reach output that a host logs.
 @pytest.mark.parametrize("args", [
-    [f"https://{LOGIN}@lt.example.invalid{RUN}/page/2"],
+    [f"https://{LOGIN}@lt.example.invalid{RUN}/page/2", "--from", ORIGIN],
     [f"{ORIGIN}{RUN}/page/2", "--from", f"https://{LOGIN}@[bad"],
-    [f"https://{LOGIN}@lt.example.invalid{RUN}/page/2", "--plan", "/nonexistent/plan.json"],
+    [f"https://{LOGIN}@lt.example.invalid{RUN}/page/2", "--from", ORIGIN,
+     "--plan", "/nonexistent/plan.json"],
 ])
 def test_check_url_never_prints_credentials(args, tmp_path, capsys):
     plan = tmp_path / "plan.json"
-    plan.write_text(json.dumps(PLAN), encoding="utf-8")
+    plan.write_text(json.dumps(PLAN), encoding="utf-8", newline="\n")
     assert ltjs.main(["check-url", "--plan", str(plan), *args]) != 0
     out = capsys.readouterr()
     assert "hunter2" not in out.out + out.err

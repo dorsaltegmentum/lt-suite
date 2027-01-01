@@ -271,7 +271,7 @@ with tempfile.TemporaryDirectory() as folder:
  p=Path(folder)
  (p/'config.toml').write_text(chr(10).join(['[fill.check_answer]','enabled = true','']),encoding='utf-8')
  (p/'args.json').write_text(json.dumps(s['args']),encoding='utf-8')
- plan=dict(origin='https://lt.example.invalid',instance='inst0001',course_id=1,run_id=101,pages=[dict(page_index=1,page_no=1)],check_answer_keys=[[1,'K']])
+ plan=dict(origin='https://lt.example.invalid',instance='inst0001',course_id=1,run_id=101,stop_before_page=None,pages=[dict(page_index=1,page_no=1)],check_answer_keys=[[1,'K']])
  (p/'plan.json').write_text(json.dumps(plan),encoding='utf-8')
  target='probe_panels' if s['args']['method']=='probe' else 'fill_runner'
  target=str(Path('skills/lt-module-fill/scripts/browser')/(target+'.js'))

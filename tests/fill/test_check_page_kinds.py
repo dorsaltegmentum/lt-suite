@@ -85,7 +85,8 @@ def test_check_plan_writes_route_source_and_refuses_legacy_routes(kit,measured):
     plan=kit.read('data/runs/c1-r101/fill-js/check-plan.json')
     assert 'route_source' in plan
     url='https://lt.example.invalid/i/inst0001/student/courses/1/runs/101/run/page/2'
-    r=kit.run('_shared/ltcore/ltjs.py','check-url','--plan','data/runs/c1-r101/fill-js/check-plan.json',url)
+    r=kit.run('_shared/ltcore/ltjs.py','check-url','--plan','data/runs/c1-r101/fill-js/check-plan.json',
+              '--from',url.replace('/page/2','/page/1'),url)
     if measured:
         assert (plan['route_source'],plan['route_refusal'])==('datakey+location',None)
         assert (r.returncode,json.loads(r.stdout)['page_index'])==(0,2)

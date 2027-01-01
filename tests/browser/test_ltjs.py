@@ -61,7 +61,7 @@ def node(spec: dict, tmp_path: Path) -> dict:
     (f"{RUN}/page/4/", 4),
 ])
 def test_check_url_allows_planned_pages(run_py, url, idx):
-    r = cli(run_py, "check-url", "--plan", str(PLAN), url)
+    r = cli(run_py, "check-url", "--plan", str(PLAN), "--from", f"{RUN}/page/1", url)
     assert r.returncode == 0, r.stdout + r.stderr
     out = json.loads(r.stdout)
     assert out["allowed"] is True and out["page_index"] == idx
@@ -96,14 +96,14 @@ FORBIDDEN = [
 
 @pytest.mark.parametrize("url,reason", FORBIDDEN)
 def test_check_url_forbids_each_class(run_py, url, reason):
-    r = cli(run_py, "check-url", "--plan", str(PLAN), url)
+    r = cli(run_py, "check-url", "--plan", str(PLAN), "--from", f"{RUN}/page/1", url)
     assert r.returncode == 1, r.stdout + r.stderr
     out = json.loads(r.stdout)
     assert out["allowed"] is False and out["reason"] == reason
 
 
 def test_check_url_without_plan_forbids_every_page(run_py):
-    r = cli(run_py, "check-url", f"{RUN}/page/1")
+    r = cli(run_py, "check-url", "--from", f"{RUN}/page/1", f"{RUN}/page/1")
     assert r.returncode == 1
     assert json.loads(r.stdout)["reason"] == "no-plan"
 
@@ -114,9 +114,11 @@ def test_check_url_without_plan_forbids_every_page(run_py):
     ("[1, 2]", "JSON object"),
     ('{"origin": "https://lt.example.invalid", "stop_before_page": "x"}', "stop_before_page"),
     ('{"origin": "https://lt.example.invalid", "stop_before_page": true}', "stop_before_page"),
-    ('{"origin": "https://lt.example.invalid", "never_navigated": "complete"}', "never_navigated"),
-    ('{"origin": "https://lt.example.invalid", "never_navigated": [1.5]}', "never_navigated"),
-    ('{"origin": "https://lt.example.invalid", "pages": [{"page_index": "a"}]}', "page_index"),
+    ('{"origin": "https://lt.example.invalid", "stop_before_page": 4, "never_navigated": "complete"}', "never_navigated"),
+    ('{"origin": "https://lt.example.invalid", "stop_before_page": 4, "never_navigated": [1.5]}', "never_navigated"),
+    ('{"origin": "https://lt.example.invalid", "stop_before_page": 4, "pages": [{"page_index": "a"}]}', "page_index"),
+    ('{"origin": "https://lt.example.invalid", "pages": [{"page_index": 4, "page_no": 4}]}', "no stop_before_page key"),
+    ('{"origin": "https://lt.example.invalid", "boundary_map": {"doors": []}}', "no stop_before_page key"),
     ('{"origin": "https://lt.example.invalid/path"}', "origin"),
     ('{"origin": "https://lt.example.invalid", "instance": "../x"}', "instance"),
 ])
@@ -124,29 +126,35 @@ def test_check_url_bad_plan_is_exit_2(run_py, tmp_path, content, needle):
     p = tmp_path / "plan.json"
     if content is not None:
         p.write_text(content, encoding="utf-8", newline="\n")
-    r = cli(run_py, "check-url", "--plan", str(p), f"{RUN}/page/1")
+    r = cli(run_py, "check-url", "--plan", str(p), "--from", f"{RUN}/page/1", f"{RUN}/page/1")
     assert r.returncode == 2, r.stdout + r.stderr
     assert needle in (r.stdout + r.stderr)
+
+
+def test_check_url_needs_the_tabs_current_url(run_py):
+    # Without --from the crossing rule cannot run, so a move past a checkpoint would exit 0.
+    r = cli(run_py, "check-url", "--plan", str(PLAN), f"{RUN}/page/1")
+    assert r.returncode == 2 and "--from" in r.stderr and r.stdout == ""
 
 
 def test_check_url_plan_without_origin_needs_config(run_py, tmp_path):
     p = tmp_path / "plan.json"
     p.write_text(json.dumps({"route_source": MEASURED, "stop_before_page": 4, "pages": [
         {"page_index": i, "page_no": i} for i in (1, 2, 3, 4)]}), encoding="utf-8", newline="\n")
-    r = cli(run_py, "check-url", "--plan", str(p), f"{RUN}/page/1")
+    r = cli(run_py, "check-url", "--plan", str(p), "--from", f"{RUN}/page/1", f"{RUN}/page/1")
     assert r.returncode == 2 and "lt.origin" in r.stderr
     cfg = tmp_path / "c.toml"
     cfg.write_text(f'[lt]\norigin = "{ORIGIN}"\n', encoding="utf-8", newline="\n")
-    r = cli(run_py, "check-url", "--config", str(cfg), "--plan", str(p), f"{RUN}/page/1")
+    r = cli(run_py, "check-url", "--config", str(cfg), "--plan", str(p), "--from", f"{RUN}/page/1", f"{RUN}/page/1")
     assert r.returncode == 0, r.stdout + r.stderr
-    r = cli(run_py, "check-url", "--config", str(cfg), "--plan", str(p), f"{RUN}/page/4")
+    r = cli(run_py, "check-url", "--config", str(cfg), "--plan", str(p), "--from", f"{RUN}/page/1", f"{RUN}/page/4")
     assert r.returncode == 1 and json.loads(r.stdout)["reason"] == "at-or-past-stop"
 
 
 def test_check_url_config_origin_conflict_forbids(run_py, tmp_path):
     cfg = tmp_path / "c.toml"
     cfg.write_text('[lt]\norigin = "https://example.lt.app"\n', encoding="utf-8", newline="\n")
-    r = cli(run_py, "check-url", "--config", str(cfg), "--plan", str(PLAN), f"{RUN}/page/1")
+    r = cli(run_py, "check-url", "--config", str(cfg), "--plan", str(PLAN), "--from", f"{RUN}/page/1", f"{RUN}/page/1")
     assert r.returncode == 1
     assert json.loads(r.stdout)["reason"] == "origin-conflict"
 
@@ -164,7 +172,7 @@ def test_check_url_needs_the_plans_page_map():
     assert ltjs.check_url(f"{RUN}/page/2", plan)[1]["reason"] == "report-page"
     assert ltjs.check_url(f"{RUN}/page/3", plan)[1]["reason"] == "at-or-past-stop"
     assert ltjs.check_url(f"{RUN}/page/4", plan)[1]["reason"] == "page-not-in-plan"
-    plan = {"origin": ORIGIN, "route_source": MEASURED,
+    plan = {"origin": ORIGIN, "route_source": MEASURED, "stop_before_page": None,
             "pages": [{"page_index": 2, "page_no": 2}, {"page_index": 7, "page_no": 7}],
             "boundary_map": {"never_navigated": [{"route": "/run/page/2"}]}}
     assert ltjs.check_url(f"{RUN}/page/2", plan)[1]["reason"] == "never-navigated"
@@ -172,7 +180,7 @@ def test_check_url_needs_the_plans_page_map():
 
 
 def test_check_url_refuses_checkpoint_pages_from_every_plan_field():
-    base = {"origin": ORIGIN, "route_source": MEASURED,
+    base = {"origin": ORIGIN, "route_source": MEASURED, "stop_before_page": None,
             "pages": [{"page_index": i, "page_no": i} for i in range(1, 9)]}
     for extra in ({"checkpoint_pages": [4]},
                   {"boundary_map": {"doors": [{"class": "checkpoint-page", "page_index": 4}]}},
@@ -228,7 +236,8 @@ def test_check_url_from_stop_and_bad_input(run_py, tmp_path):
 # Background, 2 and 3 content, 4 a live checkpoint (K), 5 and 6 content, 7 the report page.
 BG_ROUTES = ((1, None, "background"), (2, 1, "page/1"), (3, 2, "page/2"), (5, 3, "page/3"), (6, 4, "page/4"))
 BACKGROUND_PLAN = {"origin": ORIGIN, "instance": "inst0001", "course_id": 1, "run_id": 101,
-                   "route_source": "datakey+location", "checkpoint_pages": [4], "report_pages": [7],
+                   "route_source": "datakey+location", "stop_before_page": None,
+                   "checkpoint_pages": [4], "report_pages": [7],
                    "flow_pages": [{"page_index": i, "page_no": n, "url": f"{RUN}/{r}"} for i, n, r in BG_ROUTES]
                    + [{"page_index": 4, "is_checkpoint": True}, {"page_index": 7, "is_report_page": True}]}
 # The same module as a capture without route_source recorded it: URLs by content ordinal.
@@ -280,7 +289,7 @@ def test_legacy_capture_with_a_background_page_gets_no_route_map(run_py, tmp_pat
         assert "Re-capture" in r["error"] and "module_only" in r["error"]
     p = tmp_path / "legacy.json"
     p.write_text(json.dumps(LEGACY_BACKGROUND_PLAN), encoding="utf-8", newline="\n")
-    r = cli(run_py, "check-url", "--plan", str(p), f"{RUN}/page/1")
+    r = cli(run_py, "check-url", "--plan", str(p), "--from", f"{RUN}/page/1", f"{RUN}/page/1")
     assert r.returncode == 1 and json.loads(r.stdout)["reason"] == "recapture-needed"
     assert "Re-capture the module" in r.stderr
 
@@ -313,9 +322,8 @@ def test_a_plan_built_before_route_source_is_refused(run_py, tmp_path, checkpoin
     assert pol["checkpoint_indexes"] == ([4] if checkpoint else []) and pol["report_indexes"] == [6]
     p = tmp_path / "plan.json"
     p.write_text(json.dumps(plan), encoding="utf-8", newline="\n")
-    for frm, to in (("page/2", "page/3"), (None, "page/3"), (None, "page/1"), (None, "background")):
-        args = ["check-url", "--plan", str(p)] + (["--from", f"{RUN}/{frm}"] if frm else []) + [f"{RUN}/{to}"]
-        r = cli(run_py, *args)
+    for frm, to in (("page/2", "page/3"), ("page/2", "page/1"), ("page/2", "background")):
+        r = cli(run_py, "check-url", "--plan", str(p), "--from", f"{RUN}/{frm}", f"{RUN}/{to}")
         assert r.returncode == 1, (frm, to, r.stdout + r.stderr)
         out = json.loads(r.stdout)
         assert out["reason"] == "recapture-needed" and out["page_index"] is None, (frm, to)
@@ -347,7 +355,7 @@ def test_rendered_guard_refuses_a_plan_built_before_route_source(tmp_path, check
     ([(5, 5, None)], "at most 4 numbered pages"),
 ])
 def test_conflicting_routes_are_a_bad_plan(pages, needle):
-    plan = {"origin": ORIGIN, "route_source": "datakey+location", "checkpoint_pages": [3],
+    plan = {"origin": ORIGIN, "route_source": "datakey+location", "stop_before_page": None, "checkpoint_pages": [3],
             "pages": [{"page_index": i, "page_no": n, "url": f"{RUN}/{r}" if r else None} for i, n, r in pages]}
     code, r = ltjs.check_url(f"{RUN}/page/1", plan)
     assert (code, r["reason"]) == (2, "bad-plan")
@@ -375,7 +383,7 @@ URL_TABLE = [u for u, _ in FORBIDDEN if "\\" not in u and " " not in u and ".." 
 @needs_node
 def test_python_and_guard_classify_agree(tmp_path):
     plans = [json.loads(PLAN.read_text(encoding="utf-8")), {"origin": ORIGIN, "stop_before_page": 3, "report_pages": [2]},
-             {"origin": ORIGIN}, None, CROSS_PLAN, BACKGROUND_PLAN, LEGACY_BACKGROUND_PLAN]
+             {"origin": ORIGIN, "stop_before_page": None}, None, CROSS_PLAN, BACKGROUND_PLAN, LEGACY_BACKGROUND_PLAN]
     for plan in plans:
         pol = ltjs.policy_from_plan(plan)
         py = [ltjs.classify(u, pol) for u in URL_TABLE]
@@ -759,7 +767,7 @@ def test_rendered_files_are_new_private_files(tmp_path):
 
 def test_check_url_checks_second_checkpoint_after_first_is_behind(run_py, tmp_path):
     # Checking only the first checkpoint incorrectly allows this move past flow index 7.
-    plan = {"origin": ORIGIN, "route_source": MEASURED, "checkpoint_pages": [3, 7], "flow_pages": [
+    plan = {"origin": ORIGIN, "route_source": MEASURED, "stop_before_page": None, "checkpoint_pages": [3, 7], "flow_pages": [
         {"page_index": i, "page_no": n} for i, n in ((1, 1), (4, 3), (5, 4), (8, 6))]}
     path = tmp_path / "two-checkpoints.json"
     path.write_text(json.dumps(plan), encoding="utf-8", newline="\n")
@@ -786,7 +794,7 @@ def test_check_render_opt_in_exit_five_and_net(tmp_path,name):
 
 
 def test_check_grants_depend_on_setting():
-    plan={'check_answer_keys':[[4,'K']]}
+    plan={'stop_before_page':None,'check_answer_keys':[[4,'K']]}
     assert 'check_answer_keys' not in ltjs.policy_from_plan(plan)
     assert ltjs.policy_from_plan(plan,check_answer_enabled=True)['check_answer_keys']==[[4,'K']]
 
@@ -828,7 +836,7 @@ def test_inline_body_hash_ignores_inputs_and_tracks_render_identity(tmp_path):
     source.write_text('return {ok:true};', encoding='utf-8', newline='\n')
     opts = {'out_dir': tmp_path / 'out', 'stub': True}
     a = ltjs.render(str(source), args={'token': 'first'}, **opts)
-    b = ltjs.render(str(source), args={'token': 'second'}, plan={'origin': ORIGIN}, **opts)
+    b = ltjs.render(str(source), args={'token': 'second'}, plan={'origin': ORIGIN, 'stop_before_page': None}, **opts)
     assert a['body_sha256'] == b['body_sha256']
     assert a['sha256'] != b['sha256']
     for changes in ({'form': 'function'}, {'net': True}):
