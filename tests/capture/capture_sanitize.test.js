@@ -4,7 +4,10 @@
 'use strict';
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
 const H = require('./vm_harness.js');
+const {DOMParser} = require('./inert_dom.js');
 const capture = text => H.runCapture({root: H.baseRoot([
   H.contentPage('Questions', [H.panel('text-question', '1', {question: text}, {answer: ''})])], [])});
 
@@ -79,4 +82,67 @@ test('sanitize: course titles drop hidden HTML and Unicode format controls', asy
 test('sanitize: a lone surrogate is sent as U+FFFD, which the sink can encode', async () => {
   const r = await capture('cut \ud83d here, whole \u{1f600}');
   assert.equal(r.doc.pages[0].items[0].prompt_text, 'cut \ufffd here, whole \u{1f600}');
+});
+
+/* Every script that turns Lt's HTML into text has its own copy of the cleaner. Capture and
+ * fill compare their outputs by equality, so each copy must leave the same marks. */
+const FILL = path.join(H.REPO, 'skills', 'lt-module-fill', 'scripts', 'browser');
+const cleaner = (file, name, end) => {
+  const src = fs.readFileSync(file, 'utf8');
+  const at = src.indexOf(`const ${name} = `);
+  assert.ok(at >= 0, `${file} holds no ${name}`);
+  const body = src.slice(at, src.indexOf(end, at) + end.length);
+  return new Function('DOMParser', 'G', `let hiddenTextDropped = 0;\n${body}\nreturn ${name};`)(DOMParser, {DOMParser});
+};
+const CLEANERS = {
+  'capture.js': cleaner(path.join(H.BROWSER, 'capture.js'), 'S', '\n  };'),
+  'check_answer.js': cleaner(path.join(FILL, 'check_answer.js'), 'authorText', '\n  };'),
+  'fill_lib.js': cleaner(path.join(FILL, 'fill_lib.js'), 'S', '.trim();'),
+  'probe_panels.js': cleaner(path.join(FILL, 'probe_panels.js'), 'S', '.trim();'),
+  'model_answer.js': cleaner(path.join(FILL, 'model_answer.js'), 'S', '.trim();')
+};
+const MARKS = [
+  ['10<sup>6</sup> cells in 10<SUP class="x">-3</SUP> L', '10^6 cells in 10^-3 L'],
+  ['H<sub>2</sub>O, Ca<sup>2+</sup>, HCO<sub>3</sub><sup>-</sup>, <sup>14</sup>C', 'H_2O, Ca^2+, HCO_3^-, ^14C'],
+  ['10<sup>6</sup>3 and e<sup>x</sup>y and p<sub>a</sub >b', '10^6 3 and e^x y and p_a b'],
+  ['10<sup><span>6</span></sup><b>3</b>, 1<sup></sup>3', '10^6 3, 13'],
+  ['a<sup></sup>b<sub> <b></b></sub>', 'ab'],
+  ['<p><sup>&nbsp;</sup></p>', ''],
+  ['x<sup></sup><sup>2</sup>', 'x^2'],
+  ['<img src="a.png" alt="secret">', '[picture]'],
+  ['Name X<IMG src="a.png"/><img>', 'Name X[picture][picture]'],
+  ['x<sup><img src="a.png"></sup>', 'x^[picture]'],
+  ['<supper>a</supper><subset>b</subset><image>c</image>', 'abc'],
+  ['a <b', 'a <b'], ['5 <sup', '5 <sup'], ['n <img', 'n <img'],
+  ['x^2, a_b, [picture]', 'x^2, a_b, [picture]'],
+  ['&lt;sup&gt;2', '<sup>2']
+];
+for (const [name, clean] of Object.entries(CLEANERS)) {
+  test(`sanitize: ${name} marks superscripts, subscripts and pictures`, () => {
+    for (const [html, want] of MARKS) assert.equal(clean(html), want, `${name}: ${html}`);
+  });
+}
+
+test('sanitize: the module keeps exponents apart and names pictures in prompt and options', async () => {
+  const r = await H.runCapture({root: H.baseRoot([H.contentPage('Questions', [
+    H.panel('select', '1', {question: 'Pick <img src="x.png">', answers: H.coll(
+      ...['10<sup>-3</sup>', '10<sup>3</sup>', '<img src="y.png">'].map(answer => H.mdl({answer})))},
+    {selectedAnswers: []}),
+    H.panel('kcTextArea', '2', {theText: '<p><img src="z.png"></p>'})])], [])});
+  const [pg] = r.doc.pages;
+  assert.equal(pg.items[0].prompt_text, 'Pick [picture]');
+  assert.deepEqual(Array.from(pg.items[0].options, o => o.text), ['10^-3', '10^3', '[picture]']);
+  assert.deepEqual(Array.from(pg.content, c => c.text), ['[picture]']);
+});
+
+test('sanitize: an emptied superscript is no answer', async () => {
+  const r = await H.runCapture({root: H.baseRoot([H.contentPage('Questions', [
+    H.panel('text-question', '1', {question: 'Q'}, {answer: '<p><sup></sup></p>'})])], [])});
+  assert.equal(r.doc.pages[0].items[0].answered, false);
+});
+
+test('sanitize: prompts that are only pictures never make two questions mirrors', async () => {
+  const one = key => H.contentPage('Questions', [H.panel('text-question', key, {question: `<img src="${key}.png">`}, {answer: ''})]);
+  const r = await H.runCapture({root: H.baseRoot([one('1'), one('2')], [])});
+  assert.equal(r.doc.pages[1].items[0].mirror_of, undefined);
 });

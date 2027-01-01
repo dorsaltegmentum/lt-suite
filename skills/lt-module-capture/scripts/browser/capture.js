@@ -187,6 +187,11 @@ const captureLtRun = async (opts) => {
     .replace(/<\s*br\s*\/?>/gi, '\n')
     .replace(/<\s*li[^>]*>/gi, '\n- ')
     .replace(/<\s*\/\s*(p|div|li|ul|ol|h[1-6]|tr|table|blockquote)\s*>/gi, '\n')
+    // Marks for superscript, subscript and picture, the same in every copy of this cleaner. An empty one
+    // leaves nothing, and a space ends the mark where the next digit or letter would read as part of it.
+    .replace(/<img(?:[\s/][^>]*)?>/gi, '[picture]')
+    .replace(/<su([pb])(?:\s[^>]*)?>(?!(?:\s|&nbsp;|<[^>]*>)*<\/su\1\s*>)/gi, (_, m) => (/p/i.test(m) ? '^' : '_'))
+    .replace(/(?<=\d(?:<\/[^>]*>)*)<\/su[pb]\s*>(?=(?:<[^>]*>)*\d)|(?<=\p{L}(?:<\/[^>]*>)*)<\/su[pb]\s*>(?=(?:<[^>]*>)*\p{L})/giu, ' ')
     .replace(/<[^>]+>/g, '')
     .replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>')
     .replace(/&#39;|&rsquo;/g, "'").replace(/&quot;/g, '"').replace(/&#43;/g, '+')
@@ -967,7 +972,7 @@ const captureLtRun = async (opts) => {
     for (const pg of ps) {
       for (const it of pg.items) {
         // Without prompt text any two panels would look alike, so such panels are skipped.
-        if (!MIRRORABLE.has(it.type) || !it.prompt_text) continue;
+        if (!MIRRORABLE.has(it.type) || !it.prompt_text.replaceAll('[picture]', '').trim()) continue;
         const k = J([it.type, it.prompt_text, it.constraints]);
         const src = firstSeen.get(k);
         if (!src) { firstSeen.set(k, { page: pg, item: it }); continue; }

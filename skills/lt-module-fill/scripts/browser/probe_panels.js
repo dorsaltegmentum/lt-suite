@@ -46,6 +46,11 @@ const probeLtPanels = async (jobs) => {
   const S = h => String(h ?? '')
     .replace(/<\s*br\s*\/?>/gi, '\n')
     .replace(/<\/\s*(p|div|li|tr|h[1-6])\s*>/gi, '\n')
+    // Marks for superscript, subscript and picture, the same in every copy of this cleaner. An empty one
+    // leaves nothing, and a space ends the mark where the next digit or letter would read as part of it.
+    .replace(/<img(?:[\s/][^>]*)?>/gi, '[picture]')
+    .replace(/<su([pb])(?:\s[^>]*)?>(?!(?:\s|&nbsp;|<[^>]*>)*<\/su\1\s*>)/gi, (_, m) => (/p/i.test(m) ? '^' : '_'))
+    .replace(/(?<=\d(?:<\/[^>]*>)*)<\/su[pb]\s*>(?=(?:<[^>]*>)*\d)|(?<=\p{L}(?:<\/[^>]*>)*)<\/su[pb]\s*>(?=(?:<[^>]*>)*\p{L})/giu, ' ')
     .replace(/<[^>]+>/g, '')
     .replace(/&nbsp;/gi, ' ').replace(/&amp;/gi, '&').replace(/&lt;/gi, '<')
     .replace(/&gt;/gi, '>').replace(/&quot;/gi, '"').replace(/&#39;/gi, "'")

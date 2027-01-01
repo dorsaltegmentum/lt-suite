@@ -81,10 +81,17 @@ const LtFillLib = (function () {
   const S = h => String(h ?? '')
     .replace(/<\s*br\s*\/?>/gi, '\n')
     .replace(/<\/\s*(p|div|li|tr|h[1-6])\s*>/gi, '\n')
+    // Marks for superscript, subscript and picture, the same in every copy of this cleaner. An empty one
+    // leaves nothing, and a space ends the mark where the next digit or letter would read as part of it.
+    .replace(/<img(?:[\s/][^>]*)?>/gi, '[picture]')
+    .replace(/<su([pb])(?:\s[^>]*)?>(?!(?:\s|&nbsp;|<[^>]*>)*<\/su\1\s*>)/gi, (_, m) => (/p/i.test(m) ? '^' : '_'))
+    .replace(/(?<=\d(?:<\/[^>]*>)*)<\/su[pb]\s*>(?=(?:<[^>]*>)*\d)|(?<=\p{L}(?:<\/[^>]*>)*)<\/su[pb]\s*>(?=(?:<[^>]*>)*\p{L})/giu, ' ')
     .replace(/<[^>]+>/g, '')
     .replace(/&nbsp;/gi, ' ').replace(/&amp;/gi, '&').replace(/&lt;/gi, '<')
     .replace(/&gt;/gi, '>').replace(/&quot;/gi, '"').replace(/&#39;/gi, "'")
     .replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+  // Two pictures read the same as text, so a repeated one cannot be told apart and is never placed.
+  const samePicture = (pool, t) => t.includes('[picture]') && pool.indexOf(t) !== pool.lastIndexOf(t);
   const LABEL_KEYS = ['label', 'text', 'name', 'title'];
   const CAT_KEYS = ['title', 'category', 'label', 'name', 'text'];
   const pickText = (o, keys) => {
@@ -666,7 +673,7 @@ const LtFillLib = (function () {
         const want = NT(pl.label);
         let li = npool.indexOf(want);
         if (li < 0) { why = 'label-not-in-pool'; break; }
-        if (nIn(npool, want) > 1 && nIn(wanted, want) !== nIn(npool, want)) { why = 'label-ambiguous'; break; }
+        if (samePicture(npool, want) || (nIn(npool, want) > 1 && nIn(wanted, want) !== nIn(npool, want))) { why = 'label-ambiguous'; break; }
         while (li >= 0 && used.has(li)) li = npool.indexOf(want, li + 1);
         if (li < 0) { why = 'label-ambiguous'; break; }
         used.add(li);
@@ -709,6 +716,7 @@ const LtFillLib = (function () {
        * next unused copy, or the second move would take the first copy out of its bin. */
       const npool = pool.map(NT), used = new Set();
       for (const pl of job.placements) {
+        if (samePicture(npool, NT(pl.label))) { why = 'label-ambiguous'; break; }
         let li = npool.indexOf(NT(pl.label));
         while (li >= 0 && used.has(li)) li = npool.indexOf(NT(pl.label), li + 1);
         if (li < 0) { why = npool.includes(NT(pl.label)) ? 'label-copies-exhausted' : 'label-not-in-pool'; break; }

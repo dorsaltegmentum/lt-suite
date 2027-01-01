@@ -150,7 +150,7 @@ describe('handlers', () => {
   test('handlers: a text answer that holds only an image is answered', () => {
     const r = HANDLERS['text-question']({ question: 'Q' }, { answer: '<p><img src="a.png"></p>' });
     assert.equal(r.answered, true);
-    assert.equal(r.ref.student_answer, '');
+    assert.equal(r.ref.student_answer, '[picture]');
   });
 
   test('handlers: image-annotation geometry follows the input mode', () => {

@@ -400,6 +400,27 @@ test('write paths: repeated labels on an image', async t => {
   await check(t, 'one of two copies placed: refused as ambiguous', byItem(r, 'p4-14').result, 'label-ambiguous');
 });
 
+test('write paths: pictures and superscripts in labels and options', async t => {
+  const pic = n => `<img src="${n}.png">`;
+  const env = makeEnv(e => {
+    e.l1 = labelPanel(e, '13', [pic(1), pic(2)], [[0.1, 0.1], [0.9, 0.1]]);
+    e.l2 = labelPanel(e, '14', [pic(1), 'north'], [[0.1, 0.1], [0.9, 0.1]]);
+    e.cat = catPanel(e, '15', [pic(1), pic(2)], ['Bin A', 'Bin B']);
+    return fourPages(e, [e.l1.p, e.l2.p, e.cat.p, selectPanel(e, '12', ['10<sup>3</sup>', '10<sup>-3</sup>'], [])]);
+  });
+  const two = { item: 'p4-13', panel_key: '13', kind: 'labels', placements: [{ label: '[picture]', loc: 0 }, { label: '[picture]', loc: 1 }] };
+  const one = { item: 'p4-14', panel_key: '14', kind: 'labels', placements: [{ label: '[picture]', loc: 0 }, { label: 'north', loc: 1 }] };
+  const cat = { item: 'p4-15', panel_key: '15', kind: 'categories', placements: [{ label: '[picture]', cat_index: 0, cat: 'Bin A' }, { label: '[picture]', cat_index: 1, cat: 'Bin B' }] };
+  for (const j of [two, one]) j.h = L0.djb2(L0.canon.labels(j.placements.map(p => [p.loc, p.label])));
+  cat.h = L0.djb2(L0.canon.categories(cat.placements.map(p => [p.cat_index, p.label])));
+  const sel = { item: 'p4-12', panel_key: '12', kind: 'select', want: [1], want_text: ['10^-3'], h: L0.djb2(L0.canon.select([1])) };
+  const r = await run(env, {}, [two, one, cat, sel]);
+  await check(t, 'labels: two pictures read the same, so neither is placed', [byItem(r, 'p4-13').result, env.l1.inp.calls], ['label-ambiguous', []]);
+  await check(t, 'labels: the only picture in the pool is placed', byItem(r, 'p4-14').result, 'written');
+  await check(t, 'categories: two pictures read the same, so neither is placed', [byItem(r, 'p4-15').result, env.cat.inp.calls], ['label-ambiguous', []]);
+  await check(t, 'select: the captured exponent matches the live option', byItem(r, 'p4-12').result, 'written');
+});
+
 test('write paths: the refusals', async t => {
   const env = makeEnv(e => {
     e.cat2 = catPanel(e, '18', ['l'], ['Bin'], { never: true });
