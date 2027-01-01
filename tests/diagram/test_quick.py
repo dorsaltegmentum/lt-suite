@@ -139,7 +139,8 @@ def test_the_worked_example_is_drawn_on_one_page(run, tmp_path):
     words = "".join(ElementTree.fromstring(svg).itertext())
     for word in quick.themes.ROLE_NAME.values():
         assert word in words, word
-    assert svg.count('class="box"') == 11 and svg.count('class="arrow ') == 11
+    assert svg.count('class="box"') == 11 and svg.count('class="arrow ') == 9
+    assert svg.count('class="act inh"') == 3, "the two drugs on the step they act on, and the key"
     assert re.findall(rb"/Count (\d+)", (tmp_path / "case.pdf").read_bytes()) == [b"1"]
     assert (tmp_path / "case.png").read_bytes()[:4] == b"\x89PNG"
     assert run(TOY.read_text(encoding="utf-8"))[0] == 0, "a second run replaces its own files"
@@ -161,6 +162,64 @@ def test_the_size_limit_agrees_with_the_printed_size(run, monkeypatch, pt, code)
     monkeypatch.setattr(quick, "draw", lambda *_: {"pt": pt, "page": "portrait", "crossings": 0, "hits": []})
     got, out = run(SMALL, "--check")
     assert got == code and ("smallest text 7.0 pt" in out) == (code == 0), out
+
+
+PANEL = re.compile(r'<rect x="([-\d.]+)" y="([-\d.]+)" width="([-\d.]+)" height="([-\d.]+)" rx="10"')
+
+
+@needs_browser
+def test_the_treatments_stand_last_and_panels_share_their_edges(run, tmp_path):
+    assert run(TOY.read_text(encoding="utf-8"))[0] == 0
+    panels = [tuple(map(float, m)) for m in PANEL.findall((tmp_path / "case.svg").read_text(encoding="utf-8"))][:4]
+    first, last = panels[:3], panels[3]
+    assert len({(y, h) for _, y, _, h in first}) == 1, "one top and one bottom"
+    assert last[0] >= max(x + w for x, _, w, _ in first) or last[1] >= first[0][1] + first[0][3]
+
+
+@needs_browser
+def test_a_drug_in_a_mixed_stage_or_joined_to_a_drug_keeps_its_line(run, tmp_path):
+    case = ("title: T\nsource: s\n[a] A\nm: Step one | mech\nd: Drug one | tx\n[b] B\nf: Finding one | sign\n"
+            "m -> f\nd -| m\n")
+    assert run(case)[0] == 0
+    assert (tmp_path / "case.svg").read_text(encoding="utf-8").count('class="arrow inh"') == 1
+    two = ("title: T\nsource: s\n[a] A\nm: Step one | mech\nf: Finding one | sign\n[b] B\nd: Drug one | tx\ne: Drug two | tx\n"
+           "m -> f\nd -| m\ne -> d\n")
+    assert run(two)[0] == 0
+    assert (tmp_path / "case.svg").read_text(encoding="utf-8").count('class="act') == 0
+
+
+@needs_browser
+def test_arrow_heads_on_one_box_stay_apart(run, tmp_path):
+    findings = "".join(f"f{i}: Finding {i} | inv\n" for i in range(8))
+    arrows = "".join(f"m -> f{i}\nf{i} -> d\n" for i in range(8))
+    code, out = run(f"title: T\nsource: s\n[a] A\nm: Step | mech\n[b] B\n{findings}[c] C\nd: The one | dx\n{arrows}")
+    assert code == 0, out
+    svg = (tmp_path / "case.svg").read_text(encoding="utf-8")
+    heads = [tuple(map(float, m)) for m in re.findall(r'L([-\d.]+) ([-\d.]+)L[-\d. ]+z" fill', svg)]
+    gaps = [abs(a[0] - b[0]) + abs(a[1] - b[1]) for i, a in enumerate(heads) for b in heads[i + 1:]]
+    assert len(heads) == 17 and min(gaps) >= 12
+
+
+@needs_browser
+def test_a_long_title_word_is_not_cut(run, tmp_path):
+    word = "Pseudopseudohypoparathyreoidismusforschung"
+    assert run(f"title: {word}\nsource: s\n[a] A\nm: Step | mech\nf: Finding | sign\nm -> f\n")[0] == 0
+    svg = (tmp_path / "case.svg").read_text(encoding="utf-8")
+    assert float(re.search(r'viewBox="-2 -2 ([\d.]+)', svg)[1]) >= float(re.search(rf'textLength="([\d.]+)"[^>]*>{word}', svg)[1])
+
+
+@needs_browser
+def test_a_folder_that_cannot_be_written_is_exit_2(run, tmp_path):
+    (tmp_path / "taken").write_text("x", encoding="utf-8", newline="\n")
+    code, out = run(TOY.read_text(encoding="utf-8"), "--out", str(tmp_path / "taken"))
+    assert code == 2 and "--out" in out and "Traceback" not in out
+
+
+def test_the_reason_of_a_flag_is_not_its_source():
+    text = "title: T\n[a] A\nm: Step | mech = notes\nd: Gout | dx pitfall = looks alike\nm -> d\n"
+    assert [e for e in quick.parse(text)[1] if e.startswith("line 4: no source")]
+    case, errors = quick.parse("source: notes\n" + text)
+    assert not errors and case["stages"][0]["boxes"][1]["source"] == "notes"
 
 
 def test_a_diagnosis_joined_to_a_drug_that_has_its_target_is_a_problem():

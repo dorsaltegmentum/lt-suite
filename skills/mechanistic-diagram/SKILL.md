@@ -46,8 +46,9 @@ lev -x diet
 - Box: `id: text | role flags = source`. Roles: `risk`, `mech`, `anat` (normal function), `sign`, `inv`, `dx`, `tx`.
 - `source:` covers boxes that name none. Flags: `key` (bold), or `urgent`, `pitfall`, `high_yield` with the reason after `=`.
 - Arrows: `->` causes or leads to, `-|` blocks, `-x` evidence against a `dx`, `..` from an `anat` that the next box needs. A label names what moves.
-- A drug points at the step it acts on (`tx -| step`) and then stands beside it. Do not join the diagnosis to it.
-- One page holds about 22 boxes, 7 in the longest chain from treatment to diagnosis. One step per box, about 12 words; no label that the boxes already say.
+- Drugs form the last stage, `tx` boxes only, and point at the step they act on (`tx -| step`). The step then shows the drug's letter, without a line. Do not join the diagnosis to a drug.
+- One page holds about 24 boxes: 7 in the longest chain from cause to diagnosis, 7 findings. One step per box, about 12 words; no label that the boxes already say.
+- In a vicious circle list the boxes in causal order; the last arrow runs back.
 
 3. **Draw.** `python3 E/quick.py CASE.txt [--out DIR] [--palette NAME] [--check]` writes an SVG, a one-page A4 PDF and a PNG. Fix each `line N` it prints. Under 7 pt: shorten the longest chain, then split the case where it says.
 4. **Look** at the PNG, then check every box and arrow against its source. Hand over the files. The user submits. Publish nothing.

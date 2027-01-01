@@ -88,6 +88,8 @@ def parse(text):
                 bad(n, "a flag needs its own '= reason' at the end of the line")
             elif not (own or source):
                 bad(n, "no source; end the line with '= source' or put 'source: ...' above it")
+            elif set(flags) - {"key"} and not source:
+                bad(n, "no source: after a flag '=' gives the reason; put 'source: ...' above the box")
             if nid in boxes:
                 bad(n, f"box {nid!r} is already on line {boxes[nid]['line']}")
             elif not case["stages"]:
@@ -95,7 +97,7 @@ def parse(text):
             else:
                 why = own if set(flags) - {"key"} else ""
                 boxes[nid] = {"id": nid, "text": BIND(words), "role": role, "flags": flags, "why": BIND(why) if why else "",
-                              "source": (why and source) or own or source, "line": n}
+                              "source": source if why else own or source, "line": n}
                 case["stages"][-1]["boxes"].append(boxes[nid])
         else:
             bad(n, "expected '[id] STAGE TITLE', 'id: text | role flags = source' or 'a -> b: label' "
@@ -224,7 +226,8 @@ def lab_colour(direction, theme):
 def draw(browser, case, theme, folder):
     """Lay the case out and draw it: {svg, w, h, page, scale, pt, crossings, hits}."""
     lab = {mark: lab_colour(d, theme) for d, mark in themes.LAB_MARK.items()}
-    data = {**case, "mark": MARK, "theme": theme, "lab": lab, "names": themes.ROLE_NAME,
+    badge = max((theme["canvas"], theme["ink"]), key=lambda c: themes.contrast(c, theme["roles"]["tx"][1]))
+    data = {**case, "mark": MARK, "theme": theme, "lab": lab, "badge": badge, "names": themes.ROLE_NAME,
             "icons": {r: ICONS[i] for r, i in themes.ROLE_ICON.items()}}
     dom = chrome(browser, layout_page(data), folder, "--dump-dom")
     m = re.search(r"<body>(\{.*\})</body>", dom, re.S)
@@ -258,7 +261,7 @@ def main(argv=None):
     ap.add_argument("--check", action="store_true", help="lay out and report; write nothing")
     args = ap.parse_args(argv)
     out = (args.out or args.case.parent).resolve()
-    files = {ext: out / f"{args.case.stem}.{ext}" for ext in ("svg", "pdf", "png")}
+    files = {ext: out / f"{args.case.stem}.{ext}" for ext in ("pdf", "png", "svg")}   # the marked file last
     try:
         case, errors = parse(args.case.read_text(encoding="utf-8").removeprefix("\ufeff"))
         theme = themes.THEMES[args.palette or themes.print_palette()]
@@ -291,6 +294,9 @@ def main(argv=None):
     except BrowserError as ex:
         print(f"The browser failed ({browser}): {ex}")
         return 4
+    except OSError as ex:
+        print(f"{ex.filename or out}: {ex.strerror or ex}. Close the file, or name another folder with --out.")
+        return 2
     found = [f"line {n}: {text}" for n, text in sorted(problems(case) + [tuple(h) for h in fig["hits"]])]
     if round(fig["pt"], 1) < MIN_PT:
         found.insert(0, f"the text is under {MIN_PT} pt: shorten the longest chain and its labels, or {split_hint(case['stages'])}")
