@@ -971,6 +971,14 @@ def test_adapter_prints_one_host_and_the_reference_stays_small(run_py):
     assert (SHARED / "references" / "browser-adapters.md").stat().st_size <= 3500
 
 
+@pytest.mark.parametrize("host", sorted(set(ltjs.ADAPTER_TEXT) - {"auto"}))
+def test_adapter_text_says_how_to_verify_in_a_new_tab_and_keeps_the_working_limits(host):
+    # lt-chrome has no tool that opens a tab, and reloading the filling tab can cancel a save.
+    text = ltjs.ADAPTER_TEXT[host]
+    assert "ask the user to open that page in a new tab" in text and "new_page" not in text
+    assert "One run at a time, no parallel requests; never enumerate courses or runs" in text
+
+
 @pytest.mark.parametrize("flags", [("--form", "function", "--no-stub"),
                                    ("--form", "expression", "--cache"),
                                    ("--form", "expression", "--chunk-bytes", "20000")])

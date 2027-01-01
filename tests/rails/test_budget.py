@@ -53,6 +53,13 @@ def test_always_loaded_text_keeps_all_nine_rails(name):
     assert [line for line in rails if line not in text.splitlines()] == []
 
 
+@pytest.mark.parametrize("name", ["shared/references/safety.md", "shared/references/browser-adapters.md"])
+def test_shared_references_keep_the_working_limits_of_rule_6(name):
+    # Rule 6 names the modules; these limits say how to read them (Lt terms 10.4.4).
+    text = (REPO / name).read_text(encoding="utf-8")
+    assert "One run at a time, no parallel requests; never enumerate courses or runs" in text
+
+
 @pytest.mark.parametrize("name", SKILLS)
 def test_a_quoted_section_exists_in_the_file_it_points_to(name):
     skill = (REPO / name).parent

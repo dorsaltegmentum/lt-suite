@@ -144,8 +144,8 @@ LEGACY_PLAN = (
 
 # One host's verb mapping, printed by ``adapter <host>`` so an agent reads only its own.
 _LT_CHROME = """lt-chrome
-tab: list_pages, then select_page on the existing Lt tab. Never new_page for Lt.
-navigate: navigate_page type="url" handleBeforeUnload="dismiss". Never pass initScript. Tab did not move: a save is pending; stop and run the fresh-load verify.
+tab: list_pages, then select_page on the existing Lt tab. No tool opens a tab.
+navigate: navigate_page type="url" handleBeforeUnload="dismiss". Never pass initScript. Tab did not move: a save is pending; verify in a new tab.
 eval_file: evaluate_script with sourcePath=<path>, format="function". Render with --form function --no-stub.
 upload: page JavaScript through eval_file.
 screenshot: take_screenshot filePath=<file>.
@@ -186,6 +186,10 @@ Wait for each receipt.
 }
 for _host in ("chrome-devtools-mcp", "codex", "gemini", "copilot", "vscode", "cursor"):
     ADAPTER_TEXT[_host] = _LT_CHROME
+for _host in ADAPTER_TEXT:
+    ADAPTER_TEXT[_host] += """
+Verify in a new tab: check-url exit 0, ask the user to open that page in a new tab, select it, guard next. Reloading the filling tab can cancel its save.
+One run at a time, no parallel requests; never enumerate courses or runs."""
 ADAPTER_TEXT["auto"] = ("Use the first your host offers: claude-in-chrome, lt-chrome, playwright-mcp, manual-paste.\n"
                         "Then run: ltjs.py adapter <that name>")
 
