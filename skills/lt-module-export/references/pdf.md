@@ -69,8 +69,8 @@ QC runs on the drafts, which still carry their metadata. The final pass then rem
 1. Each `[[text_cleaners]]` entry with `stage = "pdf"` runs on every PDF, in config order.
    The command is an argument list with `{pdf}`, never a shell string.
 2. When `pdf.strip_metadata` is on, the built-in strip removes document info and XMP
-   (exiftool, then a qpdf or pikepdf rewrite). The strip needs one of those tools; with
-   none installed the pass fails instead of shipping unstripped PDFs.
+   (exiftool, then a qpdf or pikepdf rewrite; Python alone when neither is installed).
+   The pass fails when any metadata is left, a JPEG's included.
 3. Final verification compares page counts, image dimensions and RGB pixels against
    the draft rendered at scale 0.3. Any difference fails the export.
 
@@ -82,7 +82,7 @@ QC runs on the drafts, which still carry their metadata. The final pass then rem
 | Package or tool | Used for | Without it |
 |---|---|---|
 | PyMuPDF | vector SVG figures | SVG figures become PNG |
-| qpdf, exiftool, pikepdf | metadata strip | the final pass fails when the strip is on |
+| qpdf, exiftool, pikepdf | metadata strip | Python strips the PDF |
 | rsvg-convert | SVG to PDF or PNG | SVG figures cannot be drawn |
 
 Page PDF body and symbol fonts must permit editable or installable embedding.

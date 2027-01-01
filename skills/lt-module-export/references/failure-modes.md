@@ -21,5 +21,5 @@
 | Image keys reported as not found | The media step has not run on the pages that hold them. Run it, then export again. |
 | `no usable sans font for PDF export` | `fonts.pdf.sans` does not resolve to a TrueType file. Run the setup skill, or set `fonts.pdf.sans_path`. |
 | `no installed font has these characters` | The page uses characters no font covers. Set `fonts.pdf.sans` to a font that has them. |
-| The final pass fails | `pdf.strip_metadata` is on and no strip tool is installed, a cleaner failed, or cleaning changed a page. Read `.final.json`. Rebuild before handing any PDF over. |
+| The final pass fails | metadata was left in an image (a photo inside an SVG needs pikepdf), a cleaner failed, or cleaning changed a page. Read `.final.json`. Rebuild before handing any PDF over. |
 | QC lists defects | Read each `DEFECT` line. Render the page with `--render` and look at it. |

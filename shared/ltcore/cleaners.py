@@ -14,12 +14,12 @@ info dictionary, XMP and PieceInfo from every object and the Exif, XMP, IPTC and
 comment segments of each JPEG whose decoded pixels stay equal (pikepdf and
 Pillow), runs ``exiftool -all=`` when present, then rewrites the file without
 /Info, catalog XMP or the old /ID and with a content-derived /ID (pikepdf, else a
-qpdf 11.0 or newer JSON update), so the same draft always gives the same bytes.
-It then reads every object again (pikepdf, else ``qpdf --json``) and reports
-"cleaned" only when no Info dictionary, XMP stream (at document or page level) or
-PieceInfo is left. When neither tool can do that check, or page text, image
-pixels, link targets or the page count differ afterwards, the result is "failed"
-and the original is kept.
+qpdf 11.0 or newer JSON update, else Python for a single-revision file with no
+object streams), so the same draft always gives the same bytes. It then reads every
+object again the same way and reports "cleaned" only when no Info dictionary, XMP
+stream (at document or page level), PieceInfo or JPEG metadata is left. When that
+check cannot run, or page text, image pixels, link targets or the page count differ
+afterwards, the result is "failed" and the original is kept.
 
 API: ``cleaners_for(stage, cfg)`` (entries in config order); ``run_cleaner(entry,
 path)`` (temporary copies, atomic replace, never raises: a Result with status
@@ -311,23 +311,24 @@ def run_stage(stage: str, paths, *, cfg=None, entries=None, runner=subprocess.ru
     return [run_cleaner(entry, path, runner=runner) for entry in selected for path in files]
 
 
-def _jpeg_without_metadata(data: bytes):
-    """Cut metadata segments while preserving JPEG scan data and colour transforms."""
+def jpeg_without_metadata(data: bytes) -> bytes | None:
+    """The JPEG without metadata segments and without anything after its end marker.
+    Scan data and colour transforms stay. None when the segments cannot be read."""
     if data[:2] != b"\xff\xd8":
         return None
-    out, pos, cut = bytearray(data[:2]), 2, False
-    while pos + 4 <= len(data):
+    out, pos = bytearray(data[:2]), 2
+    while pos + 2 <= len(data):
         if data[pos] != 0xFF:
             return None
         marker = data[pos + 1]
+        if marker == 0xD9:
+            return bytes(out + b"\xff\xd9")
         if marker == 0xFF:
             out.append(0xFF)
             pos += 1
             continue
-        if marker == 0x01 or 0xD0 <= marker <= 0xD9:
+        if marker == 0x01 or 0xD0 <= marker <= 0xD8:
             return None
-        if marker == 0xDA:
-            return bytes(out + data[pos:]) if cut else None
         length = int.from_bytes(data[pos + 2:pos + 4], "big")
         end = pos + 2 + length
         if length < 2 or end > len(data):
@@ -336,12 +337,114 @@ def _jpeg_without_metadata(data: bytes):
         keep = (not (0xE0 <= marker <= 0xEF or marker == 0xFE) or marker == 0xE0
                 or (marker == 0xE2 and body.startswith(b"ICC_PROFILE\0"))
                 or (marker == 0xEE and body.startswith(b"Adobe")))
+        if marker == 0xDA:      # entropy-coded data runs to the next real marker
+            following = re.compile(rb"\xff[^\x00\xd0-\xd7\xff]").search(data, end)
+            if following is None:       # a truncated file has no end marker
+                return bytes(out + data[pos:] + b"\xff\xd9")
+            end = following.start()
         if keep:
             out.extend(data[pos:end])
-        else:
-            cut = True
         pos = end
     return None
+
+
+def _jpeg_left(filters, read) -> list[str]:
+    """["JPEG metadata"] when a PDF stream is a JPEG that still carries metadata or cannot
+    be read. ``filters`` are its /Filter names and ``read()`` returns its raw data."""
+    import base64
+    import zlib
+    undo = {"/ASCII85Decode": lambda data: base64.a85decode(data.strip(), adobe=True),
+            "/FlateDecode": zlib.decompress}
+    if any(name and not name.startswith("/") for name in filters):
+        return ["JPEG metadata"]        # an indirect filter name: unknown, so not clean
+    if "/DCTDecode" not in filters:
+        return []
+    raw = read()
+    try:
+        for name in filters[:filters.index("/DCTDecode")]:
+            raw = undo[name](raw)
+    except (KeyError, ValueError, zlib.error):
+        return ["JPEG metadata"]
+    return [] if jpeg_without_metadata(raw) == raw else ["JPEG metadata"]
+
+
+def _plain_pdf(data: bytes):
+    """[(number, generation, body, names, stream)] of a PDF that needs no PDF library:
+    one revision with a classic xref table, no object stream and no encryption. ``body``
+    is the object up to its stream data, ``names`` is ``body`` without strings and
+    comments and ``stream`` the raw stream data or None. The last item is the trailer.
+    None for any other file."""
+    head = re.match(rb"%PDF-1\.\d[^\r\n]*", data)
+    objects, seen, pos = [], set(), head.end() if head else 0
+    outside = re.compile(rb"\(|%[^\r\n]*|\bstream\r?\n|\bendobj\b|\bstartxref\s+\d+\s+%%EOF\s*")
+    inside = re.compile(rb"\\.|[()]", re.S)
+    while head:
+        start = re.compile(rb"(?:\s|%[^\r\n]*)*(?:(\d+)\s+(\d+)\s+obj\b"
+                           rb"|xref\s+(?:\d+\s+\d+(?:\s+\d{10} \d{5} [nf])*\s+)+trailer\b)").match(data, pos)
+        if start is None:
+            return None
+        names, pos, depth = b"", start.end(), 0
+        while True:
+            token = (inside if depth else outside).search(data, pos)
+            if token is None:
+                return None
+            if not depth:
+                names += data[pos:token.start()] + b" "
+            pos = token.end()
+            depth += {b"(": 1, b")": -1}.get(token[0], 0)
+            if not depth and token[0][:1] not in b"%()\\":
+                break
+        names = re.sub(rb"#([0-9A-Fa-f]{2})", lambda m: bytes([int(m[1], 16)]), names)
+        body, stream = data[start.end():token.start()], None
+        if start[1] is None:
+            if token[0][:9] != b"startxref" or pos != len(data) or re.search(rb"/(Encrypt|Prev|XRefStm)\b", names):
+                return None
+            return objects + [(0, 0, body, names, None)]
+        if token[0][:6] == b"stream":
+            length = re.search(rb"/Length\s+(\d+)\b(?!\s+\d+\s+R)", names)
+            if length is None:
+                return None
+            stream = data[pos:pos + int(length[1])]
+            end = re.compile(rb"\s*endstream\s+endobj\b").match(data, pos + len(stream))
+            if end is None:
+                return None
+            pos = end.end()
+        elif token[0] != b"endobj":
+            return None
+        if re.search(rb"/ObjStm\b", names) or int(start[1]) in seen:
+            return None
+        seen.add(int(start[1]))
+        objects.append((int(start[1]), int(start[2]), body, names, stream))
+
+
+def _plain_filters(names: bytes) -> list[str]:
+    found = re.search(rb"/Filter\s*(\[[^\]]*\]|/?\w+)", names)
+    return [name.decode() for name in re.findall(rb"/?\w+", found[1])] if found else []
+
+
+def _plain_rewrite(data: bytes) -> bytes:
+    """``data`` without /Info and the old /ID, for a host with neither pikepdf nor qpdf."""
+    objects = _plain_pdf(data)
+    root = re.search(rb"/Root\s+(\d+\s+\d+\s+R)\b", objects[-1][3]) if objects else None
+    if root is None:
+        raise CleanerError("PDF rewrite needs pikepdf or qpdf; PDF metadata validation unavailable")
+    info = re.search(rb"/Info\s+(\d+)\s", objects[-1][3])
+    out, offsets = bytearray(b"%PDF-" + data[5:8] + b"\n%\xe2\xe3\xcf\xd3\n"), {}
+    for number, generation, body, _names, stream in objects[:-1]:
+        if info and number == int(info[1]):
+            continue
+        offsets[number] = (len(out), generation)
+        out += b"%d %d obj\n" % (number, generation) + body.strip() + b"\n"
+        out += b"" if stream is None else b"stream\n" + stream + b"\nendstream\n"
+        out += b"endobj\n"
+    size, xref = max(offsets) + 1, len(out)
+    digest = hashlib.sha256(out).hexdigest()[:32].encode()
+    out += b"xref\n0 %d\n0000000000 65535 f \n" % size
+    for number in range(1, size):
+        out += b"%010d %05d n \n" % offsets[number] if number in offsets else b"0000000000 65535 f \n"
+    out += (b"trailer\n<< /Size %d /Root %s /ID [<%s> <%s>] >>\nstartxref\n%d\n%%%%EOF\n"
+            % (size, root[1], digest, digest, xref))
+    return bytes(out)
 
 
 def strip_pdf_bytes(data: bytes) -> tuple[bytes, int]:
@@ -374,8 +477,8 @@ def strip_pdf_bytes(data: bytes) -> tuple[bytes, int]:
             if (list(filt) if isinstance(filt, pikepdf.Array) else [filt]) != [pikepdf.Name.DCTDecode]:
                 continue
             raw = obj.read_raw_bytes()
-            new = _jpeg_without_metadata(raw)
-            if new is not None:
+            new = jpeg_without_metadata(raw)
+            if new not in (None, raw):
                 try:
                     same = decoded(raw) == decoded(new)
                 except OSError:
@@ -482,7 +585,7 @@ def qpdf_settle(data: bytes) -> bytes:
             return output.getvalue()
     executable = shutil.which("qpdf")
     if executable is None:
-        raise CleanerError("PDF rewrite needs pikepdf or qpdf")
+        return _plain_rewrite(data)
     # qpdf (11.9 and 12.4 alike) writes /Filter after /Length in a stream it has just
     # compressed and sorts the keys when it reads the file back, so a second pass
     # changes the bytes once more. Rewriting until a pass changes nothing keeps a
@@ -561,19 +664,35 @@ def residual_metadata(path) -> list[str] | None:
 
 
 def metadata_left(data: bytes) -> list[str] | None:
-    """Inspect every PDF object for Info, XMP and PieceInfo metadata.
-    Return None when neither pikepdf nor a complete qpdf JSON inspection works."""
+    """Inspect every PDF object for Info, XMP, PieceInfo and JPEG metadata.
+    Return None when neither pikepdf nor a complete qpdf JSON inspection works and the
+    file is not plain enough for ``_plain_pdf``."""
     pikepdf = _optional("pikepdf")
     if pikepdf is None:
         executable = shutil.which("qpdf")
         if executable is None:
-            return None
+            objects = _plain_pdf(data)
+            if objects is None:
+                return None
+            left = []
+            for _number, _generation, _body, names, stream in objects:
+                left += [{"Metadata": "XMP"}.get(key.decode(), key.decode())
+                         for key in re.findall(rb"/(Info|Metadata|PieceInfo)\b", names)]
+                left += _jpeg_left(_plain_filters(names), lambda: stream)
+            return sorted(set(left))
         try:
             with _tempdir("lt-meta-check-") as directory:
                 path = Path(directory) / "document.pdf"
                 path.write_bytes(data)
                 objects = _qpdf_json(executable, path)
-            left = []
+                left = []
+                for key, entry in objects[1].items():
+                    filters = entry.get("stream", {}).get("dict", {}).get("/Filter")
+                    filters = filters if isinstance(filters, list) else [filters]
+                    left += _jpeg_left(filters, lambda: subprocess.run(
+                        [executable, f"--show-object={key[4:-2].replace(' ', ',')}",
+                         "--raw-stream-data", str(path)],
+                        capture_output=True, timeout=60, check=True).stdout)
 
             def inspect(value):
                 if isinstance(value, dict):
@@ -591,7 +710,7 @@ def metadata_left(data: bytes) -> list[str] | None:
 
             inspect(objects[1])
             return sorted(set(left))
-        except (OSError, subprocess.TimeoutExpired, CleanerError, ValueError, KeyError, TypeError):
+        except (OSError, subprocess.SubprocessError, CleanerError, ValueError, KeyError, TypeError):
             return None
     left = []
     with pikepdf.open(io.BytesIO(data)) as pdf:
@@ -604,14 +723,19 @@ def metadata_left(data: bytes) -> list[str] | None:
         if any(isinstance(obj, (pikepdf.Dictionary, pikepdf.Stream)) and
                "/PieceInfo" in obj for obj in pdf.objects):
             left.append("PieceInfo")
-    return left
+        for obj in pdf.objects:
+            if isinstance(obj, pikepdf.Stream) and "/Filter" in obj:
+                filt = obj["/Filter"]
+                left += _jpeg_left([str(name) for name in filt] if isinstance(filt, pikepdf.Array)
+                                   else [str(filt)], obj.read_raw_bytes)
+    return list(dict.fromkeys(left))
 
 
 def strip_pdf_metadata(path) -> Result:
     """Strip a PDF's metadata in place: no /Info, no XMP packet, a content-derived /ID.
     Steps: pikepdf object and JPEG strip, ``exiftool -all=``, then a rewrite with
     pikepdf (else qpdf 11.0 or newer), so exiftool's incremental update leaves no old
-    revision.
+    revision. With neither, exiftool is skipped and Python rewrites a plain file.
     The file is replaced atomically, and only when page text, image pixels and link
     targets are unchanged. Returns a Result with status cleaned, unchanged, failed,
     or timeout. Missing metadata validation tools produce a failed result."""
@@ -619,10 +743,8 @@ def strip_pdf_metadata(path) -> Result:
     result = Result("builtin-metadata", "pdf", str(path), "failed")
     steps = []
     pikepdf, image = _optional("pikepdf"), _optional("PIL.Image")
-    exiftool, qpdf = shutil.which("exiftool"), shutil.which("qpdf")
-    if pikepdf is None and qpdf is None:
-        result.detail = "complete PDF metadata validation unavailable (needs pikepdf or qpdf); original kept"
-        return result
+    rewriter = "pikepdf" if pikepdf is not None else "qpdf" if shutil.which("qpdf") else "Python"
+    exiftool = shutil.which("exiftool") if rewriter != "Python" else None
     try:
         original = path.read_bytes()
         before = pdf_content(original)
@@ -644,9 +766,9 @@ def strip_pdf_metadata(path) -> Result:
                 cleaned = temporary.read_bytes()
             steps.append("exiftool metadata stripped")
         else:
-            steps.append("exiftool skipped (needs exiftool)")
+            steps.append("exiftool skipped (needs exiftool and a pikepdf or qpdf rewrite)")
         cleaned = qpdf_settle(cleaned)
-        steps.append(f"deterministic rewrite with {'pikepdf' if pikepdf is not None else 'qpdf'}")
+        steps.append(f"deterministic rewrite with {rewriter}")
         note = _check_pdf(original, cleaned)
         if note:
             steps.append(note)
