@@ -278,7 +278,9 @@ def fetch_images(visit, plan: dict, inbox: Inbox, receipts: list[dict]) -> list[
         visit.goto(urls[idx])
         pending = None
         while True:
-            r = visit.run("fetch_media", {"transport": "return", **({"keys": ",".join(pending)} if pending else {})})
+            # 60 s scrolls through about 160,000 px; the script's own 20 s suits browser tools.
+            r = visit.run("fetch_media", {"transport": "return", "budget_ms": 60_000,
+                                          **({"keys": ",".join(pending)} if pending else {})})
             receipt = script_result(r, f"image fetch on page {idx}", "b64")
             receipts.append(receipt)
             problems += [f"page {idx} {token(i.get('file') or i.get('key'))}: {quote(i['error'], 80)}"
@@ -295,7 +297,10 @@ def fetch_images(visit, plan: dict, inbox: Inbox, receipts: list[dict]) -> list[
                 if code != 200:
                     problems.append(f"page {idx} {token(f['name'])}: {why}")
             left = receipt["pending_keys"]
-            if not left or (pending and len(left) >= len(pending)):  # done, or no progress
+            if left and pending and len(left) >= len(pending):
+                problems.append(f"page {idx}: time ran out before image keys {listed(left)}")
+                break
+            if not left:
                 break
             pending = left
     return problems

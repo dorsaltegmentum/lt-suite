@@ -464,6 +464,15 @@ def test_a_deeply_nested_file_is_an_input_error(world):
 
 
 @pytest.mark.requires_bin("node")
+def test_an_image_page_that_runs_out_of_time_says_so(world):
+    world.images = lambda r: (r["receipt"].update(images=[], pending_keys=["101"]), r["files"].clear())
+    code, out, _ = world.run()
+    assert code == 0 and "note: page 1: time ran out before image keys 101" in out
+    calls = [a for t, a in world.calls if t == "fetch_media"]
+    assert len(calls) == 20 and {a["budget_ms"] for a in calls} == {60_000}
+
+
+@pytest.mark.requires_bin("node")
 def test_long_lists_are_printed_in_full(world):
     spec = view_model(25)
     for p in spec["pages"]:
