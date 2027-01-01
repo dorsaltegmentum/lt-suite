@@ -819,9 +819,11 @@ def check_upload(path: str | os.PathLike, data_dir: str | os.PathLike, *,
     return EXIT_OK, res, data
 
 
-def upload_binding(panel: Any, module: str | os.PathLike, answers: str | os.PathLike | None, store) -> dict:
+def upload_binding(panel: Any, module: str | os.PathLike, answers: str | os.PathLike | None, store,
+                   name: str | None = None) -> dict:
     """upload.js arguments from the capture: the run, and the single-attempt flag when approvals.json
-    holds the user's approval of this item's current draft. Raises RenderRefused otherwise."""
+    holds the user's approval of this item's current draft and that draft names the image ``name``.
+    Raises RenderRefused otherwise."""
     from ltcore import approvals
     try:
         mod, ans = (json.loads(Path(p).read_text(encoding="utf-8-sig")) if p else {} for p in (module, answers))
@@ -836,6 +838,12 @@ def upload_binding(panel: Any, module: str | os.PathLike, answers: str | os.Path
             if any("draft_digest" not in got.get(i, {}) for i in singles):
                 raise approvals.ApprovalError(f"{', '.join(sorted(singles))}: single-attempt; ask the user, record "
                                               "the reply with emit_fill.py approve, and pass --answers")
+            # asset_refs holds file names or paths, no digest, so the name is what an approval can bind.
+            named = {Path(str(ref)).name for a in drafts for ref in a.get("asset_refs") or []}
+            if name is not None and name not in named:
+                raise approvals.ApprovalError(f"the approved draft names {', '.join(sorted(named)) or 'no image'} in "
+                                              f"asset_refs, not {name}; upload that file, or change asset_refs and "
+                                              "ask the user again")
             out["single_attempt_approved"] = True
         return out
     except approvals.ApprovalError as exc:
@@ -1369,7 +1377,8 @@ def render(target: str, *, form: str | None = None, stub: bool | None = None,
         a["file"] = {"name": Path(res["path"]).name, "type": res["type"], "bytes": res["bytes"],
                      "sha256": res["sha256"], "b64": base64.b64encode(data).decode("ascii")}
     if module is not None:
-        a.update(upload_binding(a.get("panel"), module, answers, _store(cfg, data_dir=data_dir)))
+        a.update(upload_binding(a.get("panel"), module, answers, _store(cfg, data_dir=data_dir),
+                                Path(file).name if file is not None else None))
     if isinstance(plan, (str, os.PathLike)):
         plan = load_plan(plan)
     origin = cfg.get("lt.origin", "") if cfg is not None else ""

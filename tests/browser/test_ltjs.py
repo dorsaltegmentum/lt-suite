@@ -726,7 +726,7 @@ def test_render_upload_takes_the_single_attempt_flag_only_from_a_recorded_approv
         doc = {"module_id": "m1", "items": [{**draft, **extra}]}
         (tmp_path / "answers.json").write_text(json.dumps(doc), encoding="utf-8", newline="\n")
 
-    def up(panel, *args):
+    def up(panel, *args, f=f):
         r = cli(run_py, "render", str(REPO / "skills/lt-module-fill/scripts/browser/upload.js"), "--no-stub",
                 "--arg", f"panel={panel}", "--file", str(f), "--data-dir", str(data_dir),
                 "--out-dir", str(tmp_path / "o"), *args, cwd=tmp_path)
@@ -753,6 +753,10 @@ def test_render_upload_takes_the_single_attempt_flag_only_from_a_recorded_approv
     ok = {"approved_by": "user", "approval_id": rec["approval_id"]}
     answers(single_attempt_approval=ok)
     assert up("p7", *bound)[:2] == (0, True)
+    other = f.with_name("other.png")
+    other.write_bytes(PNG)
+    rc, _, err = up("p7", *bound, f=other)
+    assert rc == 1 and "other.png" in err and "label.png" in err, "an image the approved draft does not name"
     answers(single_attempt_approval=ok, asset_refs=["other.png"])
     assert up("p7", *bound)[0] == 1, "the draft changed after the approval"
 

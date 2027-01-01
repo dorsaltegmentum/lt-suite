@@ -46,7 +46,8 @@ Render the upload script:
 python3 "$SKILL_DIR/scripts/_shared/ltcore/ltjs.py" render upload --arg panel=<key> --file <png> --module <module.json> --answers <answers.json>
 ```
 
-A single-attempt item also needs its recorded approval (`emit_fill.py approve`).
+A single-attempt item also needs its recorded approval (`emit_fill.py approve`), and `--file` must carry a
+file name from the approved draft's `asset_refs`. Approvals bind that name, not the image's bytes.
 The script refuses a read-only or locked panel, and a single-attempt one without that approval.
 
 Run the generated file through your browser tool's evaluate-file action.
