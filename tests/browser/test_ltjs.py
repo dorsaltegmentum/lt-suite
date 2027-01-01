@@ -986,10 +986,10 @@ def test_render_deletes_old_rendered_files_from_its_own_folder_only(tmp_path):
     for folder in (own, other):
         folder.mkdir(mode=0o700)
         for name in names:
-            (folder / name).write_text("x", encoding="utf-8")
+            (folder / name).write_text("x", encoding="utf-8", newline="\n")
             os.utime(folder / name, (1, 1))
     target = tmp_path / "keep.js"
-    target.write_text("x", encoding="utf-8")
+    target.write_text("x", encoding="utf-8", newline="\n")
     os.utime(target, (1, 1))
     link = own / "link-0123abcd-4567cdef.js"
     try:
