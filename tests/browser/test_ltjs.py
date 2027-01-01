@@ -299,7 +299,9 @@ def test_legacy_capture_with_a_background_page_gets_no_route_map(run_py, tmp_pat
     for rest in ("page/1", "page/3", "background"):
         code, r = ltjs.check_url(f"{RUN}/{rest}", LEGACY_BACKGROUND_PLAN)
         assert (code, r["reason"]) == (1, "recapture-needed"), rest
-        assert "Re-capture" in r["error"] and "module_only" in r["error"]
+        # capture.py has no --arg; only the tool route renders with it.
+        assert "Re-capture" in r["error"] and "capture.py --module-only" in r["error"]
+        assert "by the tool route, render capture with --arg module_only=true" in r["error"]
     p = tmp_path / "legacy.json"
     p.write_text(json.dumps(LEGACY_BACKGROUND_PLAN), encoding="utf-8", newline="\n")
     r = cli(run_py, "check-url", "--plan", str(p), "--from", f"{RUN}/page/1", f"{RUN}/page/1")

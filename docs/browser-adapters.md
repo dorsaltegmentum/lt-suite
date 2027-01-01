@@ -385,7 +385,7 @@ A URL number is therefore never taken as a flow position.
 `check-url` maps it through the plan's own map, and a plan with no map fails every numbered route with `plan-has-no-page-map`.
 The map comes from the routes capture measured: each page's `dataKey`, checked against the tab's URL and the page Lt painted.
 A plan copies the capture's `route_source` mark, and the plan builders always write the key, `null` allowed.
-A plan from a capture without the mark maps nothing, whatever its titles or boundaries, and every page URL fails with `recapture-needed` until the module is captured again (one read-only capture call with `module_only=true`) and the plan rebuilt.
+A plan from a capture without the mark maps nothing, whatever its titles or boundaries, and every page URL fails with `recapture-needed` until the module is captured again (run `capture.py --module-only`; by the tool route, render capture with `--arg module_only=true`) and the plan rebuilt.
 A plan without the `route_source` key was built before measured routes and is refused the same way.
 Two pages claiming one route, or a URL number above the pages that come before it, make the plan invalid (exit 2).
 
