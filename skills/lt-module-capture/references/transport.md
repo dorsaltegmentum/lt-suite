@@ -55,5 +55,5 @@ Applies only when `browser.body_server` is set. It serves rendered script bodies
 
 `sink.py`, `emit_fill.py serve` and the body server run on the host with the user's full rights. A sandboxed agent could edit a copy in the repository or data folder, so do not start them from there.
 
-- Body server: `python3 tools/install_body_server.py --dest <folder>` checks it against `packaging/host-files.sha256` (and `--expect-sha256` from a signed release) and copies it read-only outside the repository and data folder. It writes `lt-body-server.service` and never enables it.
+- Body server, from a repository clone (the release archive has no `tools/`): `python3 tools/install_body_server.py --dest <folder>` checks it against `packaging/host-files.sha256` (and `--expect-sha256` from a signed release) and copies it read-only outside the repository and data folder. It writes `lt-body-server.service` and never enables it.
 - `sink.py` and `emit_fill.py serve`: start them with `python3 -I` from a release archive unpacked on the host after its `SHA256SUMS` line was checked.

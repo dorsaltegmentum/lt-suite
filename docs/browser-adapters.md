@@ -320,7 +320,7 @@ That fallback stub also stores the named policy, so later loaders work while the
 Render metadata lists `body_server` and the `published` files; an unwritable folder gives `body_server_error` and an inline loader.
 
 The server runs on the host, outside every agent jail, because the Lt page in the user's browser fetches from the host's loopback.
-Install it with `tools/install_body_server.py`; never start it from the repository or another folder an agent can write.
+Install it from a repository clone with `tools/install_body_server.py`; never start it from the repository or another folder an agent can write.
 See `docs/speed.md` and the transport reference of the capture skill for the security checks and the local-network prompt.
 
 Rendered files go to `browser.js_tmp_dir`, else `<OS temp>/lt-suite-js-<uid>`.
