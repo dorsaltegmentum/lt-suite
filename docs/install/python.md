@@ -45,6 +45,6 @@ A network-restricted agent can print a bootstrap command for a normal terminal. 
 
 Python packages do not supply every rendering binary.
 
-PDF export and the full diagram route also use `rsvg-convert`, `pdfinfo`, `pdftoppm`, `pdftotext` and `xmllint`. Optional tools include `qpdf`, `exiftool`, `potrace` and draw.io Desktop.
+Diagram and PDF workflows also use `rsvg-convert`, `pdfinfo`, `pdftoppm`, `pdftotext` and `xmllint`. Optional tools include `qpdf`, `exiftool`, `potrace` and draw.io Desktop.
 
 Run `doctor` to identify the tools needed by your selected workflow. See [troubleshooting](../troubleshooting.md).
