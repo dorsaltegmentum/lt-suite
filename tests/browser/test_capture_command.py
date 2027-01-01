@@ -45,20 +45,36 @@ c.toBlob(b => {{ const i = new Image(); i.src = URL.createObjectURL(b); document
 </script>"""
 
 
+# The config accepts an https origin only, and the synthetic site has no certificate.
+LOOPBACK = """import runpy, sys
+shared, script, origin = sys.argv[1:4]
+sys.path.insert(0, shared)
+from ltcore import config
+load = config.load
+def patched(*args, **kw):
+    cfg = load(*args, **kw)
+    cfg.values["lt"]["origin"] = origin
+    return cfg
+config.load = patched
+sys.argv = [script, *sys.argv[4:]]
+runpy.run_path(script, run_name="__main__")"""
+
+
 def capture(tmp_path: Path, profile: Path, site, *argv: str) -> subprocess.CompletedProcess:
     cfg = tmp_path / "lt-suite.toml"
-    cfg.write_text(f"schema_version = 1\n[lt]\norigin = '{site.url}'\n[browser]\n"
-                   f"chromium_user_data_dir = '{profile}'\n", encoding="utf-8", newline="\n")
-    return subprocess.run([sys.executable, str(SCRIPTS / "capture.py"), "--config", str(cfg),
-                           "--data-dir", str(tmp_path / "data"), *argv], capture_output=True, text=True,
-                          encoding="utf-8", timeout=180, cwd=tmp_path, env={**os.environ, "LT_SUITE_NO_INSTALL": "1"})
+    cfg.write_text(f"schema_version = 1\n[browser]\nchromium_user_data_dir = '{profile}'\n",
+                   encoding="utf-8", newline="\n")
+    return subprocess.run([sys.executable, "-c", LOOPBACK, str(SCRIPTS / "_shared"), str(SCRIPTS / "capture.py"),
+                           site.url, "--config", str(cfg), "--data-dir", str(tmp_path / "data"), *argv],
+                          capture_output=True, text=True, encoding="utf-8", timeout=180, cwd=tmp_path,
+                          env={**os.environ, "LT_SUITE_NO_INSTALL": "1"})
 
 
 def test_capture_of_a_run_with_images(chromium, make_cfg, site, tmp_path):
     pages = 3
     for n in range(1, pages + 1):
         site.pages[f"{RUN}/page/{n}"] = page_html(n, pages)
-    with chrome.connect(make_cfg(browser={"chromium_user_data_dir": chromium}, lt={"origin": site.url})) as browser:
+    with chrome.connect(make_cfg(browser={"chromium_user_data_dir": chromium})) as browser:
         tab = browser.open()
         browser.navigate(f"{site.url}{RUN}/page/1")
         r = capture(tmp_path, chromium, site)
@@ -82,7 +98,7 @@ def test_capture_of_a_run_with_images(chromium, make_cfg, site, tmp_path):
 def test_a_sign_in_page_on_the_way_goes_back_to_the_user(chromium, make_cfg, site, tmp_path):
     site.pages[f"{RUN}/page/1"] = page_html(1, 2)
     site.redirects[f"{RUN}/page/2"] = "/login"
-    with chrome.connect(make_cfg(browser={"chromium_user_data_dir": chromium}, lt={"origin": site.url})) as browser:
+    with chrome.connect(make_cfg(browser={"chromium_user_data_dir": chromium})) as browser:
         tab = browser.open()
         browser.navigate(f"{site.url}{RUN}/page/1")
         r = capture(tmp_path, chromium, site)

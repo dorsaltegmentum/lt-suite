@@ -67,7 +67,7 @@ class World:
         self.moves, self.calls = [], []
         self.connect_error = self.stop_at = self.edit = None
         self.image = PNG
-        self.slow = False
+        self.slow, self.image_of = False, MID
         self.stop = ("moved", "the tab ended on another page")
         self.cfg = tmp / "lt-suite.toml"
         self.cfg.write_text(f'schema_version = 1\n[lt]\norigin = "{ORIGIN}"\n', encoding="utf-8", newline="\n")
@@ -84,7 +84,7 @@ class World:
             r = json.loads(out.stdout)["receipt"]
             return self.edit(r) if self.edit else r
         idx = next(p["page_index"] for p in plan["pages"] if p["url"] == self.moves[-1])
-        key, name = str(100 + idx), f"lt-{MID}-{100 + idx}.png"
+        key, name = str(100 + idx), f"lt-{self.image_of}-{100 + idx}.png"
         if self.slow and "keys" not in args:
             return {"ok": True, "receipt": {"images": [], "pending_keys": [key, "x"]}, "files": [], "guard_trips": 0}
         return {"ok": True, "receipt": {"images": [{"key": key, "file": name}], "pending_keys": []}, "guard_trips": 0,
@@ -226,6 +226,19 @@ def test_a_stop_on_page_four_keeps_the_module_and_three_images(world):
 
 
 @pytest.mark.requires_bin("node")
+def test_no_page_at_or_past_a_live_checkpoint_is_visited(world):
+    spec = view_model(4)
+    spec["pages"].insert(2, {"title": "Checkpoint", "committed": False})
+    spec["root"]["hasCompletionPage"] = True
+    world.spec.write_text(json.dumps(spec), encoding="utf-8")
+    code, out, _ = world.run()
+    assert code == 0
+    assert world.moves == [f"{RUN}/page/1", f"{RUN}/page/2"]
+    assert "page 3 is a live Checkpoint" in out and "missing images: page 4 key 103, page 5 key 104" in out
+    assert "one-way doors: checkpoint pages 3; 1 checkpoint(s), 0 already committed; a completion page" in out
+
+
+@pytest.mark.requires_bin("node")
 def test_a_receipt_that_disagrees_with_the_file_is_not_usable(world):
     def edit(r):
         r["receipt"]["summary"]["pages"] = 11
@@ -243,6 +256,35 @@ def test_files_of_another_run_are_not_saved(world):
     world.edit = edit
     code, _, err = world.run()
     assert code == 1 and "nothing was saved" in err
+    assert not (world.data / "captures").exists()
+
+
+@pytest.mark.requires_bin("node")
+def test_an_image_named_for_another_module_is_refused(world):
+    world.image_of = "c1-r8"
+    code, out, _ = world.run()
+    assert code == 0 and "the image belongs to another module" in out
+    assert not list(world.data.rglob("*.png"))
+
+
+@pytest.mark.requires_bin("node")
+def test_a_bad_reference_is_named_without_its_content(world):
+    def edit(r):
+        body = json.loads(r["files"][1]["body"])
+        body[ANSWER] = ANSWER
+        r["files"][1]["body"] = json.dumps(body)
+        return r
+    world.edit = edit
+    code, _, err = world.run()
+    assert code == 1
+    assert [line.split(":")[0] for line in err.splitlines()] == ["REFUSED reference", "kept"]
+
+
+@pytest.mark.requires_bin("node")
+def test_a_document_over_the_size_limit_is_refused(world, monkeypatch):
+    monkeypatch.setattr(sys.modules["sink"], "DEFAULT_MAX_BYTES", 100)
+    code, _, err = world.run()
+    assert code == 1 and "the limit is 100" in err
     assert not (world.data / "captures").exists()
 
 
@@ -298,7 +340,7 @@ def test_report_never_quotes_a_reference(world):
     for name in ("reference-c1-r9.json", "renamed.json"):
         path = world.tmp / name
         path.write_text(json.dumps({"module_id": MID, "never_load_into_drafting_context": True,
-                                    "items": [{"item_id": "p1-12", "type": ANSWER}]}), encoding="utf-8")
+                                    "pages": [], "items": [{"item_id": "p1-12", "type": ANSWER}]}), encoding="utf-8")
         assert world.run("report", path)[0] == 3
     assert world.run("report", "no-such-module")[0] == 3
     assert world.run("raport", "x")[0] == 3

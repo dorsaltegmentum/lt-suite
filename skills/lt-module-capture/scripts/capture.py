@@ -9,8 +9,8 @@
 Capture reads the run in the open tab, saves it with the checks of sink.py and
 stamp_capture.py, visits every page that holds an image, recounts the saved file and prints
 the report. Nothing in Lt is written, clicked or submitted. Submitted answers go from the page
-to reference-<id>.json; they are never printed. An existing reference is never read again or
-replaced: the run is then captured as with --module-only.
+to reference-<id>.json; they are never printed. When a reference exists, the answers stay in the
+page and the file stays as it is, as with --module-only.
 
 Exit codes: 0 usable; 1 a check failed, the message names the file kept; 2 the user must act;
 3 input, config or file error; 4 Chrome cannot be reached from this shell.
@@ -323,6 +323,8 @@ def capture_tab(a, cfg, st: store.Store, browser, origin: str, modules) -> int:
     plan = media_plan.build_plan(read_module(saved))
     plan_file = st.run_dir(mid) / "media-plan.json"
     stamp_capture.write_json_atomic(plan_file, plan)
+    if plan["stop_before_page"] is not None:
+        notes.append(f"page {plan['stop_before_page']} is a live Checkpoint; images from there on were not visited")
     receipts, problem = [], None
     try:
         notes += fetch_images(visit.Visit(browser, cfg, plan_file, logs), plan, inbox, receipts)
