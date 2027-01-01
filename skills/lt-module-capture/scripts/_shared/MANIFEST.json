@@ -30,7 +30,7 @@
   {
    "path": "scripts/_shared/browser/lt_guard.js",
    "source": "shared/browser/lt_guard.js",
-   "sha256": "af5c6a9064c46f8dff3c36c0e768319f7ceb980f529c36f4071faf69d20e8e61"
+   "sha256": "df11440b789c86164b84f2a580e806fcfb82c69a91b399fa94f84f8016ba8b51"
   },
   {
    "path": "scripts/_shared/browser/lt_net.js",
