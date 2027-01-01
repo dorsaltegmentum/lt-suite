@@ -38,7 +38,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent / "_shared"))
 import ltcore  # noqa: E402
 ltcore.bootstrap([])
-from ltcore import chrome, config, page_kinds, rat, store, visit  # noqa: E402
+from ltcore import chrome, config, ltjs, page_kinds, rat, store, visit  # noqa: E402
 
 import argparse  # noqa: E402
 import contextlib  # noqa: E402
@@ -49,6 +49,7 @@ import json  # noqa: E402
 import os  # noqa: E402
 import re  # noqa: E402
 import shlex  # noqa: E402
+import signal  # noqa: E402
 import tempfile  # noqa: E402
 import textwrap  # noqa: E402
 from collections import Counter  # noqa: E402
@@ -110,6 +111,7 @@ class Run:
             for n in itertools.count(1):
                 self.out = self.dir / ("fill-js" if n == 1 else f"fill-js-{n}")
                 self.payload = self.out / "fill-payload.json"
+                self.sweep()
                 if not self.payload.exists():
                     self.out.mkdir(exist_ok=True)
                     for name in ("plan.json", "fill-payload.json"):
@@ -145,6 +147,14 @@ class Run:
                     self.status[job["item"]] = ("confirmed", "")
         self.todo = [p for p in sorted(pages) if p not in {*self.rat, *self.manual}
                      and not all(j["item"] in self.status for j in pages[p]["jobs"])]
+
+    def sweep(self) -> None:
+        """Delete the rendered scripts a killed command left behind: they hold drafted answers."""
+        manifest = self.out / "scripts.json"
+        for c in emit_fill.load(manifest)["calls"] if manifest.is_file() else []:
+            path = Path(c["rendered"] or "")
+            if path.parent == ltjs.out_dir_for(self.cfg) and path.suffix == ".js":   # never a path someone wrote in
+                path.unlink(missing_ok=True)
 
     # ---- the browser ----
     def tab(self, browser) -> str | None:
@@ -592,6 +602,7 @@ def main(argv=None) -> int:
         if getattr(args, name):
             setattr(args, name, str(Path(getattr(args, name)).resolve()))
     umask = os.umask(0o077)   # answers and receipts are readable by this user only
+    term = signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))   # a tool timeout: run the finally blocks
     try:
         return plan_main(argv[1:]) if planning else go(args)
     except (emit_fill.Refusal, plan_fill.InventoryRefusal, config.ConfigError, rat.RatError) as e:
@@ -599,6 +610,7 @@ def main(argv=None) -> int:
     except (OSError, ValueError, KeyError, TypeError) as e:
         print(f"REFUSED: invalid input ({type(e).__name__})", file=sys.stderr)
     finally:
+        signal.signal(signal.SIGTERM, term)
         os.umask(umask)
     return 3
 

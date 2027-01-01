@@ -7,6 +7,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import subprocess
 import sys
 from collections import Counter
 from pathlib import Path
@@ -614,3 +615,44 @@ def test_a_second_command_on_the_same_run_is_turned_away(rig):
     assert rig.run()[0] == 0
     assert second[0].returncode == 2, second[0].stdout + second[0].stderr
     assert "another fill.py" in second[0].stdout
+
+
+def test_scripts_left_by_a_killed_command_are_deleted(rig, tmp_path):
+    js, mine = tmp_path / "js", tmp_path / "notes.js"
+    rig.kit.config(f"[browser]\njs_tmp_dir = '{js}'\n")
+    rig.setup(text_pages(2))
+    mine.write_text("keep", encoding="utf-8")
+    unlink = type(mine).unlink
+    rig.tab.error[1] = KeyboardInterrupt()
+    with pytest.MonkeyPatch.context() as mp, pytest.raises(KeyboardInterrupt):   # SIGKILL: nothing is cleaned up
+        mp.setattr(type(mine), "unlink", lambda self, missing_ok=False:
+                   None if self.parent == js else unlink(self, missing_ok=missing_ok))
+        rig.run()
+    assert any("Draft p" in p.read_text(encoding="utf-8") for p in js.iterdir())
+    manifest = rig.payload().with_name("scripts.json")
+    doc = rig.kit.read(manifest)
+    doc["calls"].append(dict(doc["calls"][0], rendered=str(mine)))
+    rig.kit.write(manifest, doc)
+    assert rig.run()[0] == 0
+    assert list(js.iterdir()) == [] and mine.is_file()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows ends a process without a signal")
+def test_sigterm_deletes_the_rendered_scripts(rig, tmp_path):
+    js = tmp_path / "js"
+    rig.kit.config(f"[browser]\njs_tmp_dir = '{js}'\n")
+    rig.setup(text_pages(2))
+    code = ("import os, signal, sys, types; sys.path[:0] = [sys.argv[1], sys.argv[2]]\n"
+            "import fill, test_fill_cli as t\n"
+            "tab = t.Tab()\n"
+            "def goto(*a, **k):\n"
+            "    assert os.listdir(sys.argv[3])\n"
+            "    os.kill(os.getpid(), signal.SIGTERM)\n"
+            "tab.goto = goto\n"
+            "fill.chrome = types.SimpleNamespace(connect=tab.connect, BrowserError=t.BrowserError)\n"
+            "fill.visit = types.SimpleNamespace(Visit=lambda *a: tab, Stop=t.Stop)\n"
+            "fill.main(['--module', 'module.json', '--answers', 'answers.json'])\n")
+    r = subprocess.run([sys.executable, "-c", code, str(SCRIPTS), str(Path(__file__).parent), str(js)], cwd=rig.kit.tmp,
+                       env=rig.kit.env, capture_output=True, text=True, timeout=120, encoding="utf-8")
+    assert r.returncode == 143, r.stdout + r.stderr
+    assert list(js.iterdir()) == []
