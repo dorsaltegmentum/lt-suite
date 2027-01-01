@@ -406,7 +406,10 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--tab", metavar="URL", help="which run to capture when several are open")
     ap.add_argument("--config", help="config file (default: the normal lookup)")
     ap.add_argument("--data-dir", help="data folder (overrides LT_SUITE_DATA and the config)")
-    a = ap.parse_args(argv)
+    try:
+        a = ap.parse_args(argv)
+    except SystemExit as e:  # argparse ends with 2, which here means that the user must act
+        return INPUT if e.code else USABLE
     try:
         if a.report and (a.report[0] != "report" or len(a.report) != 2):
             raise Halt(INPUT, "usage: capture.py [options], or capture.py report <module-id | module.json>")

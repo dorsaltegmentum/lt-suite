@@ -494,6 +494,10 @@ def test_after_a_fill_the_page_answers_are_not_saved_as_the_reference(world, rec
     assert not list(world.data.rglob("reference-*"))
 
 
+def test_a_wrong_option_is_an_input_error(world):
+    assert [world.run("--bogus")[0], world.run("--module-only=1")[0], world.run("--help")[0]] == [3, 3, 0]
+
+
 def test_the_renderer_never_hands_answers_to_a_browser_tool(tmp_path, capsys):
     page = SCRIPTS / "browser" / "capture.js"
     for flag in (["--arg", "transport=return"], ["--arg-json", 'transport="return"']):
