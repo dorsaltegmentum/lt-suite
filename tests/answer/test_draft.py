@@ -197,3 +197,45 @@ def test_an_individual_page_without_a_record_is_refused(build, capture, tmp_path
     r = build([CLAIM])
     assert r.returncode == 1 and "rat-irat-drafted" in r.stderr
     assert not list((tmp_path / "run").iterdir())
+
+
+def test_brief_names_a_panel_the_capture_could_not_read(draft_py, capture):
+    path = capture(lambda m: m["pages"][2]["content"].append(
+        {"panel_key": 991, "kind": "other", "capture_note": "plugin x: its content stayed unread"}))
+    out = draft_py("brief", path).stdout
+    assert "[panel 991] note: plugin x: its content stayed unread" in out
+
+
+def test_brief_finds_saved_media_that_the_capture_does_not_name(draft_py, capture, tmp_path):
+    def upload(m):
+        next(c for c in m["pages"][1]["content"] if c.get("media"))["media"] += [{"kind": "image", "key": 62, "role": "student-upload"}]
+    path = capture(upload)
+    (tmp_path / "media").mkdir()
+    for name in ("lt-c1-r104-61.png", "lt-c1-r104-62.png"):
+        (tmp_path / "media" / name).write_bytes(b"x")
+    out = draft_py("brief", path).stdout
+    assert "| media/lt-c1-r104-61.png]" in out
+    assert "no local file, key 62" in out  # an author image, never the student's upload
+
+
+def test_brief_opens_with_pages_question_kinds_and_the_first_stop(draft_py, capture):
+    out = draft_py("brief", MODULE).stdout.split("\n\n")[0]
+    assert "Questions: 29" in out
+    assert "multiple-choice 17 (pages 3, 5, 9)" in out and "table-completion 5 (pages 4, 5, 6, 8)" in out
+    assert "First stop: none" in out
+
+    def change(m):
+        m["pages"][3]["items"][0]["mirror_of"] = {"item_id": "p3-13", "page_index": 3, "basis": ["x"]}
+        m["commit_boundaries"]["checkpoints"] = [{"index": 0, "page_index": 5, "in_flow": True}]
+        m["pages"][9]["items"] = [{**m["pages"][2]["items"][0], "item_id": "p10-12"}]
+    r = draft_py("brief", capture(change))
+    out = r.stdout.split("\n\n")[0]
+    assert "Questions: 28" in out and "text-response 6" in out, r.stdout + r.stderr
+    assert "First stop: page 5, checkpoint-page" in out
+    assert "p10-12" not in r.stdout and "report: mirrors other pages, draft nothing" in r.stdout
+
+
+def test_build_does_not_ask_for_report_page_items(build, capture):
+    capture(lambda m: m["pages"][9].update(items=[{**m["pages"][2]["items"][1], "item_id": "p10-12"}]))
+    r = build([CLAIM])
+    assert r.returncode == 0 and "p9-72" in r.stdout and "p10-12" not in r.stdout, r.stdout + r.stderr
