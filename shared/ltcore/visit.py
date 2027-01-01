@@ -74,8 +74,8 @@ class Visit:
         want = self._check(url, start)
         if not self._at:  # Lt's page list shows a new Checkpoint on every page, once the page is loaded again
             here = start.partition("#")[0]
-            at = self._check(here, here)
-            if self._check(self.chrome.navigate(here), here, ended=True) != at:
+            at, final = self._check(here, here), self.chrome.navigate(here)
+            if self._check(final, here, ended=True) != at:
                 raise Stop("moved", "the open page now leads to another page")
             if self.run("guard", timeout=60).get("route") == "unplanned-checkpoint":
                 raise Stop("unplanned-checkpoint", "the run now holds a Checkpoint that the saved module does not show; "
@@ -83,7 +83,8 @@ class Visit:
         if fresh_tab:
             first = self.chrome.tab
             self._tabs = (first, self.chrome.open_tab())
-        final = self.chrome.navigate(url)
+        if self._at or fresh_tab or here != url:
+            final = self.chrome.navigate(url)
         if self._check(final, start, ended=True) != want:
             raise Stop("moved", f"the tab ended on another page: {ltjs._shown(final)}")
         self._at = final

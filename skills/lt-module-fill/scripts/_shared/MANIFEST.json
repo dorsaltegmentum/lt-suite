@@ -175,7 +175,7 @@
   {
    "path": "scripts/_shared/ltcore/visit.py",
    "source": "shared/ltcore/visit.py",
-   "sha256": "a1818a345117ac8b1eae33f82c4279382924d959a18e2e0e78a7c664a335df75"
+   "sha256": "8e62a56349eaac1e3dfcf412150b5903a9a2644189468d11ae9ba6637e416c99"
   },
   {
    "path": "scripts/_shared/palettes/ATTRIBUTION.md",
