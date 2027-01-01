@@ -51,6 +51,9 @@ const SUBMIT = [
   ['quoted data-bind key', 'div', { text: 'Submit for marking', attrs: { 'data-bind': "'click': y" } }],
   ['handler name in data-bind', 'div', { text: 'Go', attrs: { 'data-bind': 'css: x, click: $root.submitAnswer' } }],
   ['handler call in data-bind', 'button', { text: 'Go', attrs: { 'data-bind': 'click: function () { $root.finishAttempt(); }' } }],
+  ['quoted key, unusual object', 'div', { text: 'Submit report', attrs: { 'data-bind': "'click': y" } }],
+  ['bound handler in data-bind', 'div', { text: 'Go', attrs: { 'data-bind': 'click: $root.submitAnswer.bind($data, 1)' } }],
+  ['icon named by one of its classes', 'button', { attrs: { class: 'btn btn-primary submit-btn' } }],
   ['handler name in onclick', 'span', { text: 'Go', attrs: { onclick: 'return submitForm(this)' } }],
   ['input submit without value', 'input', { attrs: { type: 'submit' } }],
   ['input image without alt', 'input', { attrs: { type: 'image' } }],
@@ -129,7 +132,7 @@ const WORK = {
   'answer options': [
     ['label', 'Submit a stool sample'], ['label', 'Complete'], ['label', 'Complete heart block'],
     ['div', 'Complete', { role: 'radio', tabindex: '0' }], ['button', 'Submit a stool sample', { role: 'radio' }],
-    ['div', 'Turn in bed every two hours', { role: 'option' }], ['div', 'Complete blood count', { role: 'checkbox' }],
+    ['div', 'Turn in bed every two hours', { role: 'option' }], ['div', 'Complete blood count', { role: 'checkbox' }], ['div', '', { role: 'radio', class: 'complete' }],
     ['div', 'The registrar must submit the form', { 'data-bind': 'click: $parent.select' }],
     ['div', 'Complete blood count', { 'data-bind': 'click: select' }], ['li', 'Finishing the antibiotic course'],
     ['input', '', { type: 'radio', value: 'submit' }], ['input', '', { type: 'checkbox', value: 'complete' }]
@@ -178,6 +181,8 @@ test('rx-guard: a commit word in the surrounding panel, link or dialog does not 
   const long = { text: 'Complete the table, then submit it to your tutor. '.repeat(60), attrs: { 'data-bind': 'event: {focusin: x}', id: 'submit-panel' } };
   assert.ok(inside('div', long, 'button', 'Save'));
   assert.ok(inside('div', long, 'textarea', ''));
+  assert.ok(inside('div', long, 'p', 'the table'));
+  assert.ok(inside('div', { text: 'Submit your reflection to the group discussion below. '.repeat(3), attrs: { tabindex: '-1' } }, 'p', 'below'));
   assert.ok(inside('div', { text: 'Submit your reflection', attrs: { tabindex: '-1' } }, 'textarea', ''));
   assert.ok(inside('div', { text: 'Submit your answers? OK Cancel', attrs: { tabindex: '-1', role: 'dialog' } }, 'button', 'Cancel'));
   assert.ok(inside('a', { text: '3. Anatomy Complete', attrs: { href: '/x' } }, 'span', 'Complete'));
@@ -253,8 +258,11 @@ test('rx-guard: a click the guard fails to judge is blocked', () => {
   const b = env.el('button', { on: { click: () => { fired++; } } });
   Object.defineProperty(b, 'textContent', { get() { if (reads++) throw new Error('gone'); return 'Check Answer'; } });
   b.click();
+  const c = env.el('button', { text: 'Save', on: { click: () => { fired++; } } });
+  c.getAttribute = () => { throw new Error('gone'); };
+  env.dispatch(c, 'click', { isTrusted: true });
   assert.equal(fired, 0);
-  assert.equal(G.trips(), 1);
+  assert.equal(G.trips(), 2);
 });
 
 test('rx-guard: a handler that holds one long word is read in linear time', () => {

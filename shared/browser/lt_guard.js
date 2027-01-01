@@ -20,21 +20,15 @@
  *    removeCommittedCheckpoints while it builds the page list, before any flow page reads
  *    current() true. Until start-up ends (a painted page, a page list without current flags,
  *    or `render_wait_ms` after `$root` bound), those two page-list mutators stay `deferred`.
- *    The two commit mutators lock at once: one Lt has defined gets the non-configurable
- *    accessor, and one Lt has not defined gets a non-configurable placeholder accessor on
- *    `$root` (state `late-define-blocked`). Its getter returns the throwing function and its
- *    setter keeps Lt's later plain assignment without throwing, so a raw call always throws.
- *    Lt's own Object.defineProperty on that name throws inside Lt, which stops that Lt code
- *    path; `late_define_blocked` in status() and `guard_late_define_blocked` in receipts
- *    name the mutators that got the placeholder. When start-up ends the placeholder reads
- *    as `locked`. `deferred` counts as unlocked, so no script body runs until all four lock.
+ *    The two commit mutators lock at once; one Lt has not defined gets a placeholder accessor
+ *    (state `late-define-blocked`, named in `guard_late_define_blocked` in receipts).
+ *    `deferred` counts as unlocked, so no script body runs until all four lock.
  *  - Capture-phase listeners on window cancel pointer, mouse, touch and click events, and
- *    Enter or Space key events, aimed at a control whose label reads like a commit (submit,
- *    commit, finish, finalise, hand in, complete, checkpoint, final answer, end attempt) or
- *    whose handler names one. They stop handlers Lt bound before the guard ran. A button is
- *    blocked when a commit verb stands anywhere in its name. Any other element is blocked when
- *    its whole text is a commit command ("Submit my answers"), so an answer option, a question
- *    or a menu entry that only mentions a commit word keeps working.
+ *    Enter or Space key events, aimed at a control whose label reads like a commit or whose
+ *    handler names one. They stop handlers Lt bound before the guard ran. A button is blocked
+ *    when a commit verb stands anywhere in its name; a link or other control when it opens with
+ *    submit, commit or finalise; any element when its whole text is a commit command ("Finish
+ *    my test"). An option, question or menu entry that only mentions a commit word works.
  *  - window.confirm answers No (returns false) and counts a trip.
  *  - A Navigation API `navigate` listener cancels navigation to /run/complete, checkpoint
  *    routes, preview URLs, report pages, checkpoint pages, flow pages at or past
@@ -91,7 +85,6 @@
   const FILLER = words(FILL, 'gi');
   /* "Step 2: submit your report": a commit verb with nothing but filler before it. */
   const LEADING = new RegExp('^(?:[\\W\\d]|\\b(?:' + FILL + ')\\b)*\\b(' + STRONG + ')\\b', 'i');
-  /* "Page 3 complete" reports a state. A lone "Complete" is an answer option or a menu badge. */
   const STATE = new RegExp('^\\W*(?:' + OBJECTS + ')\\b[\\W\\d]*(?:completed?|finished)[\\W\\d]*$', 'i');
   const LONE = /^\W*(?:complete|finish)(?:e?d)?[\W\d]*$/i;
   /* A neutral control of its own: the text around it is not its label. */
@@ -107,7 +100,7 @@
     events: 'absent', confirm: 'absent',
     navigate: 'absent', uncancelable: 0, retries: 0, watching: false,
     root_at: null, started: false, startup_ms: STARTUP_MS, late_defined: 0, late_define_blocked: [],
-    ours: new WeakSet(), guarded: new WeakSet(), roots: new WeakSet(), originals: new WeakSet(),
+    ours: new WeakSet(), originals: new WeakSet(),
     placeholders: new WeakSet()
   };
   Object.defineProperty(G, '__ltGuard', {
@@ -189,43 +182,42 @@
   }
 
   /* ---- pointer, click and key events on commit controls ---- */
-  const attr = (el, n) => { try { return typeof el.getAttribute === 'function' ? el.getAttribute(n) : null; } catch (e) { return null; } };
+  const attr = (el, n) => typeof el.getAttribute === 'function' ? el.getAttribute(n) : null;
+  const str = (el, n) => String(attr(el, n) || '');
   const tagOf = el => String((el && el.tagName) || '').toUpperCase();
-  const roleOf = el => String(attr(el, 'role') || '').toLowerCase();
-  /* button: pressed to act. choice: an answer option. control: another widget. area: takes a
-   * press and can hold other controls. text: no sign of a handler, and a listener bound with
-   * addEventListener leaves none. */
+  const roleOf = el => str(el, 'role').toLowerCase();
+  /* choice: an answer option. control: a widget other than a button. area: takes a press and can
+   * hold controls. text: no sign of a handler; one bound with addEventListener leaves none. */
   function kindOf(el) {
     const tag = tagOf(el), role = roleOf(el);
     if ((tag === 'LABEL' && role !== 'button') || /^(radio|option)$/.test(role)) return 'choice';
     if (tag === 'BUTTON' || role === 'button' || (tag === 'INPUT' &&
         /^(submit|button|image|reset)$/i.test(String(attr(el, 'type') || el.type || '')))) return 'button';
     if (tag === 'A' || tag === 'SUMMARY' || /^(link|menuitem|tab|checkbox|switch)$/.test(role) ||
-        /(?:^|[\s_-])(?:btn|button)(?:\s|$)/i.test(String(attr(el, 'class') || ''))) return 'control';
+        /(?:^|[\s_-])(?:btn|button)(?:\s|$)/i.test(str(el, 'class'))) return 'control';
     if (tag.includes('-') || attr(el, 'tabindex') != null || attr(el, 'onclick') != null || typeof el.onclick === 'function' ||
-        /\b(click|event)['"]?\s*:/.test(String(attr(el, 'data-bind') || ''))) return 'area';
+        /\b(click|event)['"]?\s*:/.test(str(el, 'data-bind'))) return 'area';
     return 'text';
   }
-  /* Fullwidth letters, soft hyphens and zero-width characters read as plain letters, and
-   * submitAnswer and submit_answer as two words. A glyph without a letter or digit is no label. */
+  /* Fullwidth letters and zero-width characters read as plain text, submitAnswer as two words. */
   const plain = v => v.normalize('NFKC').replace(/[\u00ad\u200b-\u200f\u2060\ufeff]/g, '')
     .replace(/([a-z])(?=[A-Z\d])/g, '$1 ').replace(/[\s_]+/g, ' ').trim();
   function labelsOf(el, button, text) {
-    const ids = String(attr(el, 'aria-labelledby') || '').split(/\s+/).filter(Boolean);
+    const ids = str(el, 'aria-labelledby').split(/\s+/).filter(Boolean);
     const byId = ids.map(id => (G.document.getElementById(id) || {}).textContent || '').join(' ');
-    return [text, attr(el, 'aria-label'), byId, el.title, attr(el, 'title'), attr(el, 'alt'),
-      ...(button ? [el.value, attr(el, 'value')] : [])].filter(v => typeof v === 'string').map(plain).filter(v => /[\p{L}\d]/u.test(v));
+    return [text, attr(el, 'aria-label'), byId, attr(el, 'title'), attr(el, 'alt'),
+      button && el.value].filter(v => typeof v === 'string').map(plain).filter(v => /[\p{L}\d]/u.test(v));
   }
   /* The commit word of a label that holds nothing but commit words and filler, or null. */
   function command(s, forms) {
     const m = s.match(forms);
     return m && !/\p{L}/u.test(s.replace(forms, ' ').replace(FILLER, ' ')) ? m[0] : null;
   }
-  /* A control without any label: what the browser draws on it, then its own id, name or class. */
+  /* A control without a letter or digit to read: its type, then its own id, name or class. */
   function namelessWord(el) {
     if (tagOf(el) === 'INPUT' && /^(submit|image)$/i.test(String(attr(el, 'type') || el.type))) return 'submit';
     for (const n of ['id', 'name', 'class']) {
-      const v = plain(String(attr(el, n) || '').replace(/-/g, ' '));
+      const v = plain(str(el, n).replace(/-/g, ' '));
       const word = (v.match(NAMED) || [])[0] || command(v, VERB_ALL);
       if (word) return word;
     }
@@ -233,7 +225,7 @@
   }
   /* The commit verb a click handler is named after: `click: $root.submitAnswer`. */
   function handlerWord(el, bind) {
-    const code = [...bind.matchAll(/\bclick['"]?\s*:\s*([^,}]*)/g)].map(m => m[1]).concat(String(attr(el, 'onclick') || ''));
+    const code = [...bind.matchAll(/\bclick['"]?\s*:\s*([^,}]*)/g)].map(m => m[1]).concat(str(el, 'onclick'));
     for (const c of code) {
       for (const m of c.matchAll(/(?<![\w$])([\w$]+)\s*(?=\(|\.(?:bind|call|apply)\b|$)/g)) {
         const w = command(plain(m[1]), VERB_ALL);
@@ -243,16 +235,12 @@
     return null;
   }
   function isAnswer(el) {
-    if (attr(el, 'draggable') === 'true' || /\bui-draggable\b/.test(String(attr(el, 'class') || ''))) return true;
+    if (attr(el, 'draggable') === 'true' || /\bui-draggable\b/.test(str(el, 'class'))) return true;
     try { return has(A(G.ko.contextFor(el).$data), 'answer'); } catch (e) { return false; }
   }
-  const isEditable = el => {
-    const ce = attr(el, 'contenteditable');
-    return el.isContentEditable === true || (ce != null && ce !== 'false') ||
-      (/^(INPUT|TEXTAREA|SELECT|OPTION)$/.test(tagOf(el)) && kindOf(el) !== 'button');
-  };
-  /* True for a label that reports a state or names an option: "Page 3 complete", a lone
-   * "Complete" as an answer or as plain text, and a lone "Completed" as a menu entry. */
+  const isEditable = el => !/^(null|false)$/.test(String(attr(el, 'contenteditable'))) ||
+    (/^(INPUT|TEXTAREA|SELECT|OPTION)$/.test(tagOf(el)) && kindOf(el) !== 'button');
+  /* "Page 3 complete", a lone "Complete" as an answer or plain text, "Completed" in a menu. */
   function isState(el, kind, s, path) {
     if (STATE.test(s)) return true;
     if (!LONE.test(s)) return false;
@@ -260,8 +248,7 @@
     if (kind === 'text') return /complete/i.test(s) || path.some(n => kindOf(n) === 'choice');
     return kind === 'choice' || (/d[\W\d]*$/i.test(s) && (tagOf(el) === 'A' || /^(link|menuitem|tab)$/.test(roleOf(el))));
   }
-  /* The reason an event target is a commit control, or null. Every element from the target up
-   * is inspected, so a neutral nested control never hides a commit ancestor. */
+  /* The reason an event target is a commit control, or null. */
   function commitReason(target) {
     const path = [];
     /* A shadow root has no parent; its host continues the path. */
@@ -275,7 +262,7 @@
     let closed = false, neutral = false, long = false, check = false;
     for (let i = 0; i < path.length; i++) {
       const el = path[i], kind = kindOf(el), button = kind === 'button';
-      const bind = String(attr(el, 'data-bind') || '');
+      const bind = str(el, 'data-bind');
       for (const n of MUTATORS) if (bind.indexOf(n) >= 0) return 'binding:' + n;
       if (typeof el.onclick === 'function' && (st.originals.has(el.onclick) ||
           MUTATORS.includes(String(el.onclick.name || '').replace(/^(bound )+/, '')))) return 'onclick:mutator';
@@ -497,7 +484,6 @@
       for (const n of MUTATORS) st.mutators[n] = 'no-root';
       return false;
     }
-    st.roots.add(root);
     const early = !startupOver(root);
     for (const name of MUTATORS) {
       st.mutators[name] = early && STARTUP_MUTATORS.includes(name) ? 'deferred' : guardOne(root, name, early);

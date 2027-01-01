@@ -446,7 +446,7 @@ Only a document reload removes its wrappers; script completion never restores th
 | `$root.setCheckpointCommitState` | Same. |
 | `$root.removeCommittedCheckpoints` | Same, once Lt's start-up ends. |
 | `$root.removePagesAfterUncommittedCheckpoints` | Same, once Lt's start-up ends. |
-| Pointer, mouse, touch and click events, Enter and Space keys | Cancelled before any page handler when the control reads like a commit or its handler names one. On a button a commit verb anywhere in the name counts; on any other element the whole text must be a commit command, so options, questions and menu entries that only mention a commit word work. |
+| Pointer, mouse, touch and click events, Enter and Space keys | Cancelled before any page handler when the control reads like a commit or its handler names one. On a button a commit verb anywhere in the name counts; a link or other control must open with submit, commit or finalise, or read as a commit command as a whole, so options, questions and menu entries that only mention a commit word work. |
 | `window.confirm` | Answers No (`false`) and increments `guard_trips`. |
 
 A locked mutator ignores Lt's later assignments and counts them as `rebinds_blocked`.
