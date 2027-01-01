@@ -30,6 +30,7 @@ skill folder this file sits in (``<skill>/scripts/browser/<name>.js``, then
 CLI:
     python3 ltjs.py render <name|file> [--form expression|function] [--stub|--no-stub]
             [--arg k=v ...] [--arg-json k=<json> ...] [--args-file F.json] [--file PATH]
+            [--module module.json [--answers answers.json]]
             [--plan plan.json] [--net|--no-net] [--out-dir D] [--config F] [--data-dir D]
             [--with-guard] [--brief]
     python3 ltjs.py adapter <host>
@@ -814,6 +815,31 @@ def check_upload(path: str | os.PathLike, data_dir: str | os.PathLike, *,
     return EXIT_OK, res, data
 
 
+def upload_binding(panel: Any, module: str | os.PathLike, answers: str | os.PathLike | None, store) -> dict:
+    """upload.js arguments from the capture: the run, and the single-attempt flag when approvals.json
+    holds the user's approval of this item's current draft. Raises RenderRefused otherwise."""
+    from ltcore import approvals
+    try:
+        mod, ans = (json.loads(Path(p).read_text(encoding="utf-8")) if p else {} for p in (module, answers))
+        found = [i for p in mod["pages"] for i in p["items"] if str(i["panel_key"]) == str(panel)]
+        singles = {i["item_id"] for i in found if i.get("attempts") == "single"}
+        out = {"run_id": mod["run_id"]}
+        if not found:
+            raise approvals.ApprovalError(f"panel {panel!r} is not in {module}")
+        if singles:
+            drafts = [a for a in ans.get("items", []) if a["item_id"] in singles]
+            got = approvals.check(mod, {**ans, "items": drafts}, store.approvals_path(mod["module_id"]))
+            if any("draft_digest" not in got.get(i, {}) for i in singles):
+                raise approvals.ApprovalError(f"{', '.join(sorted(singles))}: single-attempt; ask the user, record "
+                                              "the reply with emit_fill.py approve, and pass --answers")
+            out["single_attempt_approved"] = True
+        return out
+    except approvals.ApprovalError as exc:
+        raise RenderRefused(EXIT_REFUSED, f"upload refused: {exc}") from None
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise RenderRefused(EXIT_USAGE, f"--module or --answers is unreadable: {exc!r}") from None
+
+
 # --------------------------------------------------------------------------- render
 
 def _js_string(obj: Any, *, sort_keys: bool = True) -> str:
@@ -1276,6 +1302,7 @@ def render(target: str, *, form: str | None = None, stub: bool | None = None,
            plan: Mapping[str, Any] | str | os.PathLike | None = None,
            cfg: "config_mod.Config | None" = None, out_dir: str | os.PathLike | None = None,
            file: str | os.PathLike | None = None, data_dir: str | os.PathLike | None = None,
+           module: str | os.PathLike | None = None, answers: str | os.PathLike | None = None,
            cwd: str | os.PathLike | None = None, compress: bool = True,
            cache: bool = False, chunk_bytes: int | None = None) -> dict:
     """Render ``target`` to ``<out_dir>/<name>-<sha8>.js`` and describe the file.
@@ -1311,6 +1338,9 @@ def render(target: str, *, form: str | None = None, stub: bool | None = None,
     for k in a:
         if not ARG_KEY_RE.match(str(k)):
             raise RenderRefused(EXIT_USAGE, f"argument name {k!r} must be letters, digits and _")
+    if "single_attempt_approved" in a:
+        raise RenderRefused(EXIT_USAGE, "single_attempt_approved comes only from a recorded approval: "
+                                        "pass --module and --answers")
     if file is not None:
         if data_dir is None:
             data_dir = _store(cfg).data_dir
@@ -1320,6 +1350,8 @@ def render(target: str, *, form: str | None = None, stub: bool | None = None,
         import base64
         a["file"] = {"name": Path(res["path"]).name, "type": res["type"], "bytes": res["bytes"],
                      "sha256": res["sha256"], "b64": base64.b64encode(data).decode("ascii")}
+    if module is not None:
+        a.update(upload_binding(a.get("panel"), module, answers, _store(cfg, data_dir=data_dir)))
     if isinstance(plan, (str, os.PathLike)):
         plan = load_plan(plan)
     origin = cfg.get("lt.origin", "") if cfg is not None else ""
@@ -1459,6 +1491,8 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--arg-json", action="append", metavar="K=JSON", help="JSON argument")
     r.add_argument("--args-file", help="JSON object of arguments")
     r.add_argument("--file", help="PNG or JPEG inside the data folder to embed (upload)")
+    r.add_argument("--module", help="module.json of the run (upload)")
+    r.add_argument("--answers", help="answers.json with the approval of a single-attempt item (upload)")
     r.add_argument("--plan", help="fill plan; bakes the navigation rules into the guard")
     r.add_argument("--net", dest="net", action="store_true", default=None, help="prepend lt_net.js")
     r.add_argument("--no-net", dest="net", action="store_false")
@@ -1500,7 +1534,8 @@ def main(argv: list[str] | None = None) -> int:
                         if a.file or a.data_dir else None)
             same = dict(form=a.form, stub=a.stub, plan=a.plan, cfg=cfg, out_dir=a.out_dir,
                         data_dir=data_dir, compress=a.compress, cache=a.cache, chunk_bytes=a.chunk_bytes)
-            info = render(a.target, args=_parse_args(a), net=a.net, file=a.file, **same)
+            info = render(a.target, args=_parse_args(a), net=a.net, file=a.file, module=a.module,
+                          answers=a.answers, **same)
             if a.with_guard:
                 info["guard_script"] = render("guard", **same)
         except RenderRefused as exc:

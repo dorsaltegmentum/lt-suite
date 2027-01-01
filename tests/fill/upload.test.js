@@ -43,7 +43,7 @@ function dom() {
   const d = { all, events, el, body, clicks: () => clicks };
   return d;
 }
-const panelVm = key => ({ attributes: { panelKey: key, pluginKey: 'image-annotation' } });
+const panelVm = (key, state, own) => ({ attributes: Object.assign({ panelKey: key, pluginKey: 'image-annotation', panelState: state }, own || {}) });
 
 function uploadEnv(build, o) {
   o = o || {};
@@ -157,6 +157,45 @@ test('upload: refuses to run off a run page', async () => {
   const d = uploadEnv(build, { path: '/i/inst0001/student/courses/1/runs/101/run/complete' });
   const r = await d.run({ panel: '15', file: fileArg() });
   assert.equal(r.fatal, 'not-a-run-page');
+});
+
+test('upload: read-only, locked and unapproved single-attempt panels refuse, with no event', async () => {
+  const obs = v => Object.assign(() => v, { __obs: true });
+  const one = (state, own) => d => {
+    d.body.appendChild(d.el('div', {}, panelVm('15', state, own))).appendChild(d.el('input', { type: 'file' }));
+  };
+  const single = one(obs({ attributes: { content: { singleAttempt: obs(true) } } }));
+  for (const [fatal, panel, args] of [
+    ['refused-single-attempt', single, {}],
+    ['refused-single-attempt', single, { single_attempt_approved: 'true' }],
+    ['read-only-refused', one({}, { isReadOnly: true }), {}],
+    ['read-only-refused', one({ content: { singleAttempt: true }, isReadOnly: obs(true) }, { isReadOnly: false }), { single_attempt_approved: true }],
+    ['locked-refused', one({ input: { attributes: { locked: obs(true) } } }), {}]]) {
+    const d = uploadEnv(panel);
+    const r = await d.run(Object.assign({ panel: '15', file: fileArg() }, args));
+    assert.deepEqual([r.ok, r.fatal, r.set, d.events.length, d.ctx.__ltPendingUploads], [false, fatal, false, 0, undefined]);
+  }
+  const d = uploadEnv(single);
+  assert.equal((await d.run({ panel: '15', file: fileArg(), single_attempt_approved: true })).ok, true);
+});
+
+test('upload: a render bound to one run refuses another run', async () => {
+  const d = uploadEnv(build);
+  const r = await d.run({ panel: '15', file: fileArg(), run_id: 102 });
+  assert.deepEqual([r.fatal, d.events.length], ['wrong-run', 0]);
+  assert.equal((await d.run({ panel: '15', file: fileArg(), run_id: 101 })).ok, true);
+});
+
+test('upload: the Background route holds panels too', async () => {
+  const d = uploadEnv(build, { path: '/i/inst0001/student/courses/1/runs/101/run/background' });
+  assert.equal((await d.run({ panel: '15', file: fileArg() })).ok, true);
+});
+
+test('upload: with no dialog the next step is the fresh-load verify, never null', async () => {
+  const d = uploadEnv(build);
+  const r = await d.run({ panel: '15', file: fileArg() });
+  assert.equal(r.dialog_open, false);
+  assert.match(r.next, /fresh load/);
 });
 
 test('upload: reports Lt\'s replace dialog for confirm_dialog.js', async () => {

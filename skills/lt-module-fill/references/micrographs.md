@@ -43,13 +43,17 @@ Keep that approval separate from the later mechanical confirmation.
 Render the upload script:
 
 ```bash
-python3 "$SKILL_DIR/scripts/_shared/ltcore/ltjs.py" render upload --arg panel=<key> --file <png>
+python3 "$SKILL_DIR/scripts/_shared/ltcore/ltjs.py" render upload --arg panel=<key> --file <png> --module <module.json> --answers <answers.json>
 ```
+
+A single-attempt item also needs its recorded approval (`emit_fill.py approve`).
+The script refuses a read-only or locked panel, and a single-attempt one without that approval.
 
 Run the generated file through your browser tool's evaluate-file action.
 
 `$SKILL_DIR/scripts/browser/upload.js` sets the panel's own file input from embedded bytes.
 It clears `input.value` first and dispatches `change`. It never clicks.
+With no dialog the upload may still be running: keep that tab on the page and verify in a new tab.
 
 ## Accept one replacement dialog per upload
 

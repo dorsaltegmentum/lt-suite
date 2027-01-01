@@ -526,7 +526,7 @@ The `check-upload` command validates image bytes before the `upload` script reac
 
 ```text
 python3 "$SKILL_DIR/scripts/_shared/ltcore/ltjs.py" check-upload "<data>/figure.png"
-python3 "$SKILL_DIR/scripts/_shared/ltcore/ltjs.py" render upload --form function --arg panel=<key> --file "<data>/figure.png"
+python3 "$SKILL_DIR/scripts/_shared/ltcore/ltjs.py" render upload --form function --arg panel=<key> --file "<data>/figure.png" --module <module.json> --answers <answers.json>
 ```
 
 Use the adapter's render form and the [inline protocol](#inline-protocol) for inline tools.

@@ -709,6 +709,52 @@ def test_render_upload_embeds_checked_bytes(run_py, tmp_path, data_dir):
     assert r.returncode == 1 and "upload refused" in r.stderr
 
 
+def test_render_upload_takes_the_single_attempt_flag_only_from_a_recorded_approval(run_py, tmp_path, data_dir):
+    from ltcore import approvals
+    from ltcore.digest import question_digest
+    f = data_dir / "runs" / "m1" / "label.png"
+    f.write_bytes(PNG)
+    items = [{"item_id": "p1-7", "panel_key": "p7", "type": "upload-and-annotate", "attempts": "single"},
+             {"item_id": "p1-8", "panel_key": "p8", "type": "upload-and-annotate", "attempts": "multi"}]
+    mod = {"module_id": "m1", "run_id": 101, "pages": [{"page_index": 1, "items": items}]}
+    draft = {"item_id": "p1-7", "status": "drafted", "asset_refs": ["label.png"]}
+    (tmp_path / "module.json").write_text(json.dumps(mod), encoding="utf-8")
+
+    def answers(**extra):
+        doc = {"module_id": "m1", "items": [{**draft, **extra}]}
+        (tmp_path / "answers.json").write_text(json.dumps(doc), encoding="utf-8")
+
+    def up(panel, *args):
+        r = cli(run_py, "render", str(REPO / "skills/lt-module-fill/scripts/browser/upload.js"), "--no-stub",
+                "--arg", f"panel={panel}", "--file", str(f), "--data-dir", str(data_dir),
+                "--out-dir", str(tmp_path / "o"), *args, cwd=tmp_path)
+        text = Path(json.loads(r.stdout)["path"]).read_text(encoding="utf-8") if r.returncode == 0 else ""
+        return r.returncode, '"single_attempt_approved":true' in text.replace(" ", "").replace("\\", ""), r.stderr
+
+    bound = ("--module", "module.json", "--answers", "answers.json")
+    answers()
+    (tmp_path / "args.json").write_text('{"single_attempt_approved": true}', encoding="utf-8")
+    for given in (("--arg", "single_attempt_approved=true"), ("--arg-json", "single_attempt_approved=true"),
+                  ("--args-file", "args.json")):
+        rc, _, err = up("p7", *given)
+        assert rc == 2 and "approval" in err, given
+    assert up("p8", *bound)[:2] == (0, False)
+    assert up("p9", *bound)[0] == 1, "a panel outside the capture"
+    assert up("p7", *bound)[0] == 1, "no approval on the draft"
+
+    store = data_dir / "runs" / "m1" / "approvals.json"
+    say = {"question_digest": question_digest(mod), "recorded_at": "2000-01-01T00:00:00Z"}
+    unbound = approvals.append(store, "m1", "p1-7", "Yes, upload it.", **say)
+    answers(single_attempt_approval={"approved_by": "user", "approval_id": unbound["approval_id"]})
+    assert up("p7", *bound)[0] == 1, "an approval that names no draft"
+    rec = approvals.append(store, "m1", "p1-7", "Yes.", draft_digest=approvals.draft_digest(draft), **say)
+    ok = {"approved_by": "user", "approval_id": rec["approval_id"]}
+    answers(single_attempt_approval=ok)
+    assert up("p7", *bound)[:2] == (0, True)
+    answers(single_attempt_approval=ok, asset_refs=["other.png"])
+    assert up("p7", *bound)[0] == 1, "the draft changed after the approval"
+
+
 def test_module_declares_its_shared_files():
     assert set(ltjs.NEEDS) == {"browser/lt_guard.js", "browser/lt_net.js", "browser/guard.js",
                                "browser/cache_status.js"}
