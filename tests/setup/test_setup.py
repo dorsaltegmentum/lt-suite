@@ -919,3 +919,25 @@ def test_network_targets_follow_the_https_proxy(setup, environ, target):
 def test_import_name_tables_are_equal(setup):
     import ltcore
     assert setup.DIST_TO_IMPORT == ltcore.DIST_TO_IMPORT
+
+
+BOM = b"\xef\xbb\xbf"
+
+
+@pytest.mark.parametrize("old_python", [False, True])
+def test_a_config_with_a_bom_names_the_same_data_folder(setup, tmp_path, monkeypatch, old_python):
+    # Windows Notepad adds a BOM. bootstrap once built its environment in the default folder.
+    monkeypatch.delenv("LT_SUITE_DATA")
+    if old_python:
+        monkeypatch.setitem(sys.modules, "tomllib", None)
+    cfg = tmp_path / "bom.toml"
+    cfg.write_bytes(BOM + b'[paths]\ndata_dir = "mine"\n')
+    assert setup.resolve_data_dir(None, str(cfg)) == (tmp_path / "mine", "config paths.data_dir")
+
+
+def test_write_and_ping_read_files_with_a_bom(setup, tmp_path, capsys):
+    answers, reply, cfg = (tmp_path / n for n in ("a.json", "reply.json", "c.toml"))
+    answers.write_bytes(BOM + b'{"lt": {"origin": "https://example.invalid"}}')
+    assert setup.main(["write", "--answers", str(answers), "--config", str(cfg)]) == 0
+    reply.write_bytes(BOM + b'{"ok": true, "lt_client": true, "origin": "https://example.invalid"}')
+    assert setup.main(["ping", "verify", "--config", str(cfg), "--reply-file", str(reply)]) == 0

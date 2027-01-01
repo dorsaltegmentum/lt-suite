@@ -217,7 +217,7 @@ def read_toml_value(path, table, key):
     """Read one string value from a TOML file. Uses tomllib on 3.11+, a line scan on
     older Pythons (enough for ``[paths] data_dir = "..."``). Returns None when absent."""
     try:
-        text = Path(path).read_text(encoding="utf-8")
+        text = Path(path).read_text(encoding="utf-8-sig")
     except (OSError, UnicodeDecodeError):
         return None
     try:
@@ -751,7 +751,7 @@ def read_answers(src):
         text = sys.stdin.read()
     else:
         try:
-            text = Path(src).read_text(encoding="utf-8")
+            text = Path(src).read_text(encoding="utf-8-sig")
         except OSError as exc:
             raise ValueError("%s: cannot read: %s" % (src, exc.strerror or exc))
     try:
@@ -952,7 +952,7 @@ def cmd_ping(a):
         say(json.dumps(info))
         return 0
     try:
-        reply = json.loads(Path(a.reply_file).read_text(encoding="utf-8") if a.reply_file else a.reply)
+        reply = json.loads(Path(a.reply_file).read_text(encoding="utf-8-sig") if a.reply_file else a.reply)
     except (ValueError, OSError, TypeError):
         err("error: the reply is not JSON. Paste the JSON the browser tool returned, unchanged.")
         return 1
