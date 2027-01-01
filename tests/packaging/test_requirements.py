@@ -17,7 +17,11 @@ def test_standalone_requirements_are_pinned_with_hashes():
         text = path.read_text(encoding="utf-8")
         entries = re.split(r'\n(?=[A-Za-z0-9])', text)
         requirements = [e for e in entries if re.match(r'^[A-Za-z0-9]', e)]
-        assert requirements or '# No required packages.' in text, path
+        if not requirements:
+            # sync_shared.py writes this line when a skill has no required package.
+            lines = text.splitlines()
+            assert '# No required packages.' in lines, path
+            assert all(line.startswith('#') for line in lines if line.strip()), path
         for entry in requirements:
             assert re.match(r'^[A-Za-z0-9_.-]+==[^\s;\\]+', entry), path
             assert re.search(r'--hash=sha256:[0-9a-f]{64}', entry), path
