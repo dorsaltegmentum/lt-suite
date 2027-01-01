@@ -152,6 +152,14 @@ def test_matches_jsonschema(doc, ok):
     assert (not errors) == ok, errors
 
 
+@pytest.mark.parametrize("schema", [{"const": 1}, {"enum": [1]}])
+def test_true_is_not_the_number_1(schema):
+    for value, count in ((True, 1), (1, 0), (1.0, 0)):
+        errors = []
+        config._validate(value, schema, "schema_version", errors)
+        assert len(errors) == count, value
+
+
 @pytest.mark.parametrize("name", sorted(p.relative_to(REPO) for p in [REPO / "examples/configs/minimal.toml",
                                                                      *(REPO / "examples").glob("*/config.toml")]))
 def test_examples_pass_jsonschema(name):

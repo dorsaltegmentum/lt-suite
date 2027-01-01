@@ -265,6 +265,11 @@ def _type_ok(v: Any, t: str) -> bool:
     return isinstance(v, _TYPES[t])
 
 
+def _same(v: Any, want: Any) -> bool:
+    """JSON equality for the scalars in enum and const: true is not 1."""
+    return isinstance(v, bool) == isinstance(want, bool) and v == want
+
+
 def _tname(v: Any) -> str:
     if isinstance(v, bool):
         return "boolean"
@@ -298,9 +303,9 @@ def _validate(v: Any, sch: dict, where: str, errors: list[str]) -> None:
         want = {"object": "table", "array": "array"}.get(t, t) if isinstance(t, str) else str(t)
         errors.append(f"{where}: expected {want}, got {_tname(v)} {shown}"[:300])
         return
-    if "enum" in sch and v not in sch["enum"]:
+    if "enum" in sch and not any(_same(v, x) for x in sch["enum"]):
         errors.append(f"{where}: {shown} is not one of {', '.join(map(repr, sch['enum']))}")
-    if "const" in sch and v != sch["const"]:
+    if "const" in sch and not _same(v, sch["const"]):
         errors.append(f"{where}: must be {sch['const']!r}")
     if isinstance(v, str):
         if len(v) < sch.get("minLength", 0):
