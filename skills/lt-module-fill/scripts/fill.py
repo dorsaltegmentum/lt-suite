@@ -85,7 +85,6 @@ class Run:
         self.stamp = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%S.%fZ")
         self.trace, self.calls, self.signals = [], itertools.count(1), Counter()
         self.status: dict[str, tuple[str, str]] = {}   # item -> (confirmed | unconfirmed | skipped | stopped, why)
-        self.build()
 
     def quiet(self, command, **fields) -> int:
         """Run one emit_fill command in process; what it prints goes to the log."""
@@ -511,11 +510,38 @@ def plan_main(argv) -> int:
     return code
 
 
+def lock(folder: Path):
+    """An open file that holds this run until it closes or the process ends; None when another
+    fill.py holds it. Two commands in one tab would leave pages under each other's scripts."""
+    held = open(folder / "fill.lock", "ab")
+    try:
+        if sys.platform == "win32":
+            import msvcrt
+            msvcrt.locking(held.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except (BlockingIOError, PermissionError):
+        held.close()
+        return None
+    return held
+
+
 def go(args) -> int:
     cfg = config.load(args.config)
-    classify(args, cfg)
     run = Run(args, cfg)
-    record_mode(run, args.approval_mode)
+    held = lock(run.dir)
+    if held is None:
+        print("STOPPED: another fill.py is at work on this run\nnext: wait until it ends, then run the same command")
+        return 2
+    with held:
+        classify(args, cfg)
+        run.build()
+        record_mode(run, args.approval_mode)
+        return drive(run)
+
+
+def drive(run: Run) -> int:
     if not run.todo:
         return run.finish()
     try:

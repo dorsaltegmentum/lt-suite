@@ -600,3 +600,17 @@ def test_repin_compares_only_the_jobs_a_fill_confirmed(rig):
     edit_draft(rig, "p2-20")
     r = rig.kit.emit("repin", "--module", "module.json", "--answers", "answers.json")
     assert r.returncode == 3 and "p2-20" in r.stderr and "p3-30" not in r.stderr
+
+
+def test_a_second_command_on_the_same_run_is_turned_away(rig):
+    rig.setup(text_pages(2))
+    fill, second = rig.tab.fill, []
+
+    def meanwhile(cfg, jobs, head):
+        if not second:
+            second.append(rig.kit.run("fill.py", "--module", "module.json", "--answers", "answers.json"))
+        return fill(cfg, jobs, head)
+    rig.tab.fill = meanwhile
+    assert rig.run()[0] == 0
+    assert second[0].returncode == 2, second[0].stdout + second[0].stderr
+    assert "another fill.py" in second[0].stdout
