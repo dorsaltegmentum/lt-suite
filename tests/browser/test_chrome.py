@@ -167,6 +167,18 @@ def test_an_unreadable_frame_closes_the_connection(fake, bad):
         refused("closed", c.tabs)
 
 
+def test_an_error_line_carries_no_terminal_codes():
+    """Error text can quote the page, and the agent's terminal prints it."""
+    assert str(BrowserError("script-error", "a\x1b[2Jb\nc\u202ed")) == "a [2Jb c d"
+
+
+def test_the_browser_leaves_before_the_request(make_cfg, monkeypatch):
+    near, far = socket.socketpair()
+    far.close()
+    monkeypatch.setattr(chrome, "_endpoint", lambda cfg: (lambda timeout: near, "127.0.0.1:1", "/devtools/browser/x"))
+    refused("closed", chrome.connect, make_cfg(browser={}))
+
+
 def test_the_user_says_no(fake):
     cfg = fake(lambda peer: peer.conn.sendall(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n"))
     assert "403" in refused("not-allowed", chrome.connect, cfg)

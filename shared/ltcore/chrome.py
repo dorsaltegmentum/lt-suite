@@ -53,7 +53,8 @@ class BrowserError(Exception):
     save-pending, navigation, script-error, refused-method."""
 
     def __init__(self, code: str, message: str):
-        super().__init__(" ".join(message.split())[:600])
+        # The text can quote the page, so control characters never reach the terminal.
+        super().__init__(" ".join("".join(c if c.isprintable() else " " for c in message).split())[:600])
         self.code = code
 
 
@@ -334,6 +335,9 @@ def connect(cfg, timeout: float = 90) -> "Chrome":
                                          f"start it and turn on remote debugging at {REMOTE}") from None
     try:
         return Chrome(_WebSocket(sock, host, path, timeout))
+    except OSError:
+        sock.close()
+        raise _closed() from None
     except BaseException:
         sock.close()
         raise
@@ -462,7 +466,7 @@ class Chrome:
                 self._ask("Page.setLifecycleEventsEnabled", {"enabled": True}, session, 10)
                 self._ask("Emulation.setFocusEmulationEnabled", {"enabled": True}, session, 10)
             except BrowserError as exc:
-                del self._sessions[tab_id]
+                self._sessions.pop(tab_id, None)
                 if exc.code != "timeout":
                     raise
                 raise BrowserError("dialog", "the tab does not answer; close any dialog that is open in it") from None
