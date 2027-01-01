@@ -5,7 +5,7 @@
 const FS = 14, LH = 18, TAG = 13, PAD = 9, BAND = 38, MARGIN = 12, ROW = 24, GAP = 7
 const PAGES = { portrait: [538.6, 785.2], landscape: [785.2, 538.6] }   // A4 inside 10 mm margins, in pt
 const MAX_SCALE = 0.86                                                  // body text stops growing at 12 pt
-const KEY_ARROWS = { stim: "Causes or leads to", req: "Is needed for", inh: "Blocks or reduces", excl: "Argues against" }
+const KEY_ARROWS = { stim: "Causes or supports", req: "Is needed for", inh: "Blocks or reduces", excl: "Argues against" }
 const KEY_DRUGS = { inh: "Treatment blocks or reduces this", stim: "Treatment restores or raises this", out: "Leads to this treatment" }
 const pen = document.createElement("canvas").getContext("2d")
 const esc = s => s.replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c])
@@ -36,6 +36,7 @@ function setApart() {
   D.side.flatMap(s => s.boxes).forEach((b, i) => { b.letter = String.fromCharCode(65 + i) })
   D.lines = D.arrows.filter(e => !drugs.has(e.a) && !drugs.has(e.b))
   for (const e of D.arrows) {
+    if (e.kind === "excl") role.get(e.b).against = true
     const [drug, step] = (drugs.has(e.a) ? [e.a, e.b] : [e.b, e.a]).map(id => role.get(id))
     if (drugs.has(drug.id)) (step.acts ||= []).push({ letter: drug.letter, kind: e.kind, out: drug.id === e.b, label: e.label, w: 47 + (e.label ? width(e.label, TAG) + 6 : 0) })
   }
@@ -207,7 +208,7 @@ const text = (s, x, y, o = {}) => `<text x="${num(x)}" y="${num(y)}" font-size="
   esc(s).replace(/[↑↓]/g, c => `<tspan fill="${D.lab[c]}" stroke="${D.lab[c]}">${c}</tspan>`)}</text>`
 const icon = (role, x, y, size) => `<path d="${D.icons[role]}" fill="${T.roles[role][2]}" transform="translate(${num(x)} ${num(y)}) scale(${size / 24})"/>`
 const frame = (r, role, bold, w = 7) => { const [fill, stroke] = T.roles[role]
-  return `<rect x="${num(r.x)}" y="${num(r.y)}" width="${num(r.w)}" height="${num(r.h)}" rx="${w}" fill="${fill}" stroke="${stroke}" stroke-width="${bold ? 2.6 : 1.5}"${role === "anat" ? ' stroke-dasharray="6 3.5"' : ""}/>` }
+  return `<rect x="${num(r.x)}" y="${num(r.y)}" width="${num(r.w)}" height="${num(r.h)}" rx="${w}" fill="${fill}" stroke="${stroke}" stroke-width="${bold ? 2.6 : 1.5}"${role === "anat" || r.against ? ' stroke-dasharray="6 3.5"' : ""}/>` }
 const panel = (r, fill, stroke) => `<rect x="${num(r.x)}" y="${num(r.y)}" width="${num(r.w)}" height="${num(r.h)}" rx="10" fill="${fill}" stroke="${stroke}"/>`
 function arrow(pts, kind) {
   const [colour, dash, head] = T.edges[kind], p = pts.map(q => ({ ...q })), end = p.at(-1), from = p.at(-2)

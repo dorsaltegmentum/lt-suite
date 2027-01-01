@@ -141,6 +141,7 @@ def test_the_worked_example_is_drawn_on_one_page(run, tmp_path):
         assert word in words, word
     assert svg.count('class="box"') == 11 and svg.count('class="arrow ') == 9
     assert svg.count('class="act inh"') == 3, "the two drugs on the step they act on, and the key"
+    assert svg.count('stroke-dasharray="6 3.5"') == 3, "the normal function, its key entry and the rejected diagnosis"
     assert re.findall(rb"/Count (\d+)", (tmp_path / "case.pdf").read_bytes()) == [b"1"]
     assert (tmp_path / "case.png").read_bytes()[:4] == b"\x89PNG"
     assert run(TOY.read_text(encoding="utf-8"))[0] == 0, "a second run replaces its own files"
