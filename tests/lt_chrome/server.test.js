@@ -55,7 +55,11 @@ async function chromium(t) {
   // Hooks run in the order they are added, so one hook stops Chromium before it removes the profile.
   t.after(async () => {
     await new Promise((resolve) => { child.on('exit', resolve); child.kill('SIGKILL'); });
-    fs.rmSync(profile, {recursive: true, force: true, maxRetries: 10});
+    // Helper processes may write one more file after the kill; maxRetries does not list the folder again.
+    for (let i = 0; ; i++) {
+      try { fs.rmSync(profile, {recursive: true, force: true}); break; } catch (e) { if (i === 50) throw e; }
+      await new Promise((r) => setTimeout(r, 100));
+    }
   });
   const file = path.join(profile, 'DevToolsActivePort');
   for (let i = 0; i < 300; i++) {
