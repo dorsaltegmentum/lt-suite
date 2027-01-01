@@ -55,11 +55,15 @@ def put(path: Path, doc) -> Path:
     return path
 
 
-def load_stamp():
-    spec = importlib.util.spec_from_file_location("stamp_capture_under_test", STAMP)
+def load_script(path: Path):
+    spec = importlib.util.spec_from_file_location(f"{path.stem}_under_test", path)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
+
+
+def load_stamp():
+    return load_script(STAMP)
 
 
 def test_a_valid_incoming_module_moves_to_captures(tmp_path):
@@ -477,3 +481,22 @@ def test_a_copy_that_fails_part_way_leaves_no_file(tmp_path, monkeypatch):
     with pytest.raises(OSError, match='disk full'):
         stamp.publish(src, tmp_path / 'b.png', move=True)
     assert src.is_file() and not (tmp_path / 'b.png').exists()
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX file modes")
+@pytest.mark.parametrize("script", ["sink", "stamp"])
+def test_files_are_private_without_hard_links(tmp_path, monkeypatch, script):
+    def no_link(*a):
+        raise PermissionError("no hard links")
+    monkeypatch.setattr(os, "link", no_link)
+    out = tmp_path / "reference.json"
+    old = os.umask(0o022)
+    try:
+        if script == "sink":
+            load_script(SCRIPTS / "sink.py").publish_bytes(out, b"{}")
+        else:
+            load_stamp().publish_bytes(b"{}", out)
+    finally:
+        os.umask(old)
+    assert out.read_bytes() == b"{}"
+    assert out.stat().st_mode & 0o777 == 0o600

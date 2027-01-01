@@ -221,7 +221,7 @@ def publish_bytes(data: bytes, dst: Path) -> None:
         except FileExistsError:
             raise
         except OSError:
-            fh = open(dst, "xb")
+            fh = open(dst, "xb", opener=lambda p, flags: os.open(p, flags, 0o600))
             try:
                 with fh:
                     fh.write(data)

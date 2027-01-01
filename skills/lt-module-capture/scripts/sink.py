@@ -177,7 +177,7 @@ def publish_bytes(path: Path, data: bytes) -> None:
         except FileExistsError:
             raise
         except OSError:                  # no hard links on this file system
-            fh = open(path, "xb")
+            fh = open(path, "xb", opener=lambda p, flags: os.open(p, flags, 0o600))
             try:
                 with fh:
                     fh.write(data)
