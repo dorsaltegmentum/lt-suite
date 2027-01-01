@@ -58,12 +58,46 @@ def test_an_approval_without_a_draft_note_is_refused(kit):
     assert rc == 3 and "ask for approval again" in out, out
 
 
+@pytest.mark.parametrize("attempts", [None, "unknown"])
+def test_an_unknown_attempt_flag_is_held_like_a_single_attempt(kit, attempts):
+    mod, draft = _module(attempts), fk.drafted("p4-10")
+    from ltcore import boundaries
+    assert [d["class"] for d in boundaries.boundary_map(mod)["doors"]] == ["single-attempt-item"]
+    rc, pay, out = kit.payload(mod, fk.answers([draft]))
+    assert (rc, fk.jobs(pay)) == (2, []), out
+    assert fk.reasons(pay, "refused") == [("p4-10", "refused-single-attempt")]
+    assert pay["pages"] == {} or pay["pages"]["4"]["single_attempt_keys"] == ["10"]
+    plan = kit.run("plan_fill.py", "module.json", "--answers", "answers.json")
+    assert "! p4-10" in plan.stdout and "single-attempt:" in plan.stdout, plan.stdout + plan.stderr
+
+
 def test_approve_needs_a_draft(kit):
     kit.write("module.json", _module())
     kit.write("answers.json", fk.answers([]))
     r = kit.emit("approve", "--module", "module.json", "--answers", "answers.json",
                  "--item", "p4-10", "--quote", "Yes.")
     assert r.returncode == 3 and "no draft" in r.stderr, r.stderr
+
+
+def test_approve_refuses_a_draft_of_other_questions(kit):
+    kit.write("module.json", _module())
+    ans = fk.answers([fk.drafted("p4-10")])
+    ans["source_module"]["question_digest"] = "a" * 64
+    kit.write("answers.json", ans)
+    args = ("approve", "--module", "module.json", "--answers", "answers.json", "--item", "p4-10", "--quote", "Yes.")
+    r = kit.emit(*args)
+    assert r.returncode == 3 and "a question changed since the draft" in r.stderr, r.stderr
+    kit.write("answers.json", fk.answers([fk.drafted("p4-10")], module_id="c1-r102"))
+    assert kit.emit(*args).returncode == 3
+    assert not (kit.run_dir() / "approvals.json").exists()
+
+
+def test_approve_takes_its_time_from_the_clock(kit):
+    kit.write("module.json", _module())
+    kit.write("answers.json", fk.answers([fk.drafted("p4-10")]))
+    r = kit.emit("approve", "--module", "module.json", "--answers", "answers.json", "--item", "p4-10",
+                 "--quote", "Yes.", "--recorded-at", "2000-01-01T00:00:00Z")
+    assert r.returncode == 2 and "--recorded-at" in r.stderr, r.stderr
 
 
 def test_payload_refuses_a_quarantined_source(kit):

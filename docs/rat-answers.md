@@ -123,7 +123,8 @@ The payload holds selections and option text locally. Rendered inline browser
 calls expose them to the calling agent. lt-chrome's `sourcePath` avoids reading
 script text into that context. Receipt hashes also permit guessing small selections.
 Finish ordinary filling, checks and reconciliation first. Fill RAT pages last,
-one page per call, with occupancy and single-attempt approvals preserved.
+one page per call, with occupancy preserved. A single-attempt question is never filled
+from a sheet: an approval covers a draft, and a sheet is no draft the user approved.
 Do no further drafting in that session. Rebuild the final report after verification;
 reconcile rebinding belongs to the Check Answer feature.
 

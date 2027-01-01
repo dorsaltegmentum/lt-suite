@@ -1395,6 +1395,10 @@ def export_run(args, cfg, st, validate_mod, scratch, outputs, want_pdf) -> int:
         return 1
 
     answers = fill = None
+    # The validator may read a scratch copy, so the run's approvals file is named here.
+    approvals_path = Path(st.approvals_path(module_id))
+    kwargs = {"model_answer_read": cfg.get("model_answer.read"), "config_path": args.config,
+              "approvals": str(approvals_path) if approvals_path.is_file() else None}
     if args.answers:
         answers, _, rc = validated_input(
             args.answers,
@@ -1402,16 +1406,11 @@ def export_run(args, cfg, st, validate_mod, scratch, outputs, want_pdf) -> int:
             validate_mod,
             scratch,
             module=validated_module,
-            model_answer_read=cfg.get("model_answer.read"),
-            config_path=args.config,
+            **kwargs,
         )
         if rc:
             return rc
     if args.fill_report:
-        approvals_path = Path(st.approvals_path(module_id))
-        kwargs = {"model_answer_read": cfg.get("model_answer.read"), "config_path": args.config}
-        if approvals_path.is_file():
-            kwargs["approvals"] = str(approvals_path)
         fill, _, rc = validated_input(
             args.fill_report,
             "fill-report",

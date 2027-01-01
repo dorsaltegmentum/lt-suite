@@ -1011,7 +1011,7 @@ test('emit_fill.py end to end: the scripts it writes run, both builds', async t 
   ans.source_module = {path: 'module.json', sha256: require('node:crypto').createHash('sha256').update(fs.readFileSync(path.join(tmp, 'module.json'))).digest('hex')};
   const writeAnswers = () => fs.writeFileSync(path.join(tmp, 'answers.json'), JSON.stringify(ans));
   writeAnswers();
-  let r = py(['approve', '--module', 'module.json', '--answers', 'answers.json', '--item', 'p5-20', '--quote', 'Yes, write p5-20 as drafted.', '--approvals', 'approvals.json', '--recorded-at', '2000-01-01T00:00:00Z']);
+  let r = py(['approve', '--module', 'module.json', '--answers', 'answers.json', '--item', 'p5-20', '--quote', 'Yes, write p5-20 as drafted.', '--approvals', 'approvals.json']);
   await check(t, 'approve: exit 0 and an approval id', [r.status, /^A-[0-9a-f]{8}$/.test(r.stdout.trim())], [0, true]);
   const aid = r.stdout.trim();
   ans.items.find(a => a.item_id === 'p5-20').single_attempt_approval = { approved_by: 'user', approval_id: aid };

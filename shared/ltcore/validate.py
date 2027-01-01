@@ -17,8 +17,9 @@ The schema is inferred from the file name when not given:
     run*.json | approvals*.json
 
 --module        cross-checks a fill report or an answers file against its capture.
---approvals     checks approval ids (single-attempt approvals and waivers) against the
-                run's approvals file; without it only their format is checked.
+--approvals     the run's approvals file, which every approval id (single-attempt
+                approvals and waivers) must be in (default: approvals.json beside the
+                document). An approval id with no file to check it against fails.
 --config        config file for model_answer.read (default: the normal config lookup).
 --model-answer-read  overrides model_answer.read for this check.
 
@@ -788,30 +789,23 @@ def rails_answers(doc, ctx: _Ctx):
                             f"one silently overwrites the other and the loss is invisible")
             seen_cells[rc] = c
     # Single-attempt approvals against the run's approvals file.
-    if ctx.approvals is not None:
-        for a in doc.get("items", []):
-            ap = a.get("single_attempt_approval")
-            if not ap:
-                continue
-            aid = ap.get("approval_id")
-            if ctx.approvals.get("module_id") != doc.get("module_id"):
-                errs.append(f"{a['item_id']}: the approvals file is for module "
-                            f"{ctx.approvals.get('module_id')!r}, the draft is for "
-                            f"{doc.get('module_id')!r}")
-                continue
-            rec = approvals_mod.find(ctx.approvals, aid)
-            if rec is None:
-                errs.append(f"{a['item_id']}: approval_id {aid} is not in the approvals file")
-            elif rec.get("kind") != "single-attempt":
-                errs.append(f"{a['item_id']}: approval {aid} is a {rec.get('kind')} approval, not "
-                            f"a single-attempt approval")
-            elif rec.get("item_id") != a["item_id"]:
-                errs.append(f"{a['item_id']}: approval {aid} approves item "
-                            f"{rec.get('item_id')!r}, not {a['item_id']!r}")
-            elif rec.get("question_digest") != (question_digest(ctx.module)
-                                                if ctx.module is not None else bound_q):
-                errs.append(f"{a['item_id']}: approval {aid} question_digest differs from "
-                            "the capture; request a new approval")
+    for a in doc.get("items", []):
+        ap = a.get("single_attempt_approval")
+        if not ap:
+            continue
+        iid, aid = a["item_id"], ap.get("approval_id")
+        if ctx.approvals is None:
+            errs.append(f"{iid}: approval_id {aid} {approvals_mod.NO_FILE}")
+        elif ctx.approvals.get("module_id") != doc.get("module_id"):
+            errs.append(f"{iid}: the approvals file is for module "
+                        f"{ctx.approvals.get('module_id')!r}, the draft is for "
+                        f"{doc.get('module_id')!r}")
+        else:
+            why = approvals_mod.binding_error(
+                ctx.approvals, aid, iid,
+                question_digest(ctx.module) if ctx.module is not None else bound_q, a)
+            if why:
+                errs.append(why)
     return errs
 
 
@@ -981,9 +975,6 @@ def _apply_waivers(doc, held, module_checked, ctx: _Ctx):
         ctx.notes.append(f"waived {rail}" + (f" for {iid}" if iid else "")
                          + f" by user_decisions[{k}]: {d.get('who')}, {d.get('when')}, "
                            f"{d.get('approval_id')}. {d.get('why')}{quote}")
-    if decisions and ctx.approvals is None:
-        ctx.notes.append("no --approvals given; user_decisions approval_id values were checked "
-                         "for format only")
     for k, d in enumerate(decisions):
         rail, tag = d.get("rail"), f"user_decisions[{k}] ({d.get('rail')})"
         for p in approvals_mod.check_waiver(ctx.approvals, doc.get("module_id"),
@@ -1044,14 +1035,19 @@ def rails_fill(doc, ctx: _Ctx):
     source = doc.get("source_answers") or {}
     rel, want = source.get("path"), source.get("sha256")
     answers_path = _resolve_source(rel, ctx.base_dir) if rel else None
+    drafts = {}
     if answers_path is None:
         errs.append(f"source_answers.path {rel!r} does not resolve to a readable answers file; "
                     "the binding cannot be verified")
     else:
         try:
-            got = hashlib.sha256(answers_path.read_bytes()).hexdigest()
+            raw = answers_path.read_bytes()
+            got = hashlib.sha256(raw).hexdigest()
+            drafts = {a["item_id"]: a for a in json.loads(raw)["items"]}
         except OSError:
             got = None
+        except (ValueError, KeyError, TypeError):
+            pass  # not an answers file: no draft matches an approval
         if want == "0" * 64 or got != want:
             errs.append(f"source_answers.sha256 {want!r} differs from the referenced answers "
                         f"file hash {got!r}; the fill report must name the answers it used")
@@ -1090,7 +1086,9 @@ def rails_fill(doc, ctx: _Ctx):
                 errs.append(f"{iid}: single-attempt item reported as {it['result']!r} by "
                             f"automation with no approval_id; a single-attempt item is written "
                             f"only with the user's recorded approval{failed}")
-            elif ctx.approvals is not None:
+            elif ctx.approvals is None:
+                errs.append(f"{iid}: approval_id {it['approval_id']} {approvals_mod.NO_FILE}")
+            else:
                 rec = approvals_mod.find(ctx.approvals, it["approval_id"])
                 if ctx.approvals.get("module_id") != doc.get("module_id"):
                     errs.append(f"{iid}: the approvals file is for module "
@@ -1102,6 +1100,9 @@ def rails_fill(doc, ctx: _Ctx):
                 elif module is None or rec.get("question_digest") != question_digest(module):
                     errs.append(f"{iid}: approval {it['approval_id']} question_digest cannot "
                                 "be verified against the supplied capture")
+                elif "draft_digest" in rec and rec["draft_digest"] != approvals_mod.draft_digest(drafts.get(iid) or {}):
+                    errs.append(f"{iid}: the drafted answer changed after approval {it['approval_id']}; "
+                                "the approval does not cover what was written")
                 else:
                     given = _aware(rec.get("recorded_at"))
                     ends = [t for t in (_aware((it.get("receipt") or {}).get("observed_at")),
@@ -1426,6 +1427,10 @@ def validate_doc(doc, schema_name: str, *, module: dict | None = None,
         if dropped:
             pre_notes.append(legacy_note(dropped))
     try:
+        beside = Path(base_dir or os.getcwd()) / "approvals.json"
+        if (approvals is None and schema_name in ("answers.schema.json", "fill-report.schema.json")
+                and beside.is_file()):
+            approvals = _read_json(beside, "approvals")
         if approvals is not None:
             bad = approvals_mod.problems(approvals)
             if bad:
@@ -1565,7 +1570,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--schema", help="schema name, e.g. module or fill-report")
     ap.add_argument("--schemas-dir", default=str(SCHEMAS_DIR))
     ap.add_argument("--module", help="module.json to cross-check a fill report or answers file")
-    ap.add_argument("--approvals", help="the run's approvals.json")
+    ap.add_argument("--approvals", help="the run's approvals.json (default: beside the document)")
     ap.add_argument("--config", help="config file (for model_answer.read)")
     ap.add_argument("--model-answer-read", type=_bool_arg, default=None, metavar="true|false",
                     help="override model_answer.read for this check")

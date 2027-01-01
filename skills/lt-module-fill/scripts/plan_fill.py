@@ -336,7 +336,7 @@ def plan(mod: dict, answers: dict | None, include_rat: bool, cfg=None, *, record
                 entry["answer_source"] = "rat-sheet"
             _skip_entries(it, p, idx, entry, state, lock)
             if (it.get("attempts") != "multi" and state in ("drafted", "rat-sheet")
-                    and entry["fillable"] and not approved):
+                    and entry["fillable"] and (from_sheet or not approved)):
                 # emit_fill.py refuses this write, so the plan holds it too, and the report
                 # lists it skipped instead of asking for a note per item.
                 entry["fillable"] = False

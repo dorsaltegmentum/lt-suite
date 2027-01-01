@@ -129,33 +129,14 @@ def documents():
     return [d for d in out if d]
 
 
-def approvals_for(mid, kind):
-    """The approvals file, when it holds every id the document cites."""
-    p = FIX / "approvals" / "approvals-c1-r104.json"
-    if mid != "c1-r104" or not p.is_file():
-        return None
-    doc = json.loads(p.read_text(encoding="utf-8"))
-    ids = {a["approval_id"]: a for a in doc["approvals"]}
-    target = FIX / ("answers/answers-c1-r104.json" if kind == "answers"
-                    else "fill-reports/fill-report-c1-r104.json")
-    body = json.loads(target.read_text(encoding="utf-8"))
-    if kind == "answers":
-        cited = [i["single_attempt_approval"]["approval_id"] for i in body["items"]
-                 if i.get("single_attempt_approval")]
-    else:
-        cited = [d["approval_id"] for d in body.get("user_decisions", [])]
-    return p if all(c in ids for c in cited) else None
-
-
 @pytest.mark.parametrize("kind,mid,rel,module", documents(), ids=lambda v: str(v)[:40])
 def test_validator_passes_every_fixture(validate, kind, mid, rel, module):
     kw = {"model_answer_read": True}
     if module:
         kw["module"] = module_path(module)
-    if kind in ("answers", "fill-report"):
-        ap = approvals_for(mid, "answers" if kind == "answers" else "fill-report")
-        if ap:
-            kw["approvals"] = ap
+    recorded = FIX / "runs" / mid / "approvals.json"
+    if kind in ("answers", "fill-report") and recorded.is_file():
+        kw["approvals"] = recorded
     res = validate.validate_file(FIX / rel, **kw)
     assert res.exit_code == 0, (res.fatal, res.schema_errors, res.rail_errors)
 

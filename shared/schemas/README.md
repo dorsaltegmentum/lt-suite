@@ -89,7 +89,7 @@ The user's yes is a record in `<data>/runs/<module_id>/approvals.json`, with the
 - `single-attempt`: lets the fill write one single-attempt item. `answers.json` names it in `single_attempt_approval.approval_id`, and the fill report names it in the item's `approval_id`. Nothing ever clicks Submit.
 - `waiver`: lets one waivable rail pass (`approval-manual-at-boundary`, `write-past-first-door`, `passed-single-approval`). The fill report's `user_decisions[]` entry names the rail, the items and the `approval_id`.
 
-`python3 -m ltcore.approvals add|check|show` records and checks them. With `--approvals` the validator checks every id against the file; without it, only the id format.
+`python3 -m ltcore.approvals add|check|show` records and checks them. The validator checks every id against `--approvals`, or else `approvals.json` beside the document. An id with no file to check it against fails.
 
 Approval files reject malformed dates, duplicate item scopes and edited records.
 An append that reuses an id for different contents fails without changing the file.

@@ -77,6 +77,24 @@ def test_T30_missing_answer_refuses_and_single_attempt_held(rat_run):
     assert rc == 0, out
     assert {'item': 'p3-81', 'page': 3, 'reason': 'refused-single-attempt'} in pay['refused']
     assert 'p3-81' not in [j['item'] for j in pay['pages']['3']['jobs']]
+    # An approval covers a draft; the sheet's selection is no draft the user approved.
+    from ltcore import approvals
+    from ltcore.digest import question_digest
+    row = next(a for a in ans['items'] if a['item_id'] == 'p3-81')
+    rec = approvals.append(kit.run_dir('c1-r109') / 'approvals.json', 'c1-r109', 'p3-81', 'Yes.',
+                           question_digest=question_digest(mod), draft_digest=approvals.draft_digest(row))
+    row['single_attempt_approval'] = {'approved_by': 'user', 'approval_id': rec['approval_id']}
+    kit.write("answers.json", ans)
+    page_kinds.classify(mod, rat.policy_from_config(cfg), answers=ans, path=path, answers_sha256=hashlib.sha256((kit.tmp / "answers.json").read_bytes()).hexdigest())
+    rc, pay, out = kit.payload(mod, ans)
+    assert rc == 0, out
+    assert {'item': 'p3-81', 'page': 3, 'reason': 'refused-single-attempt'} in pay['refused']
+    import sys
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'skills/lt-module-fill/scripts'))
+    import plan_fill
+    plan = plan_fill.plan(mod, ans, False, cfg, answers_sha256=hashlib.sha256((kit.tmp / "answers.json").read_bytes()).hexdigest())
+    held = next(i for p in plan['pages'] for i in p['items'] if i['item_id'] == 'p3-81')
+    assert not held['fillable'] and held['skip']['class'] == 'single-attempt-unapproved'
 
 
 def test_T30_scripts_rat_names_and_last_group(rat_run):

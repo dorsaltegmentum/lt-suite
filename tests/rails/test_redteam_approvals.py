@@ -4,7 +4,10 @@
 from __future__ import annotations
 
 import json
+import shutil
 from pathlib import Path
+
+import pytest
 
 from ltcore import approvals, validate
 from ltcore.digest import question_digest
@@ -55,3 +58,54 @@ def test_an_attempted_single_item_cannot_hide_behind_skipped():
     iid, errs = single_attempt("2000-01-01T00:00:00Z", result="skipped", verified=False,
                                attempted=True, approval_id=None)
     assert errs
+
+
+def handoff(tmp_path, schema, **digest):
+    """A document naming one recorded approval, its capture and approvals.json, in tmp_path."""
+    for src in EX.glob("*.json"):
+        shutil.copyfile(src, tmp_path / src.name)
+    module, answers, doc = load("module"), load("answers"), load(schema)
+    iid = "i-text-1"
+    next(c for p in module["pages"] for c in p["items"] if c["item_id"] == iid)["attempts"] = "single"
+    draft = next(a for a in answers["items"] if a["item_id"] == iid)
+    rec = approvals.append(tmp_path / "approvals.json", module["module_id"], iid, "Yes, write it.",
+                           question_digest=question_digest(module), recorded_at="2000-01-01T00:00:00Z",
+                           draft_digest=digest.get("draft", approvals.draft_digest(draft)))
+    row = next(i for i in doc["items"] if i["item_id"] == iid)
+    if schema == "answers":
+        row["single_attempt_approval"] = {"approved_by": "user", "approval_id": rec["approval_id"]}
+    else:
+        row["approval_id"] = rec["approval_id"]
+    return doc, module, [iid, rec["approval_id"]]
+
+
+def approval_errors(tmp_path, schema, doc, module):
+    res = validate.validate_doc(doc, schema, module=module, base_dir=tmp_path)
+    return res.schema_errors + [e for e in res.rail_errors if "approv" in e]
+
+
+@pytest.mark.parametrize("schema", ["answers", "fill-report"])
+def test_approvals_beside_the_document_are_read_and_their_absence_fails(tmp_path, schema):
+    doc, module, (iid, aid) = handoff(tmp_path, schema)
+    assert approval_errors(tmp_path, schema, doc, module) == []
+    (tmp_path / "approvals.json").unlink()
+    errs = approval_errors(tmp_path, schema, doc, module)
+    assert any(iid in e and aid in e and "no approvals.json beside" in e for e in errs), errs
+
+
+@pytest.mark.parametrize("schema", ["answers", "fill-report"])
+def test_an_approval_of_another_draft_covers_nothing(tmp_path, schema):
+    doc, module, (iid, _) = handoff(tmp_path, schema, draft="a" * 64)
+    errs = approval_errors(tmp_path, schema, doc, module)
+    assert any(iid in e and "drafted answer changed after approval" in e for e in errs), errs
+
+
+def test_an_approval_dated_in_the_future_covers_nothing(tmp_path):
+    module = {"module_id": "demo", "pages": [{"items": [
+        {"item_id": "one", "attempts": "single", "type": "text-response", "prompt_text": "Q"}]}]}
+    rec = approvals.append(tmp_path / "a.json", "demo", "one", "Yes.", recorded_at="2999-01-01T00:00:00Z",
+                           question_digest=question_digest(module))
+    answers = {"module_id": "demo", "items": [{"item_id": "one", "single_attempt_approval": {
+        "approved_by": "user", "approval_id": rec["approval_id"]}}]}
+    with pytest.raises(approvals.ApprovalError, match="in the future"):
+        approvals.check(module, answers, tmp_path / "a.json")

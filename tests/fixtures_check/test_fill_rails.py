@@ -28,6 +28,12 @@ def module(mid):
     return read_json(f"modules/module-{STEMS[mid]}.json")
 
 
+def approvals(mid):
+    """The run's recorded approvals, when the fixture tree holds them."""
+    rel = f"runs/{mid}/approvals.json"
+    return read_json(rel) if (FIX / rel).is_file() else None
+
+
 def item(rep, iid):
     return next(i for i in rep["items"] if i["item_id"] == iid)
 
@@ -147,20 +153,21 @@ CASES = [
 def test_fill_report_cases(validate, label, mid, mutate, want):
     rep = report(mid)
     mutate(rep)
-    res = validate.validate_doc(rep, "fill-report", base_dir=FIX / "fill-reports", module=module(mid), model_answer_read=True)
+    res = validate.validate_doc(rep, "fill-report", base_dir=FIX / "fill-reports", module=module(mid),
+                                approvals=approvals(mid), model_answer_read=True)
     assert res.exit_code == want, (label, res.schema_errors, res.rail_errors)
 
 
 def test_the_two_waivers_are_counted(validate):
     res = validate.validate_doc(report("c1-r104"), "fill-report", base_dir=FIX / "fill-reports", module=module("c1-r104"),
-                                model_answer_read=True)
+                                approvals=approvals("c1-r104"), model_answer_read=True)
     assert res.exit_code == 0 and len(res.waived) == 2
 
 
 def test_waiver_ids_are_checked_against_an_approvals_file(validate):
-    approvals = {"schema_version": 1, "module_id": "c1-r104", "approvals": []}
+    empty = {"schema_version": 1, "module_id": "c1-r104", "approvals": []}
     res = validate.validate_doc(report("c1-r104"), "fill-report", base_dir=FIX / "fill-reports", module=module("c1-r104"),
-                                approvals=approvals, model_answer_read=True)
+                                approvals=empty, model_answer_read=True)
     assert res.exit_code == 1, "waivers that rest on no recorded approval must fail"
 
 
@@ -177,7 +184,7 @@ def test_single_attempt_write_needs_an_approval_id(validate):
     qdigest = question_digest(mod)
     aid = approvals_mod.approval_id("c1-r102", "p3-21", quote, TS, question_digest=qdigest)
     item(rep, "p3-21")["approval_id"] = aid
-    assert validate.validate_doc(rep, "fill-report", base_dir=FIX / "fill-reports", module=mod, model_answer_read=True).exit_code == 0
+    assert validate.validate_doc(rep, "fill-report", base_dir=FIX / "fill-reports", module=mod, model_answer_read=True).exit_code == 1
     rec = {"approval_id": aid, "kind": "single-attempt", "item_id": "p3-21", "approved_by": "user",
            "quote": quote, "recorded_at": TS, "question_digest": qdigest}
     good = {"schema_version": 1, "module_id": "c1-r102", "approvals": [rec]}
@@ -241,7 +248,7 @@ def moved_behind_a_checkpoint():
 def waiver(item_ids):
     return {"rail": "write-past-first-door", "item_ids": item_ids, "who": "the user", "when": TS,
             "why": "The user accepted writes past the first checkpoint for these two grids.",
-            "approval_id": "A-12345678"}
+            "approval_id": "A-00000000"}
 
 
 def test_writes_past_the_first_door_fail_unless_waived_item_by_item(validate):
@@ -249,8 +256,19 @@ def test_writes_past_the_first_door_fail_unless_waived_item_by_item(validate):
     rep = report("c1-r106")
     rep["pages_filled"] = []
 
+    from ltcore import approvals as approvals_mod
+    from ltcore.digest import question_digest
+    scope = {"kind": "waiver", "rail": "write-past-first-door", "item_ids": ["p2-11", "p2-12", "p2-99"],
+             "question_digest": question_digest(mod)}
+    quote = "Yes, write both grids."
+    rec = {"approval_id": approvals_mod.approval_id("c1-r106", None, quote, TS, **scope), **scope,
+           "approved_by": "user", "quote": quote, "recorded_at": TS}
+
     def run(r):
-        return validate.validate_doc(r, "fill-report", base_dir=FIX / "fill-reports", module=mod, model_answer_read=True)
+        for d in r.get("user_decisions", []):
+            d["approval_id"] = rec["approval_id"]
+        return validate.validate_doc(r, "fill-report", base_dir=FIX / "fill-reports", module=mod, model_answer_read=True,
+                                     approvals={"schema_version": 1, "module_id": "c1-r106", "approvals": [rec]})
     assert run(rep).exit_code == 1
     both = copy.deepcopy(rep)
     both["user_decisions"] = [waiver(["p2-11", "p2-12"])]

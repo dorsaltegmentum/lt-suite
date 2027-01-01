@@ -721,7 +721,8 @@ def build_jobs(mod: dict, ans: dict, args, cfg, *, approvals_path: Path | None,
             iid = cap["item_id"]
             if iid in exclude or (only_items is not None and iid not in only_items):
                 continue
-            if cap.get("attempts") != "multi" and iid not in appr:
+            if cap.get("attempts") != "multi":
+                # An approval covers a draft, and the sheet's selection is no approved draft.
                 refused.append({"item": iid, "page": idx, "reason": "refused-single-attempt"})
                 continue
             if iid not in planned or not planned[iid][1]["fillable"]:
@@ -739,8 +740,6 @@ def build_jobs(mod: dict, ans: dict, args, cfg, *, approvals_path: Path | None,
                    "type": cap["type"], "kind": "select", "want": selected,
                    "want_text": [cap["options"][k]["text"] for k in selected], "source": "rat-sheet",
                    "sheet": dict({k: ref[k] for k in ("root", "name", "sha256")}, question=number)}
-            if iid in appr:
-                job.update(single_attempt_approved=True, approval_id=appr[iid]["approval_id"])
             pg["jobs"].append(job)
 
     if getattr(args, "pages", None):
@@ -934,16 +933,20 @@ def cmd_payload(args, cfg) -> int:
             errors += validate.meta_text_errors(segment.get("text", ""), cfg.get("answers.meta_text_patterns"))
     if errors:
         raise Refusal("; ".join(errors))
-    # build_jobs checks the approvals file, so validate_doc runs without it.
-    res = validate.validate_doc(ans, "answers", module=mod, config_path=args.config,
+    st = _open_store(args, cfg)
+    apath = _approvals_path(args, st, mod)
+    try:
+        recorded = approvals.load(apath, mod["module_id"], missing_ok=True)
+    except approvals.ApprovalError as e:
+        raise Refusal("; ".join(e.problems))
+    res = validate.validate_doc(ans, "answers", module=mod, config_path=args.config, approvals=recorded,
                                 base_dir=Path(args.answers).resolve().parent,
                                 document_sha256=sha256(Path(args.answers)),
                                 module_path=Path(args.module).resolve())
     if res.exit_code:
         raise Refusal("answers.json fails validation: "
                       + "; ".join([res.fatal] if res.fatal else res.schema_errors + res.rail_errors))
-    st = _open_store(args, cfg)
-    pay = build_jobs(mod, ans, args, cfg, approvals_path=_approvals_path(args, st, mod))
+    pay = build_jobs(mod, ans, args, cfg, approvals_path=apath)
     out = Path(args.out) if args.out else st.fill_js_dir(mod["module_id"])
     out.mkdir(parents=True, exist_ok=True)
     dest = out / ("replace-payload.json" if pay["mode"] == "replace" else "fill-payload.json")
@@ -1750,13 +1753,15 @@ def cmd_approve(args, cfg) -> int:
         raise Refusal("--quote is empty: ask the user and pass the reply verbatim")
     if not args.answers:
         raise Refusal(f"{args.item}: an approval covers one draft; pass --answers <answers.json>")
-    draft = next((a for a in load(args.answers).get("items", []) if a.get("item_id") == args.item), None)
+    ans = load(args.answers)
+    check_binding(mod, ans)
+    draft = next((a for a in ans.get("items", []) if a.get("item_id") == args.item), None)
     if draft is None or draft.get("status") != "drafted":
         raise Refusal(f"{args.item} has no draft in {args.answers}; draft it, show the user, then approve")
     path = Path(args.approvals) if args.approvals else st.approvals_path(mod["module_id"])
     try:
         rec = approvals.append(path, mod["module_id"], args.item, args.quote, kind="single-attempt",
-                               recorded_at=args.recorded_at, question_digest=question_digest(mod),
+                               question_digest=question_digest(mod),
                                draft_digest=approvals.draft_digest(draft))
     except approvals.ApprovalError as e:
         raise Refusal("; ".join(e.problems))
@@ -2690,7 +2695,6 @@ def main(argv=None) -> int:
     a.add_argument("--answers", help="answers.json holding the draft the user approved (required)")
     a.add_argument("--quote", required=True, help="the user's reply, verbatim")
     a.add_argument("--approvals", help="default <data>/runs/<module_id>/approvals.json")
-    a.add_argument("--recorded-at", help=argparse.SUPPRESS)
     _common(a)
     r = sub.add_parser("record", help="fill and verify receipts -> receipts.json, save-waits.json, calibration")
     r.add_argument("--module", required=True)
