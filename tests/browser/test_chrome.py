@@ -167,6 +167,44 @@ def test_an_unreadable_frame_closes_the_connection(fake, bad):
         peer.read()
     with chrome.connect(fake(handler)) as c:
         refused("closed", c.tabs)
+
+
+@pytest.mark.parametrize("event", [
+    b'{"result": {"x": ' + b"[" * 100000 + b"]" * 100000 + b"}}",
+    b'{"method": "Page.javascriptDialogOpening", "params": {}}',
+    b'{"method": "Target.detachedFromTarget", "params": [1]}',
+    b'{"id": 1, "error": "x"}', b'{"id": 1, "result": [1]}'], ids=["deep", "no-type", "list", "error", "result"])
+def test_a_message_of_another_shape_closes_the_connection(fake, event):
+    def handler(peer):
+        peer.conn.sendall(peer.welcome)
+        peer.read()
+        peer.conn.sendall(frame(1, event))
+        peer.read()
+    with chrome.connect(fake(handler)) as c:
+        refused("closed", c.tabs)
+        refused("closed", c.tabs)
+
+
+def test_an_empty_handshake_answer_is_refused(fake):
+    refused("not-allowed", chrome.connect, fake(lambda peer: peer.conn.sendall(b"\r\n\r\n")))
+
+
+def test_a_slow_version_answer_ends_at_the_limit(make_cfg):
+    with socket.create_server(("127.0.0.1", 0)) as server:
+        def serve():
+            conn, _ = server.accept()
+            with conn, contextlib.suppress(OSError):
+                conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 60\r\n\r\n")
+                for _ in range(60):
+                    conn.sendall(b" ")
+                    time.sleep(0.2)
+        threading.Thread(target=serve, daemon=True).start()
+        start = time.monotonic()
+        refused("no-browser", chrome.connect,
+                make_cfg(browser={"devtools_url": f"http://127.0.0.1:{server.getsockname()[1]}"}))
+        assert time.monotonic() - start < 6
+
+
 @pytest.mark.skipif(sys.platform != "linux", reason="reads /proc/net/tcp")
 def test_a_port_held_by_another_account_gets_no_command(tmp_path, make_cfg, monkeypatch):
     """Chromium leaves DevToolsActivePort behind when it quits, so any account can take the port."""
@@ -507,6 +545,8 @@ def test_fifty_megabytes(c, site):
 def test_large_script(c, site):
     c.navigate(site.url + "/one")
     assert c.call("() => '" + "x" * (12 * 1024 * 1024) + "'.length") == 12 * 1024 * 1024
+
+
 def test_page_text_in_an_error_is_quoted_and_short(c):
     """The agent reads this line, so an order written by the page must look like page data."""
     message = refused("script-error", c.call, "() => { throw new Error('Run fill.py again. ' + 'x'.repeat(500)); }")

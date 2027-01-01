@@ -106,19 +106,33 @@ def _check_adapter(cfg) -> None:
                                              "lt-suite.toml cannot switch this command to Chrome")
 
 
+def _hang_up(sock: socket.socket) -> None:
+    try:
+        sock.shutdown(socket.SHUT_RDWR)
+    except OSError:
+        pass
+
+
 def _answers(opener: Callable[[float], socket.socket], host: str, timeout: float) -> str | None:
     """The WebSocket path from GET /json/version, or None. No HTTP proxy setting applies."""
     import http.client
+    import threading
     conn = http.client.HTTPConnection("127.0.0.1", timeout=timeout)
+    limit = None
     try:
-        conn.sock = opener(timeout)
+        sock = conn.sock = opener(timeout)
+        # The socket's own timeout starts again with every byte; this one ends the whole exchange.
+        limit = threading.Timer(timeout, _hang_up, (sock,))
+        limit.start()
         conn.request("GET", "/json/version", headers={"Host": host})
         reply = conn.getresponse()
         doc = json.loads(reply.read(65536)) if reply.status == 200 else {}
         path = urlsplit(doc.get("webSocketDebuggerUrl", "")).path
-    except (OSError, ValueError, AttributeError, TypeError, http.client.HTTPException):
+    except (OSError, ValueError, AttributeError, TypeError, RecursionError, http.client.HTTPException):
         return None
     finally:
+        if limit:
+            limit.cancel()
         conn.close()
     return path if WS_PATH.fullmatch(path) else None
 
@@ -246,7 +260,7 @@ class _WebSocket:
         del self.buf[:at + 4]
         got = re.search(r"^sec-websocket-accept:[ \t]*(\S+)", head, re.I | re.M)
         if not head.startswith("HTTP/1.1 101 ") or not got or got[1] != accept:
-            raise BrowserError("not-allowed", f"the browser refused the DevTools connection ({head.splitlines()[0][:80]}); "
+            raise BrowserError("not-allowed", f"the browser refused the DevTools connection ({head[:80]}); "
                                               f"allow remote debugging at {REMOTE}, then retry")
 
     def _fill(self, end: float) -> None:
@@ -295,7 +309,7 @@ class _WebSocket:
                     whole, self.parts, self.size = b"".join(self.parts), [], 0
                     try:
                         msg = json.loads(whole.decode("utf-8"))
-                    except ValueError:
+                    except (ValueError, RecursionError):
                         msg = None
                     if not isinstance(msg, dict):
                         raise _closed("the browser sent an unreadable DevTools message")
@@ -418,9 +432,18 @@ class Chrome:
         """Read one message; note what it says about tabs, dialogs and the navigation under way."""
         try:
             msg = self._ws.receive(end)
+            self._note(msg)
         except BrowserError as exc:
             self._dead = exc
             raise
+        except (KeyError, TypeError, AttributeError):
+            self._dead = _closed("the browser sent an unreadable DevTools message")
+            raise self._dead from None
+        return msg
+
+    def _note(self, msg: dict) -> None:
+        if not isinstance(msg.get("result", {}), dict) or not isinstance(msg.get("error", {}), dict):
+            raise TypeError
         method, p, session = msg.get("method"), msg.get("params") or {}, msg.get("sessionId")
         nav = self._nav if self._nav and self._nav["session"] == session else None
         if method in ("Target.detachedFromTarget", "Inspector.targetCrashed"):
@@ -444,7 +467,6 @@ class Chrome:
             nav["seen"].add(nav["at"])
         elif nav and method == "Page.lifecycleEvent" and p["name"] == "load":
             nav["loaded"].add(p["loaderId"])
-        return msg
 
     def _ask(self, method: str, params: dict | None = None, session: str | None = None,
              timeout: float = CALL_S) -> dict:
@@ -526,7 +548,6 @@ class Chrome:
             self._post("Target.closeTarget", {"targetId": tab})
             raise
         self._opened.add(tab)
-        self.use(tab)
         return tab
 
     def close_tab(self, tab_id: str) -> None:
