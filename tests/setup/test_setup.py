@@ -1016,3 +1016,12 @@ def test_browser_questions_number_their_options():
 def test_rat_question_names_the_doctor_flag_that_shows_the_counts():
     text = (SCRIPTS.parent / "references/setup-questions.md").read_text(encoding="utf-8")
     assert "`--verbose`" in text.split("## RAT", 1)[1].split("\n## ", 1)[0]
+
+
+@pytest.mark.parametrize(("source", "name"), [
+    ("default", "paths.data_dir"), ("config paths.data_dir", "paths.data_dir"),
+    ("env LT_SUITE_DATA", "LT_SUITE_DATA"), ("flag --data-dir", "--data-dir")])
+def test_doctor_data_fix_names_the_setting_that_applies(setup, tmp_path, monkeypatch, source, name):
+    monkeypatch.setattr(setup, "probe_dir", lambda d: (False, "denied"))
+    row, = setup.check_data({"data": tmp_path, "data_src": source})
+    assert row.status == "FAIL" and row.fix.endswith(name)

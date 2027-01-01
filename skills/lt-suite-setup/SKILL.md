@@ -35,7 +35,7 @@ Without a plan, never navigate: the user opens the Lt page.
 1. `python3 "$SKILL_DIR/scripts/setup.py" bootstrap`
    If it prints a terminal command, the user runs it; wait. Never install into system Python.
 2. `python3 "$SKILL_DIR/scripts/setup.py" locate --json`
-   Explain the probes. If a config exists, ask: edit or start over.
+   Explain the paths and probes. If a config exists, ask: edit or start over.
 3. Ask every question in [references/setup-questions.md](references/setup-questions.md), in order.
    Save nested JSON.
 4. `python3 "$SKILL_DIR/scripts/setup.py" write --answers <answers.json>`
@@ -43,7 +43,7 @@ Without a plan, never navigate: the user opens the Lt page.
    Cloud chat: use `--stdout` instead. The user keeps the TOML and uploads it each session; capture and fill need a local install. Stop here.
    Then `python3 "$SKILL_DIR/scripts/setup.py" bootstrap --config <path>`. Ask for an agent restart so lt-chrome reads the config.
 5. `python3 "$SKILL_DIR/scripts/setup.py" doctor --config <path>`
-   Exit 0: no FAIL. 1: each FAIL line ends with its fix; explain it. 2: crashed; stop. Add `--require binaries` for diagram or export work.
+   Exit 0: no FAIL. 1: explain the fix on each FAIL line. 2: crashed; stop. Add `--require binaries` for diagram or export work.
    Cursor, or lt-chrome got no plugin folder: ask "This agent cannot start lt-chrome from the plugin. Copy the launcher to the config folder and print a host snippet? Default: no."
    On yes, run `setup.py lt-chrome install`, then `setup.py lt-chrome snippet --host <host>`. Give the user the snippet; never edit the agent's config.
 6. Ask the user to open a signed-in ordinary Lt page; wait.

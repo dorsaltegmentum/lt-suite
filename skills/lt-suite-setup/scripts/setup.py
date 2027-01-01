@@ -1093,7 +1093,9 @@ def check_binaries(ctx):
 def check_data(ctx):
     data, src = ctx["data"], ctx["data_src"]
     ok, detail = probe_dir(data)
-    out = [Result("data", "PASS" if ok else "FAIL", "%s [%s]: %s" % (data, src, detail))]
+    out = [Result("data", "PASS" if ok else "FAIL", "%s [%s]: %s" % (data, src, detail),
+                  # "env LT_SUITE_DATA" and "flag --data-dir" win over the config.
+                  "" if src == "default" else "make the folder writable, or change " + src.split()[-1])]
     return out
 
 
