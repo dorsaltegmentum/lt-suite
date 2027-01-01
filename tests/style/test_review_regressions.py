@@ -71,7 +71,7 @@ def test_qpdf_validation_sees_page_xmp_and_custom_info(tmp_path, monkeypatch, lo
 
 @pytest.mark.requires_bin('rsvg-convert')
 @pytest.mark.parametrize('href', ['href', 'xlink:href'])
-def test_prepared_svg_preserves_relative_linked_png(tmp_path, href):
+def test_prepared_svg_preserves_relative_linked_png(tmp_path, href, font_cache):
     Image = pytest.importorskip('PIL.Image')
     pytest.importorskip('fontTools')
     Image.new('RGB', (20, 20), 'red').save(tmp_path / 'tile.png')
@@ -80,7 +80,7 @@ def test_prepared_svg_preserves_relative_linked_png(tmp_path, href):
             f'width="20" height="20"><image {href}="tile.png" width="20" height="20"/>'
             '<text x="0" y="19" font-family="Noto Sans">.</text></svg>')
     src.write_text(text, encoding="utf-8", newline="\n")
-    out, _ = R.convert(src, tmp_path / 'out.png', cache_dir=tmp_path / 'cache')
+    out, _ = R.convert(src, tmp_path / 'out.png', cache_dir=font_cache)
     with Image.open(out) as im:
         assert im.convert('RGB').getpixel((5, 5)) == (255, 0, 0)
     assert src.read_text(encoding="utf-8") == text
@@ -413,7 +413,7 @@ def test_qpdf_without_json_v2_fails_closed(tmp_path, monkeypatch):
 
 
 @pytest.mark.requires_bin('rsvg-convert')
-def test_read_only_svg_folder_renders_with_a_warning(tmp_path):
+def test_read_only_svg_folder_renders_with_a_warning(tmp_path, font_cache):
     pytest.importorskip('fontTools')
     folder = tmp_path / 'ro'
     folder.mkdir()
@@ -424,7 +424,7 @@ def test_read_only_svg_folder_renders_with_a_warning(tmp_path):
     try:
         if os.access(folder, os.W_OK):
             pytest.skip('this user can write to a 0555 folder')
-        out, warnings = R.convert(src, tmp_path / 'out.png', cache_dir=tmp_path / 'cache')
+        out, warnings = R.convert(src, tmp_path / 'out.png', cache_dir=font_cache)
     finally:
         folder.chmod(0o755)
     assert out.read_bytes().startswith(b'\x89PNG')

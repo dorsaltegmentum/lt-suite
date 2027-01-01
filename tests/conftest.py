@@ -146,6 +146,12 @@ def run_py():
 
 
 @pytest.fixture(scope="session")
+def font_cache(tmp_path_factory) -> Path:
+    """One font cache per session: cutting a static face takes seconds of CPU."""
+    return tmp_path_factory.mktemp("font-cache")
+
+
+@pytest.fixture(scope="session")
 def static_test_font(tmp_path_factory):
     from fontTools.ttLib import TTFont
     from fontTools.varLib.instancer import instantiateVariableFont

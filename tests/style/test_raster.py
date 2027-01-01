@@ -41,8 +41,8 @@ def test_prepare_substitutes_static_family(tmp_path):
     assert prep.warnings == []
 
 
-def test_prepare_warns_for_an_unknown_family(tmp_path):
-    prep = R.prepare('<text font-family="No Such Family">x</text>', cache_dir=tmp_path, use_system=False)
+def test_prepare_warns_for_an_unknown_family(font_cache):
+    prep = R.prepare('<text font-family="No Such Family">x</text>', cache_dir=font_cache, use_system=False)
     assert "No Such Family" not in prep.svg
     assert "NotoSansStatic" in prep.svg
     assert prep.warnings and "not found" in prep.warnings[0]
@@ -69,7 +69,7 @@ def test_convert_builds_argv_and_keeps_source(tmp_path, monkeypatch):
     assert src.read_text(encoding="utf-8") == SVG
 
 
-def test_convert_renders_a_prepared_copy_and_keeps_source(tmp_path, monkeypatch):
+def test_convert_renders_a_prepared_copy_and_keeps_source(tmp_path, monkeypatch, font_cache):
     pytest.importorskip("fontTools")
     src = tmp_path / "in.svg"
     src.write_text(SVG, encoding="utf-8", newline="\n")
@@ -82,7 +82,7 @@ def test_convert_renders_a_prepared_copy_and_keeps_source(tmp_path, monkeypatch)
         Path(argv[argv.index("-o") + 1]).write_bytes(b"%PDF-1.7 fake")
         return subprocess.CompletedProcess(argv, 0, "", "")
 
-    out = R.svg_to_pdf(src, tmp_path / "x.pdf", cache_dir=tmp_path / "c", runner=runner)
+    out = R.svg_to_pdf(src, tmp_path / "x.pdf", cache_dir=font_cache, runner=runner)
     assert out.read_bytes().startswith(b"%PDF-")
     assert 'font-family="NotoSansStatic"' in seen["svg"]
     assert Path(seen["env"]["FONTCONFIG_FILE"]).is_file()
@@ -104,11 +104,11 @@ def test_convert_failure_and_missing_binary(tmp_path, monkeypatch):
 
 
 @pytest.mark.requires_bin("rsvg-convert")
-def test_real_conversion_png_and_pdf(tmp_path):
+def test_real_conversion_png_and_pdf(tmp_path, font_cache):
     pytest.importorskip("fontTools")
     src = tmp_path / "t.svg"
     src.write_text(SVG, encoding="utf-8", newline="\n")
-    res = R.render(src, tmp_path / "out", formats=("png", "pdf"), png_zoom=2, cache_dir=tmp_path / "cache")
+    res = R.render(src, tmp_path / "out", formats=("png", "pdf"), png_zoom=2, cache_dir=font_cache)
     assert res["png"].read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
     assert res["pdf"].read_bytes()[:5] == b"%PDF-"
     if shutil.which("pdffonts"):
@@ -117,16 +117,16 @@ def test_real_conversion_png_and_pdf(tmp_path):
         assert "NotoSansStatic-Regular" in listing, listing
 
 
-def test_prepare_tries_the_whole_stack_then_noto(tmp_path,monkeypatch,font_file):
+def test_prepare_tries_the_whole_stack_then_noto(monkeypatch,font_file,font_cache):
     from ltcore import fonts as F
     source='<text font-family="\'Missing A\', \'Noto Sans\'">x</text>'
-    result=R.prepare(source,cache_dir=tmp_path,use_system=False)
+    result=R.prepare(source,cache_dir=font_cache,use_system=False)
     assert 'NotoSansStatic' in result.svg and 'Missing A' not in result.svg
-    result=R.prepare('<text font-family="Missing A, Missing B">x</text>',cache_dir=tmp_path,use_system=False)
+    result=R.prepare('<text font-family="Missing A, Missing B">x</text>',cache_dir=font_cache,use_system=False)
     assert 'NotoSansStatic' in result.svg and any('drawn in Noto Sans' in w for w in result.warnings)
     path=font_file('Test Static')
     monkeypatch.setattr(F,'fc_match',lambda fam,*a,**k:path if fam=='Test Static' else None)
-    result=R.prepare('<text font-family="Test Static">x</text>',cache_dir=tmp_path)
+    result=R.prepare('<text font-family="Test Static">x</text>',cache_dir=font_cache)
     assert result.svg=='<text font-family="Test Static">x</text>'
 
 
@@ -167,22 +167,22 @@ def test_prepare_preserves_family_when_an_additional_face_has_rfn(
     "font-family=' Missing A, Noto Sans '",
     'style="font-family: Missing A, Noto Sans ; font-size:20px"',
 ])
-def test_prepare_substitutes_padded_font_stacks(tmp_path, attribute):
+def test_prepare_substitutes_padded_font_stacks(attribute, font_cache):
     """Stack discovery and replacement must apply the same whitespace normalization."""
     source = f'<text {attribute}>Test</text>'
-    result = R.prepare(source, cache_dir=tmp_path / 'cache', use_system=False)
+    result = R.prepare(source, cache_dir=font_cache, use_system=False)
     assert 'NotoSansStatic' in result.svg and 'Missing A' not in result.svg
     assert 'NotoSansStatic' not in source
     assert not result.warnings
 
 
 @pytest.mark.requires_bin('rsvg-convert', 'pdffonts')
-def test_padded_font_stack_embeds_the_resolved_face(tmp_path):
+def test_padded_font_stack_embeds_the_resolved_face(tmp_path, font_cache):
     """A padded stack must embed the prepared bundled face in an actual PDF."""
     source = '<svg xmlns="http://www.w3.org/2000/svg" width="240" height="60"><text x="10" y="30" font-family=" Missing A, Noto Sans ">Test</text></svg>'
     path = tmp_path / 'source.svg'
     path.write_text(source, encoding="utf-8", newline="\n")
-    output = R.svg_to_pdf(path, tmp_path / 'output.pdf', cache_dir=tmp_path / 'cache')
+    output = R.svg_to_pdf(path, tmp_path / 'output.pdf', cache_dir=font_cache)
     result = subprocess.run(['pdffonts', str(output)], capture_output=True, text=True, check=True, encoding="utf-8")
     assert 'NotoSansStatic-Regular' in result.stdout, result.stdout
     assert path.read_text(encoding="utf-8") == source

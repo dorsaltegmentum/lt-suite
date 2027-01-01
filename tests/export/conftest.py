@@ -44,9 +44,10 @@ def toml_value(v) -> str:
     return json.dumps(str(v))          # a JSON string is a valid TOML basic string
 
 
-@pytest.fixture(scope="session")
-def font_cache(tmp_path_factory) -> Path:
-    return tmp_path_factory.mktemp("export-font-cache")
+@pytest.fixture(autouse=True)
+def _shared_font_cache(_isolated_lt_env, monkeypatch, font_cache):
+    """Static faces are cut once per session, also in tests that pass no config file."""
+    monkeypatch.setenv("LT_SUITE_CACHE", str(font_cache))
 
 
 @pytest.fixture
