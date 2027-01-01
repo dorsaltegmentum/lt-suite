@@ -153,7 +153,9 @@ def test_an_item_without_receipt_or_note_is_listed_and_never_invented(two):
     assert "report: " in out and "1 filled" in out and "1 skipped" in out
 
 
-def test_a_rejected_report_prints_the_rail_and_fails_the_run(two):
+def test_a_rejected_report_prints_the_rail_and_fails_the_run(two, monkeypatch):
+    import plan_fill
+    monkeypatch.setattr(plan_fill, "manual_mode_pages", lambda mod, pl: [])   # else the mode is refused before any write
     pages = text_pages(2)
     two.setup(pages, [drafted("p1-10")], commit_boundaries={"checkpoint_pages": [2], "checkpoints": [],
                                                             "checkpoints_container_present": True})

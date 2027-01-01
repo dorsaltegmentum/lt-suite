@@ -48,13 +48,13 @@ The user has the run open in a signed-in tab. After plan approval, with a 10-min
 ```bash
 python3 "$SKILL_DIR/scripts/fill.py" --module M --answers A --approval-mode manual|auto|skip-all [--pages 4-11] [--exclude ITEM ...]
 ```
-The mode is `manual` when the user approved each filled page, else `auto` or `skip-all`. It fills each planned page, verifies it from a fresh load and builds the report. The user clicks Allow in Chrome once. Run no other browser tool on the run meanwhile.
+Use the mode the plan prints. Where it prints all three: `manual` when the user approved each filled page, else `auto` or `skip-all`. It fills each planned page, verifies it from a fresh load and builds the report. The user clicks Allow in Chrome once. Run no other browser tool on the run meanwhile.
 
 | Exit | Next step |
 |---|---|
 | 0 | every planned item is confirmed by a fresh load |
 | 1 | stopped, unconfirmed or report refused: look the name up in [failure-modes.md](references/failure-modes.md), then do what the `next:` lines say. The same command skips confirmed pages. The same stop twice goes to the user |
-| 2 | the user must act: do what the `next:` lines say |
+| 2 | the user must act: do what the `STOPPED:` and `next:` lines say |
 | 3 | refused input: fix the printed cause |
 | 4 | Chrome cannot be reached from this shell: [tool-route.md](references/tool-route.md) |
 
@@ -74,7 +74,7 @@ Step 3 builds it. For `no report`, fill each named item or note what happened to
 ```bash
 python3 "$SKILL_DIR/scripts/make_fill_report.py" --module M --answers A
 ```
-Never hand-write the report. Never edit A to pass it; if A changed but no written draft did (a late approval), run `EMIT repin --module M --answers A`.
+Never hand-write the report. Never edit A to pass it; if A changed but no written draft did (a late approval), run the `repin` command that the report prints, once per payload it names.
 
 ### 7. Hand back
 State the doors and stop page, items confirmed by a fresh load, items held and why, occupied targets and the decision on each, TODOs with location, save signals, and where the run ended. Name single-attempt items "yours to check and submit". End with where the user reviews and submits, after a reload of the Lt tab: until then the guard blocks Submit in it.

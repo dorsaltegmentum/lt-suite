@@ -6,7 +6,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
+import signal
 import subprocess
 import sys
 from collections import Counter
@@ -708,3 +710,177 @@ def test_an_item_missing_from_the_receipt_is_never_excluded(rig):
     code, out = rig.run()
     assert code == 1 and "p1-11 page 1: unconfirmed (missing from the receipt)" in out
     assert "--exclude" not in out and "failure-modes.md" in out
+
+
+def test_a_fatal_after_a_write_is_never_called_nothing_written(rig):
+    """lt_guard.js turns a finished receipt into guard-degraded when the page changes after the save."""
+    rig.setup(text_pages(2))
+    fill = rig.tab.fill
+    rig.tab.fill = lambda cfg, jobs, head: dict(fill(cfg, jobs, head), ok=False, fatal="guard-degraded")
+    code, out = rig.run()
+    assert code == 1 and "STOPPED: guard-degraded: page 1" in out and rig.tab.server
+    assert "nothing written" not in out and "p1-10 page 1: unconfirmed" in out
+    assert rig.tab.did("fill") == [([1], True)]
+    rig.tab.fill = fill
+    assert rig.run()[0] == 0
+
+
+def test_a_script_that_threw_may_have_written(rig):
+    rig.setup(text_pages(1))
+    rig.tab.fill = lambda cfg, jobs, head: {"ok": False, "fatal": "script-threw", "error": "x"}
+    code, out = rig.run()
+    assert code == 1 and "nothing written" not in out and "p1-10 page 1: unconfirmed" in out
+
+
+def test_the_report_names_the_payload_to_pin_again(rig):
+    """Each changed payload gets its own folder, so the default folder is not always the stale one."""
+    rig.setup(text_pages(3))
+    assert rig.run("--pages", "1")[0] == 0
+    edit_draft(rig, "p3-30")
+    rig.run("--pages", "1-2")
+    edit_draft(rig, "p3-30", "A third draft")
+    pinned = []
+    for _ in range(2):
+        out = rig.run("--pages", "1-2")[1]
+        pinned.append(re.search(r"--payload (\S+);", out).group(1))
+        r = rig.kit.emit("repin", "--module", "module.json", "--answers", "answers.json", "--payload", pinned[-1])
+        assert r.returncode == 0, r.stdout + r.stderr
+    assert set(pinned) == {str(rig.payload()), str(rig.payload("fill-js-2"))}
+    assert "report: " in rig.run()[1]
+
+
+def choice(iid, number, **kw):
+    return item(iid, number, "multiple-choice", "mc", constraints={"note": "single-select"},
+                options=[{"option_id": "o1", "text": "A"}, {"option_id": "o2", "text": "B"}], **kw)
+
+
+def test_a_planned_item_that_got_no_job_is_not_a_finished_run(rig):
+    rig.kit.write("module.json", module([*text_pages(1), (2, [choice("p2-20", "20")])]))
+    rig.kit.write("answers.json", answers([drafted("p1-10"), drafted("p2-20")]))
+    code, out = rig.run()
+    assert code == 2 and "1 of 2 planned item(s)" in out and "p2-20 page 2: no-selection, not written" in out
+    code, out = rig.run("--pages", "1")
+    assert code == 0 and "1 of 1" in out, out
+    path = rig.kit.run_dir() / "fill-notes.json"
+    rig.kit.write(path, dict(rig.kit.read(path), items={"p2-20": {"result": "skipped", "stopped_reason": "left open"}}))
+    code, out = rig.run()
+    assert code == 0 and "1 of 2" in out and "report: " in out, out
+
+
+def test_a_manual_page_that_is_confirmed_is_not_asked_about_again(rig):
+    pages = text_pages(2)
+    pages[1][1].append(item("p2-99", "99", "multiple-choice", "mc", attempts="single"))
+    rig.kit.write("module.json", module(pages))
+    rig.kit.write("answers.json", answers([drafted("p1-10"), drafted("p2-20")]))
+    assert rig.run("--manual-pages", "2")[0] == 0
+    code, out = rig.run()
+    assert code == 0 and "--manual-pages" not in out, out
+
+
+def rat_run(rig, toml=""):
+    """Page 1 is ordinary, page 2 a team test the user lets the draft fill."""
+    rig.kit.config('[rat]\ntrat = "ask"\n' + toml)
+    quiz = [choice(f"p2-2{k}", f"2{k}") for k in range(3)]
+    rig.kit.write("module.json", module([(1, [choice("p1-10", "10", assessment_type="instantFeedback")]), (2, quiz)]))
+    rig.kit.write("answers.json", answers([drafted(i, proposed_selection=["o1"])
+                                           for i in ("p1-10", "p2-20", "p2-21", "p2-22")]))
+    files = ["--module", "module.json", "--answers", "answers.json"]
+    rig.kit.run("page_kinds.py", "mark", *files, "--mark", "2=trat", "--answer", "Team test")
+    r = rig.kit.run("page_kinds.py", "choose", *files, "--page", "2", "--fill", "draft", "--answer", "Use the draft")
+    assert r.returncode == 0, r.stdout + r.stderr
+    return files
+
+
+def enter_rat(rig, files):
+    """Page 2 by its own step: payload, scripts, fill, verify, record."""
+    out = rig.kit.run_dir() / "fill-js-rat"
+    pay = out / "fill-payload.json"
+    steps = [["payload", *files, "--pages", "2", "--out", out],
+             ["scripts", "--module", "module.json", "--out", out, "--payload", pay, "--form", "function", "--no-stub"]]
+    for step in steps:
+        r = rig.kit.emit(*map(str, step))
+        assert r.returncode == 0, r.stdout + r.stderr
+    for call in rig.kit.read(out / "scripts.json")["calls"][:2]:
+        rig.tab.goto(f"{RUN}/page/2")
+        rig.tab.run(call["rendered"], save_as=f"rat-{call['kind']}.json")
+    logs = rig.tab.logs
+    r = rig.kit.emit("record", "--module", "module.json", "--fill", str(logs / "rat-fill.json"),
+                     "--verify", str(logs / "rat-verify.json"), "--payload", str(pay))
+    assert r.returncode == 0, r.stdout + r.stderr
+
+
+def test_a_rat_page_that_was_entered_is_no_next_step(rig):
+    files = rat_run(rig, "[fill.check_answer]\nenabled = true\n")
+    code, out = rig.run()
+    assert code == 2 and "RAT pages 2 run last" in out
+    assert -1 < out.index("next: Check Answer") < out.index("next: RAT pages 2")   # the test comes last
+    enter_rat(rig, files)
+    code, out = rig.run()
+    assert code == 0 and "4 of 4" in out and "report: " in out, out
+    assert "RAT pages" not in out and "Check Answer" not in out
+
+
+def test_a_placement_with_a_note_is_no_next_step(rig):
+    rig.kit.config("[fill.check_answer]\nenabled = true\n")
+    pages = text_pages(1)
+    pages[0][1].append(item("p1-77", "77", "image-labeling", "lab", options=[{"option_id": "o1", "text": "A"}]))
+    rig.kit.write("module.json", module(pages))
+    label = drafted("p1-77", label_placements=[{"label": "A", "target": "anchor 0 at 1% across, 2% down"}])
+    rig.kit.write("answers.json", answers([drafted("p1-10"), label]))
+    assert "next: 1 placement(s)" in rig.run()[1]
+    path = rig.kit.run_dir() / "fill-notes.json"
+    rig.kit.write(path, dict(rig.kit.read(path), items={"p1-77": {
+        "result": "filled-unverified", "stopped_reason": "placed by its own step", "attempted": True}}))
+    code, out = rig.run()
+    assert code == 0 and "report: " in out and "see references/placement.md" not in out, out
+    assert "placement(s)" not in out and "next: Check Answer" in out, out
+
+
+def test_a_mode_the_report_rejects_is_refused_before_any_write(rig):
+    rig.kit.write("module.json", module(text_pages(3), commit_boundaries={
+        "checkpoint_pages": [3], "checkpoints": [], "checkpoints_container_present": True}))
+    rig.kit.write("answers.json", answers([drafted("p1-10"), drafted("p2-20")]))
+    for mode in ("auto", "skip-all"):
+        code, out = rig.run(mode=mode)
+        assert code == 3 and "--approval-mode manual" in out and not rig.tab.connects, out
+    path = rig.kit.run_dir() / "fill-notes.json"
+    assert rig.kit.read(path).get("approval_mode") is None
+    assert rig.run(mode="manual")[0] == 0
+    rig.kit.write(path, dict(rig.kit.read(path), approval_mode="auto"))   # an earlier release recorded it
+    code, out = rig.run(mode="manual")
+    assert code == 3 and "Use --approval-mode auto" not in out and "correct the file" in out
+
+
+@pytest.mark.parametrize("name", ["other-origin", "not-a-run-page"])
+def test_a_login_page_goes_to_the_user(rig, name):
+    rig.setup(text_pages(2))
+    rig.tab.error[1] = Stop(name, "the tab ended on https://login.example.com/")
+    code, out = rig.run()
+    assert code == 2 and "sign in" in out and "same command" in out and "--exclude" not in out
+
+
+def test_the_printed_exclude_is_quoted_for_the_shell(rig):
+    iid = "p1-12;touch${IFS}X"
+    rig.setup([(1, [item(iid, "12", "text-response", "text-question")])])
+    rig.tab.results[iid] = ["no-panel"]
+    assert f"--exclude '{iid}'" in rig.run()[1]
+    rig.tab.results.clear()
+    assert rig.run()[0] == 0
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows ends a process without a signal")
+def test_an_end_during_the_rendering_leaves_no_script(rig, tmp_path, monkeypatch):
+    import emit_fill
+    js, render, made = tmp_path / "js", emit_fill.render_script, []
+    rig.kit.config(f"[browser]\njs_tmp_dir = '{js}'\n")
+    rig.setup(text_pages(3))
+
+    def ended(*a, **k):
+        made.append(render(*a, **k))
+        if len(made) == 3:
+            os.kill(os.getpid(), signal.SIGTERM)
+        return made[-1]
+    monkeypatch.setattr(emit_fill, "render_script", ended)
+    with pytest.raises(SystemExit):
+        rig.run()
+    assert len(made) == 3 and list(js.iterdir()) == []

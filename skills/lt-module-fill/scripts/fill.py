@@ -120,7 +120,7 @@ class Run:
                 old = emit_fill.load(self.payload)
                 if dict(old, generated_at=None) == dict(self.pay, generated_at=None):
                     break
-        wanted = emit_fill.parse_pages(self.args.pages)
+        self.wanted = wanted = emit_fill.parse_pages(self.args.pages)
         pages = {int(p): pg for p, pg in self.pay["pages"].items()
                  if pg["jobs"] and (wanted is None or int(p) in wanted)}
         self.page_of = {j["item"]: p for p, pg in pages.items() for j in pg["jobs"]}
@@ -145,8 +145,10 @@ class Run:
                 if (wrote.get((sha, job["item"])) == emit_fill.job_digest(p, job)
                         and str(r["observed_hash"]) == str(emit_fill.expected_hash(job))):
                     self.status[job["item"]] = ("confirmed", "")
-        self.todo = [p for p in sorted(pages) if p not in {*self.rat, *self.manual}
-                     and not all(j["item"] in self.status for j in pages[p]["jobs"])]
+        self.rat_begun = any(self.page_of[i] in self.rat for i in self.status)
+        left = [p for p in sorted(pages) if not all(j["item"] in self.status for j in pages[p]["jobs"])]
+        self.todo = [p for p in left if p not in {*self.rat, *self.manual}]
+        self.rat, self.manual = [p for p in self.rat if p in left], [p for p in self.manual if p in left]
 
     def sweep(self) -> None:
         """Delete the rendered scripts a killed command left behind: they hold drafted answers."""
@@ -178,11 +180,12 @@ class Run:
         tried = set()
         while self.todo:
             before = self.calibration()
-            man = emit_fill.write_scripts(self.pay, self.out, self.payload, self.cfg, self.st,
-                                          requested=int(self.cfg.get("fill.max_pages_per_call") or 1),
-                                          lib_url=None, form="function", stub=False, render=True,
-                                          only_pages=set(self.todo))
-            try:
+            kept = self.scripts()
+            try:   # a stop during the rendering leaves drafted answers too
+                man = emit_fill.write_scripts(self.pay, self.out, self.payload, self.cfg, self.st,
+                                              requested=int(self.cfg.get("fill.max_pages_per_call") or 1),
+                                              lib_url=None, form="function", stub=False, render=True,
+                                              only_pages=set(self.todo))
                 fills = [c for c in man["calls"] if c["kind"] == "fill"]
                 for call, check in zip(fills, (c for c in man["calls"] if c["kind"] == "verify")):
                     missed = self.one(call, check)
@@ -193,8 +196,12 @@ class Run:
                     if again or call.get("ticket") or self.calibration() != before:
                         break
             finally:
-                for c in man["calls"]:
-                    Path(c["rendered"]).unlink(missing_ok=True)
+                for path in self.scripts() - kept:
+                    path.unlink(missing_ok=True)
+
+    def scripts(self) -> set[Path]:
+        """The rendered scripts of this run."""
+        return set(ltjs.out_dir_for(self.cfg).glob(f"*-{self.mid}-*.js"))
 
     def calibration(self):
         cal = emit_fill.load_calibration(self.st.calibration_path)
@@ -213,10 +220,14 @@ class Run:
         self.status.update({i: ("unconfirmed", "the fill script started; no fresh-load verify yet") for i in items})
         got, fill_path = self.script(call)
         ran = got.get("ok") is True
-        if not ran:   # a fatal comes before the first write
+        if not ran:
+            # The guard can fail a receipt after the saves, and a script that threw counts no writes.
+            if got.get("writes") or got.get("fatal") in (None, "script-threw"):
+                raise Halt(str(got.get("fatal") or "ok: false"),
+                           f"page {call['pages'][0]}, it may have written, no fresh-load verify yet")
             self.status = before
             if got.get("fatal") != "calibration-stale":
-                raise Halt(str(got.get("fatal") or "ok: false"), f"page {call['pages'][0]}, nothing written")
+                raise Halt(str(got["fatal"]), f"page {call['pages'][0]}, nothing written")
         else:
             self.signals[got.get("save_signal")] += 1
         pending = got.get("save_signal") in ("unconfirmed", "error") or bool(got.get("next"))
@@ -271,22 +282,31 @@ class Run:
     # ---- the report ----
     def finish(self, stopped: str = "", code: int | None = None) -> int:
         """Print totals, the items that need attention and the next step; return the exit code."""
+        told, problems, step = report(self, stopped)
+        done = set()   # what the built report settles: a placement with a note is no next step
+        if told.startswith("report: "):
+            done = {r["item_id"] for r in emit_fill.load(self.dir / "fill-report.json")["items"] if r["result"] != "todo"}
         held = {*self.manual, *self.rat}
         kinds = Counter(s for s, _ in self.status.values())
         lines = [f"{iid} page {self.page_of[iid]}: " + (why if kind != "unconfirmed" else f"unconfirmed ({why})")
                  for iid, (kind, why) in self.status.items() if kind != "confirmed"]
         lines += [f"{r['item']} page {r['page']}: {r['reason']}, not written" for r in self.pay["refused"]]
+        # An approval is asked for in its own step; any other refused draft leaves the plan unfinished.
+        gaps = [r["item"] for r in self.pay["refused"] if r["reason"] != "refused-single-attempt"
+                and (self.wanted is None or r["page"] in self.wanted)]
+        unfit = set(gaps) - done
+        by_hand = [t for t in self.pay["todo"] if t["item"] not in done]
         lines += [f"{t['item']} page {t['page']}: {t['kind']}, see "
                   + ("references/micrographs.md" if t["kind"] == "upload" else "references/write-paths.md")
-                  for t in self.pay["todo"]]
+                  for t in by_hand]
         placed = [f"{n['item']} page {n['page']}: placement, see references/placement.md"
-                  for n in self.pay["not_emitted"] if n["item"] in self.placements and "--exclude" in n["reason"]]
+                  for n in self.pay["not_emitted"] if n["item"] in self.placements - done and "--exclude" in n["reason"]]
         lines += placed
         plan_held = Counter(n["reason"] for n in self.pay["not_emitted"] if n["reason"].startswith("plan"))
         lines += [f"{n} drafted item(s) not planned: {why}" for why, n in plan_held.items()]
 
         waiting = sum(1 for i, p in self.page_of.items() if i not in self.status and p not in held)
-        head = [f"{self.mid}: {kinds['confirmed']} of {len(self.page_of)} planned item(s) confirmed by a fresh load"
+        head = [f"{self.mid}: {kinds['confirmed']} of {len(self.page_of) + len(gaps)} planned item(s) confirmed by a fresh load"
                 + (f", {waiting} not reached" if waiting else "")
                 + (f"; stops before page {self.pay['stop_before_page']}" if self.pay["stop_before_page"] else "")]
         if stopped:
@@ -297,7 +317,7 @@ class Run:
         refused = [i for i, (kind, _) in self.status.items() if kind == "stopped"]
         if stopped and code is None and refused:
             steps.append("look the name up in references/failure-modes.md and tell the user, then run the same command "
-                         f"with --exclude {' '.join(sorted({*self.args.exclude, *refused}))}; it skips confirmed pages")
+                         f"with --exclude {shlex.join(sorted({*self.args.exclude, *refused}))}; it skips confirmed pages")
         elif stopped and code is None:
             steps.append("look the name up in references/failure-modes.md, then run the same command; "
                          "it skips confirmed pages")
@@ -311,24 +331,25 @@ class Run:
         if self.manual:
             pages = ",".join(map(str, self.manual))
             steps.append(f"pages {pages} need manual approval: ask the user about each, then add --manual-pages {pages}")
-        if self.rat:
-            steps.append(f"RAT pages {','.join(map(str, self.rat))} run last: references/write-paths.md")
         if code is None:
-            code = 1 if stopped or waiting or kinds["unconfirmed"] else 2 if steps or not self.page_of else 0
+            code = (1 if stopped or waiting or kinds["unconfirmed"]
+                    else 2 if steps or self.rat or unfit or not self.page_of else 0)
         if not stopped:
-            uploads = sum(t["kind"] == "upload" for t in self.pay["todo"])
+            uploads = sum(t["kind"] == "upload" for t in by_hand)
             steps += [f"{n} {what}" for n, what in ((len(placed), "placement(s): references/placement.md"),
                                                     (uploads, "upload(s): references/micrographs.md")) if n]
-            if code and not steps:
+            if not (self.page_of or gaps or steps):
                 steps.append("nothing to fill: tell the user")
-        told, problems, step = report(self, stopped)
+            if (self.cfg.get("fill.check_answer.enabled", False) is True and kinds["confirmed"] and not self.rat_begun
+                    and not (problems or unfit or self.manual or waiting or kinds["unconfirmed"] or kinds["skipped"])):
+                steps.append("Check Answer, then build the report again with make_fill_report.py")
+        if self.rat:
+            steps.append(f"RAT pages {','.join(map(str, self.rat))} run last: references/write-paths.md")
         head.append(told)
         lines = problems + lines
         code = code or int(bool(problems))
-        if step and (problems or self.page_of):
+        if step and (problems or self.page_of or gaps):
             steps.append(step)
-        if not steps and self.cfg.get("fill.check_answer.enabled", False) is True:
-            steps.append("Check Answer, then build the report again with make_fill_report.py")
         log = self.logs / f"fill-{self.stamp}.txt"
         tail = [f"next: {s}" for s in steps] + [f"payload: {self.payload}", f"log: {log}"]
         log.write_text("\n".join([*head, *lines, *tail, "", *self.trace]), encoding="utf-8", newline="\n")
@@ -367,10 +388,16 @@ def record_mode(run: Run, mode: str) -> None:
     """Write --approval-mode into fill-notes.json; the report has one mode for the whole run."""
     path = run.dir / "fill-notes.json"
     notes = emit_fill.load(path)
+    must = run.pay["plan"]["manual_mode_pages"]
+    waived = isinstance(notes, dict) and notes.get("user_decisions")   # the report check decides what those cover
+    if mode != "manual" and must and not waived:   # the report check rejects any other mode, after the writes
+        raise emit_fill.Refusal(f"page {must[0]['page_index']} ({must[0]['rule']}) needs a manual run. Ask the user "
+                                "to approve each page to fill, then use --approval-mode manual. This command wrote nothing")
     had = notes.get("approval_mode") if isinstance(notes, dict) else "no JSON object"
     if had not in (None, mode):
-        raise emit_fill.Refusal(f"{path} already records approval_mode {had} for this run, not {mode}. Use "
-                                f"--approval-mode {had}, or correct the file if it is wrong")
+        raise emit_fill.Refusal(f"{path} already records approval_mode {had} for this run, not {mode}. "
+                                + ("If the user approved each filled page, correct the file" if must else
+                                   f"Use --approval-mode {had}, or correct the file if it is wrong"))
     if had is None:
         emit_fill.write_json(path, dict(notes, approval_mode=mode))
 
@@ -585,6 +612,8 @@ def drive(run: Run) -> int:
                 return run.finish(f"{e} Ask the user to check and reload that tab, then run the same command.", 2)
             return run.finish(str(e))
         except visit.Stop as e:
+            if e.code in ("other-origin", "not-a-run-page"):   # usually the login page
+                return run.finish(f"{e}. Ask the user to sign in and open the run, then run the same command.", 2)
             return run.finish(str(e), 2 if e.code in ("tab-moved", "two-sign-ins") else 1)
         except (Halt, emit_fill.Refusal) as e:
             return run.finish(str(e))
