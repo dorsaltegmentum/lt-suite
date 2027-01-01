@@ -132,8 +132,8 @@ EXIT_OK, EXIT_REFUSED, EXIT_USAGE, EXIT_MODEL_ANSWER = 0, 1, 2, 4
 # and current(). Captures without it numbered URLs by content ordinal, and nothing in them
 # reliably marks a Background page, so every such capture's routes are refused.
 ROUTE_SOURCES = frozenset({"datakey+location"})
-RECAPTURE = ("Re-capture the module with the current lt-module-capture (one read-only capture "
-             "call with --arg module_only=true), then rebuild the plan.")
+RECAPTURE = ("Re-capture the module with the current lt-module-capture (run capture.py --module-only; "
+             "by the tool route, render capture with --arg module_only=true), then rebuild the plan.")
 LEGACY_CAPTURE = (
     "this capture predates measured routes (no route_source). It numbered /run/page/<n> by "
     "content ordinal, which points one page late after a Background page and can land past a "

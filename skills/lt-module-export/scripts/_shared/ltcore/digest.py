@@ -17,6 +17,8 @@ Left out on purpose:
 * ``media[]``, ``target_geometry``: a student upload lands in both. The author's own
   stimulus image lands there too, so a swapped figure is not seen here. The
   whole-file sha256 still sees it and the validator reports that as a note.
+* page titles and the text of content panels, such as a case. They can change what a
+  question asks, and nothing here sees it; the validator's note and --diff say so.
 * ``constraints.note``: one string mixes authored facts and state. Parsing the
   authored half back out of prose would be fragile, so the whole note is excluded.
 * ``attempts``, ``assessment_type``, ``maximum_grade``, ``automation``, ``degrade``,
@@ -51,8 +53,9 @@ import os  # noqa: E402
 
 NEEDS: list[str] = []
 
-# Hashed with the payload. Bump it when the field set changes, so a digest stored by an
-# older version fails loudly instead of agreeing by accident.
+# Hashed with the payload. Bump it when a change of the fields could let a digest stored by
+# an older version agree by accident. authored_cells joined them without a bump: a module
+# without such cells keeps its digest and its drafts, and one with them gets another digest.
 DIGEST_VERSION = 1
 
 # The authored half of `constraints`: stimulus the author wrote. None of these moves
@@ -60,6 +63,7 @@ DIGEST_VERSION = 1
 AUTHORED_CONSTRAINTS = (
     "word_limit", "char_limit", "rows", "cols",
     "column_headers", "row_headers", "options_count", "categories",
+    "authored_cells",
 )
 
 
@@ -110,6 +114,15 @@ def canonical_bytes(view: dict) -> bytes:
 
 def question_digest(module: dict) -> str:
     return hashlib.sha256(canonical_bytes(question_view(module))).hexdigest()
+
+
+def digest_before_cells(module: dict) -> str:
+    """The digest that versions before authored_cells stored. It explains a refusal and accepts nothing."""
+    view = question_view(module)
+    for item in view["items"]:
+        if item.get("constraints", {}).pop("authored_cells", None) and not item["constraints"]:
+            del item["constraints"]
+    return hashlib.sha256(canonical_bytes(view)).hexdigest()
 
 
 def write_atomic(path: str | Path, text: str) -> None:
@@ -217,7 +230,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"{args.diff.name}: {question_digest(new)}")
         if not diffs:
             print("\nNo question-bearing field differs. A draft bound to one is bound to the "
-                  "other; whatever else changed is state, media or geometry.")
+                  "other. Page text and images are not compared: read them again if the file changed.")
             return 0
         print(f"\n{len(diffs)} question-bearing difference(s). A draft written against the "
               f"first does not answer the second:")

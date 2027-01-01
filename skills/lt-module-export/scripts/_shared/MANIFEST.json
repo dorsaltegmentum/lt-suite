@@ -80,7 +80,7 @@
   {
    "path": "scripts/_shared/ltcore/digest.py",
    "source": "shared/ltcore/digest.py",
-   "sha256": "4f1ec84e87b0a76e0f0e25591c7f3c0f95b1d0ef18cb304dc465a337b78b70d1"
+   "sha256": "bbfda0c23122738f07d7e079e24accde226d459c6650c5be8d3b28891e54389d"
   },
   {
    "path": "scripts/_shared/ltcore/fonts.py",
@@ -155,7 +155,7 @@
   {
    "path": "scripts/_shared/ltcore/validate.py",
    "source": "shared/ltcore/validate.py",
-   "sha256": "aa82a79c3549c132eeee9d7d7aac00cd35b472d0c27bd6476ff4789c522711a3"
+   "sha256": "aa74dd0f7b0237718f8e19eac546cc8fc5ed8018d44ad42d72c9ace51a7139b2"
   },
   {
    "path": "scripts/_shared/palettes/ATTRIBUTION.md",
@@ -195,7 +195,7 @@
   {
    "path": "scripts/_shared/schemas/config.schema.json",
    "source": "shared/schemas/config.schema.json",
-   "sha256": "ec0d02aa8d7130f859bde5f7f4ec2eeb64b25b0b621062a7cd50d356acb5ef76"
+   "sha256": "9060cb4945dd75ab8272687ec49cb260ee49cb058a242acf232ece2641fb9cd7"
   },
   {
    "path": "scripts/_shared/schemas/fill-notes.schema.json",

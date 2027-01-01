@@ -49,7 +49,7 @@
           "type": "string",
           "pattern": "^$|^[A-Za-z_]+(/[A-Za-z0-9_+-]+)*$",
           "default": "",
-          "description": "IANA time zone name, for example Europe/London. Empty means the system zone."
+          "description": "Not used: no script reads it. Kept so that existing configs still load."
         }
       }
     },
@@ -830,7 +830,7 @@
             "skip-all"
           ],
           "default": "manual",
-          "description": "manual, auto or skip-all. Boundary pages always need manual."
+          "description": "How the agent runs Check Answer pages: manual, auto or skip-all. No script reads it: a fill takes its mode from fill.py --approval-mode. Boundary pages always need manual."
         },
         "max_pages_per_call": {
           "type": "integer",

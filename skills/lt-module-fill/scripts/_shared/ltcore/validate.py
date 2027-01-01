@@ -56,7 +56,7 @@ from ltcore.boundaries import (  # noqa: E402,F401
     lock_evidence, lock_reach, single_pass_pages, submitted_single)
 from ltcore import rat, page_kinds
 from ltcore import schema as json_schema  # noqa: E402
-from ltcore.digest import question_digest, resolve_pinned  # noqa: E402
+from ltcore.digest import digest_before_cells, question_digest, resolve_pinned  # noqa: E402
 
 NEEDS = [
     "schemas/module.schema.json",
@@ -664,6 +664,12 @@ def source_binding_errors(doc, ctx: _Ctx):
                 errs.append(
                     f"source_module.question_digest is recorded but {rel} could not be read as "
                     f"a capture, so the binding cannot be checked at all")
+            elif want_q and want_q != got_q and want_q == digest_before_cells(capture):
+                errs.append(
+                    f"source_module.question_digest is from an earlier version, which did not cover the "
+                    f"author's table cells, so nothing shows whether the row labels in {rel} changed. "
+                    f"Compare them with the draft, then run draft.py build again from the same draft "
+                    f"file with --force; a single-attempt approval must be asked for again.")
             elif want_q and want_q != got_q:
                 errs.append(
                     f"source_module.question_digest is {want_q[:12]}... but {rel} digests to "
@@ -683,14 +689,17 @@ def source_binding_errors(doc, ctx: _Ctx):
                     f"{rel} has changed since this draft was written (sha256 {want[:12]}... -> "
                     f"{got[:12]}...) but no question-bearing field did (question_digest "
                     f"{want_q[:12]}... holds). The binding is intact; what moved is state, "
-                    f"media or geometry, including a swapped stimulus image.")
+                    f"media, geometry or page text. Page text and stimulus images are not compared, "
+                    f"so read them again.")
     bound_q = want_q or got_q
     if ctx.module is not None:
         if not bound_q:
             errs.append("the supplied capture questions have no verifiable source_module binding")
         elif question_digest(ctx.module) != bound_q:
-            errs.append("the supplied capture question_digest differs from source_module: "
-                        "the questions changed; re-draft and request a new approval")
+            why = ("the draft's digest does not cover the author's table cells"
+                   if bound_q == digest_before_cells(ctx.module) else "the questions changed")
+            errs.append(f"the supplied capture question_digest differs from source_module: "
+                        f"{why}; re-draft and request a new approval")
     return errs
 
 
