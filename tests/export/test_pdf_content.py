@@ -72,3 +72,22 @@ def test_pdf_qc_rejects_renderer_omissions(
     report = json.loads((out / ".qc.json").read_text(encoding="utf-8"))
     assert set(report) == set(PALETTES)
     assert all(row["missing"] == [["body", BODY[:90]]] for row in report.values())
+
+
+def test_table_columns_keep_words_whole_and_stay_inside_the_frame(make_config, need_fonts):
+    """Long tokens in four columns left the fifth a negative width."""
+    import module_pdf as B
+    from ltcore import config
+
+    B.PW.register_fonts(B.PW.resolve_faces(config.load(make_config()))[0])
+    theme = B.PW.LIGHT
+    token = "10.1002/synthetic.0000000000000000000000"
+    words = ["Cap", "hyperparathyroidism", "hypoparathyroidism", "thrombocytopenia", "duct",
+             "hypergammaglobulinaemia", "hypokalaemia"]
+    for row, whole in ((["short", *[token] * 4], 1), (words, len(words)), (["one", "two"], 2)):
+        table = B.grid([row], None, 0, theme, B.xstyles(theme))
+        assert abs(sum(table._argW) - (B.AVAIL_W - 26)) < 0.01
+        size = table._cellvalues[0][0].style.fontSize
+        assert 7.5 <= size <= 9 and (size == 9) == (row == ["one", "two"])
+        for word, width in list(zip(row, table._argW))[:whole]:
+            assert B.stringWidth(word, B.PW.SANS, size) <= width - 10

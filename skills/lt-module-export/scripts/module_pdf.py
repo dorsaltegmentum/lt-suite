@@ -659,8 +659,14 @@ def grid(rows, header, level, theme, st):
     # Pin narrow columns to word widths and redistribute remaining space proportionally.
     def longest(c):
         words = [w for r in rows + ([header] if header else []) for w in plain(r[c]).split()]
-        return max((stringWidth(w, PW.SANS_B, 9) for w in words), default=0) + 11
-    mins = [min(longest(c), 0.3 * W) for c in range(ncol)]
+        return max((stringWidth(w, PW.SANS_B, 9) for w in words), default=0)
+    need = [min(longest(c), 0.3 * W - 11) for c in range(ncol)]
+    # Smaller type, down to the citation size, comes before a break inside a word.
+    scale = min(1, max(7.5 / 9, (W - 11 * ncol) / (sum(need) or 1)))
+    mins = [n * scale + 11 for n in need]
+    while sum(mins) > W + 0.01:          # only the widest columns give way
+        cap = 0.95 * max(mins)
+        mins = [min(m, cap) for m in mins]
     pinned: set[int] = set()
     while True:
         short = {c for c in range(ncol) if c not in pinned and widths[c] < mins[c] - 0.01}
@@ -671,7 +677,9 @@ def grid(rows, header, level, theme, st):
         room = W - sum(mins[c] for c in pinned)
         tot = sum(widths[c] for c in free)
         widths = [mins[c] if c in pinned else widths[c] * room / tot for c in range(ncol)]
-    data = [[Paragraph(mk(t, theme), st["cell"]) for t in r] for r in rows]
+    cell, th = (ParagraphStyle(k, parent=st[k], fontSize=9 * scale, leading=11.9 * scale)
+                for k in ("cell", "th"))
+    data = [[Paragraph(mk(t, theme), cell) for t in r] for r in rows]
     style = [
         ("GRID", (0, 0), (-1, -1), 0.5, HexColor(theme["surface"])),
         ("ROWBACKGROUNDS", (0, 0), (-1, -1),
@@ -680,7 +688,7 @@ def grid(rows, header, level, theme, st):
         ("LEFTPADDING", (0, 0), (-1, -1), 5), ("RIGHTPADDING", (0, 0), (-1, -1), 5),
         ("TOPPADDING", (0, 0), (-1, -1), 3), ("BOTTOMPADDING", (0, 0), (-1, -1), 4)]
     if header:
-        data.insert(0, [Paragraph(mk(t, theme), st["th"]) for t in pad(header)])
+        data.insert(0, [Paragraph(mk(t, theme), th) for t in pad(header)])
         style[1] = ("ROWBACKGROUNDS", (0, 1), (-1, -1),
                     [HexColor(theme["base"]), HexColor(theme["mantle"])])
         style.append(("BACKGROUND", (0, 0), (-1, 0), HexColor(theme["surface"])))

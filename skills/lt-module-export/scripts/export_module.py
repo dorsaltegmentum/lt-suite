@@ -837,6 +837,8 @@ def build_module_page(
     ]
     if skipped:
         lines.append("- # Not drafted")
+        # Plain lines first: after a TODO heading they would read as part of that item.
+        skipped.sort(key=lambda row: row[1].get("status") == "blocked" and bool(row[1].get("todo")))
         for item, ans in skipped:
             todo = ans.get("todo") if ans.get("status") == "blocked" else None
             if todo:

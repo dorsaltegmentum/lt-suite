@@ -718,3 +718,11 @@ def test_reconciled_stale_pin_is_fatal(run,args,fixtures,tmp_path,pin):
     p=tmp_path/'reconciled.json';p.write_text(json.dumps(doc), encoding="utf-8", newline="\n")
     rc,out,err=run(*args('c1-r108',extra=['--reconciled',p]))
     assert rc==1 and pin in err and 're-run reconcile' in err
+
+
+def test_undrafted_lines_come_before_the_todo_items(run, args, tmp_path):
+    rc, _, err = run(*args("c1-r103", extra=["--week", "2"]))
+    assert rc == 0, err
+    page = (tmp_path / "out" / "module-page.md").read_text(encoding="utf-8")
+    rest = page[page.index("- # Not drafted"):]
+    assert 0 < rest.index("p4-31 — single-attempt-drag") < rest.index("- ## TODO")
