@@ -270,5 +270,5 @@ def test_a_byte_order_mark_changes_nothing(build_page, export_module, tmp_path, 
     page = tmp_path / "page.md"
     assert page.read_bytes().startswith(b"\xef\xbb\xbf")
     assert module_pdf.parse(page)[0]["title"] == module_pdf_qc.wants(page)[0]["title"] == "Lt/2**n and 5` [[1, 2]"
-    page.write_text("title:: Marked\n\n- a\n", encoding="utf-8")
+    page.write_text("title:: Marked\n\n- a\n", encoding="utf-8", newline="\n")
     assert export_module.graph_page_names(tmp_path, "logseq") == {"Marked": page}
