@@ -1201,6 +1201,20 @@ def render_fill_call(target: str, *, args: Mapping[str, Any], **options) -> dict
     return info
 
 
+def _delete_old(folder: Path) -> None:
+    """Delete rendered files older than a day: fill files hold drafted answers."""
+    import time
+    private_dir(folder)
+    with os.scandir(folder) as entries:
+        for e in entries:
+            try:
+                if (re.fullmatch(r".+-[0-9a-f]{8}-[0-9a-f]{8}\.js", e.name) and e.is_file(follow_symlinks=False)
+                        and time.time() - e.stat(follow_symlinks=False).st_mtime > 86400):
+                    os.unlink(e.path)
+            except OSError:
+                pass
+
+
 def _write(out_dir: Path, name: str, text: str) -> tuple[Path, str]:
     """Write a new file ``<name>-<sha8>-<random8>.js`` with mode 0600; never follow or reuse."""
     import hashlib
@@ -1385,6 +1399,8 @@ def render(target: str, *, form: str | None = None, stub: bool | None = None,
                          compress=compress, cache=cache, chunked=chunk_bytes is not None,
                          cacheable=cacheable, server=server or None)
     directory = out_dir_for(cfg, out_dir)
+    if directory == out_dir_for(cfg):  # Files under another --out-dir belong to a run.
+        _delete_old(directory)
     body_hash = None
     chunks = []
     if stub:

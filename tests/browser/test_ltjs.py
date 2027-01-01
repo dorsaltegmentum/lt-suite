@@ -979,6 +979,36 @@ def test_adapter_text_says_how_to_verify_in_a_new_tab_and_keeps_the_working_limi
     assert "One run at a time, no parallel requests; never enumerate courses or runs" in text
 
 
+def test_render_deletes_old_rendered_files_from_its_own_folder_only(tmp_path):
+    from ltcore import config
+    own, other = tmp_path / "js", tmp_path / "other"
+    names = ("fill-p3-0123abcd-4567cdef.js", "notes.js", "fill-p3-0123abcd-4567cdef.js.bak")
+    for folder in (own, other):
+        folder.mkdir(mode=0o700)
+        for name in names:
+            (folder / name).write_text("x", encoding="utf-8")
+            os.utime(folder / name, (1, 1))
+    target = tmp_path / "keep.js"
+    target.write_text("x", encoding="utf-8")
+    os.utime(target, (1, 1))
+    link = own / "link-0123abcd-4567cdef.js"
+    try:
+        link.symlink_to(target)
+    except OSError:
+        link = None
+    toml = tmp_path / "c.toml"
+    toml.write_text(f"[browser]\njs_tmp_dir = {json.dumps(str(own))}\n", encoding="utf-8", newline="\n")
+    cfg = config.load(toml)
+    fresh = Path(ltjs.render("guard", cfg=cfg)["path"])
+    ltjs.render("guard", cfg=cfg)
+    ltjs.render("guard", cfg=cfg, out_dir=other)
+    assert not (own / names[0]).exists()
+    assert fresh.exists() and target.exists()
+    assert all((own / name).exists() for name in names[1:])
+    assert link is None or link.is_symlink()
+    assert all((other / name).exists() for name in names)
+
+
 @pytest.mark.parametrize("flags", [("--form", "function", "--no-stub"),
                                    ("--form", "expression", "--cache"),
                                    ("--form", "expression", "--chunk-bytes", "20000")])
