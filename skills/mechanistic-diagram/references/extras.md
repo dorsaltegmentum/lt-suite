@@ -25,7 +25,7 @@ Give a third-party image generator a generic anatomy prompt only. Label with the
 
 ## Audit or a changed version
 
-- Audit an existing case: build it, then steps 6 and 7 of `SKILL.md`. For a picture with no case folder, grade it against `grammar.md` and the rubric.
+- Audit an existing case: build it, then steps 6 and 7 of `full-route.md`. For a picture with no case folder, grade it against `grammar.md` and the rubric.
 - `python3 E/diffviz.py CASE --accept` saves `accepted/`; later builds report changes. `python3 E/regress.py OLD NEW` proves two builds match.
 - `python3 E/make_artifact.py`, `floor.py`, `access.py`, `textrules.py`, `consistency.py` and `guideline.py` run one check each; see `--help`.
 

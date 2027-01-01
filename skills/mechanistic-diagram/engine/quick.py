@@ -190,7 +190,7 @@ def find_browser():
 
 def chrome(browser, page, folder, *flags):
     """Open one page headless in a throwaway profile with no network; returns what it printed."""
-    (folder / "page.html").write_text(page, encoding="utf-8")
+    (folder / "page.html").write_text(page, encoding="utf-8", newline="\n")
     cmd = [browser, "--headless=new", "--disable-gpu", "--hide-scrollbars", "--no-first-run", "--no-default-browser-check",
            "--disable-extensions", "--disable-sync", "--disable-background-networking", "--disable-component-update",
            "--host-resolver-rules=MAP * ~NOTFOUND", f"--user-data-dir={folder / 'profile'}", "--virtual-time-budget=20000"]
@@ -205,10 +205,20 @@ def chrome(browser, page, folder, *flags):
     return r.stdout.decode("utf-8", "replace")
 
 
+def lab_colour(direction, theme):
+    """The colour of an up or down arrow, moved away from the box fills until it reads on all of them."""
+    dark = themes.is_dark(theme)
+    L, C, hue = themes.srgb_to_oklch(theme["roles"][themes.LAB_ROLE_DARK[direction]][1] if dark
+                                     else themes.accent(themes.LAB_ACCENT[direction], theme))
+    fills = [theme["key_fill"], *(theme["roles"][r][0] for r in themes.ROLES)]
+    while 0 < L < 1 and min(themes.contrast(themes.oklch_to_hex(L, C, hue), f) for f in fills) < 4.5:
+        L += 0.02 if dark else -0.02
+    return themes.oklch_to_hex(min(max(L, 0), 1), C, hue)
+
+
 def draw(browser, case, theme, folder):
     """Lay the case out and draw it: {svg, w, h, page, scale, pt, crossings, hits}."""
-    lab = {m: theme["roles"][themes.LAB_ROLE_DARK[d]][1] if themes.is_dark(theme)
-           else themes.accent(themes.LAB_ACCENT[d], theme) for d, m in themes.LAB_MARK.items()}
+    lab = {mark: lab_colour(d, theme) for d, mark in themes.LAB_MARK.items()}
     data = {**case, "mark": MARK, "theme": theme, "lab": lab, "names": themes.ROLE_NAME,
             "icons": {r: ICONS[i] for r, i in themes.ROLE_ICON.items()}}
     dom = chrome(browser, layout_page(data), folder, "--dump-dom")
@@ -245,12 +255,12 @@ def main(argv=None):
     out = (args.out or args.case.parent).resolve()
     files = {ext: out / f"{args.case.stem}.{ext}" for ext in ("svg", "pdf", "png")}
     try:
-        case, errors = parse(args.case.read_text(encoding="utf-8-sig"))
+        case, errors = parse(args.case.read_text(encoding="utf-8").removeprefix("\ufeff"))
         theme = themes.THEMES[args.palette or themes.print_palette()]
         ours = files["svg"].is_file() and MARK in files["svg"].read_text(encoding="utf-8", errors="replace")
     except (OSError, ValueError, style.StyleError) as ex:
         case, errors, ours = None, [str(ex)], False
-    if taken := [p for p in files.values() if p.exists() and not ours and not args.check]:
+    if case and (taken := [p for p in files.values() if p.exists() and not ours and not args.check]):
         errors.append(f"{taken[0]} exists and is not from this command; name another folder with --out")
     if errors:
         say(errors)
@@ -267,7 +277,7 @@ def main(argv=None):
                 chrome(browser, print_page(fig, case["title"]), tmp, f"--print-to-pdf={tmp / 'fig.pdf'}", "--no-pdf-header-footer",
                        f"--screenshot={tmp / 'fig.png'}", f"--window-size={fig['w']:.0f},{fig['h']:.0f}",
                        "--force-device-scale-factor=2")
-                (tmp / "fig.svg").write_text(fig["svg"], encoding="utf-8")
+                (tmp / "fig.svg").write_text(fig["svg"], encoding="utf-8", newline="\n")
                 if not all((tmp / f"fig.{ext}").is_file() for ext in files):
                     raise BrowserError("the browser wrote no PDF or PNG")
                 out.mkdir(parents=True, exist_ok=True)

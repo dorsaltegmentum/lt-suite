@@ -39,7 +39,7 @@ def run(tmp_path, monkeypatch, capsys):
         monkeypatch.setattr(quick, "find_browser", lambda: BROWSER)
 
     def go(text, *flags):
-        (tmp_path / "case.txt").write_text(text, encoding="utf-8")
+        (tmp_path / "case.txt").write_text(text, encoding="utf-8", newline="\n")
         code = quick.main([str(tmp_path / "case.txt"), *flags])
         return code, capsys.readouterr().out
     return go
@@ -79,6 +79,20 @@ def test_an_error_names_the_line_and_what_was_expected(run, tmp_path, old, new, 
     assert any(ln.startswith(f"line {line}:") and expected in ln for ln in out.splitlines()), out
 
 
+def test_the_text_shown_in_the_skill_is_a_valid_case():
+    skill = (quick.ENGINE.parent / "SKILL.md").read_text(encoding="utf-8")
+    case, errors = quick.parse(re.search(r"```text\n(.*?)```", skill, re.S)[1])
+    assert errors == [] and quick.problems(case) == []
+
+
+@pytest.mark.parametrize("palette", quick.themes.final_palettes())
+def test_the_up_and_down_arrows_read_on_every_box(palette):
+    theme = quick.themes.THEMES[palette]
+    for direction in quick.themes.LAB_MARK:
+        colour = quick.lab_colour(direction, theme)
+        assert min(quick.themes.contrast(colour, theme["roles"][r][0]) for r in quick.themes.ROLES) >= 4.5
+
+
 def test_a_finding_without_an_arrow_into_it_is_a_problem():
     case, errors = quick.parse(SMALL.replace("x -> y", "y -> x"))
     assert not errors
@@ -99,9 +113,9 @@ def test_a_browser_that_fails_is_exit_4(run, tmp_path, monkeypatch):
 
 
 def test_another_file_of_the_same_name_is_kept(run, tmp_path):
-    (tmp_path / "case.pdf").write_text("my notes")
+    (tmp_path / "case.pdf").write_text("my notes", encoding="utf-8", newline="\n")
     code, out = run(SMALL)
-    assert code == 2 and "--out" in out and (tmp_path / "case.pdf").read_text() == "my notes"
+    assert code == 2 and "--out" in out and (tmp_path / "case.pdf").read_text(encoding="utf-8") == "my notes"
 
 
 def test_the_page_policy_allows_no_network_and_escapes_the_text():
@@ -151,7 +165,7 @@ def test_a_case_too_big_for_a4_names_where_to_split_and_check_writes_nothing(run
 
 
 def test_it_runs_without_any_installed_package(tmp_path):
-    (tmp_path / "case.txt").write_text("nothing\n")
+    (tmp_path / "case.txt").write_text("nothing\n", encoding="utf-8", newline="\n")
     r = subprocess.run([sys.executable, "-S", str(ENGINE / "quick.py"), str(tmp_path / "case.txt")],
-                       capture_output=True, text=True, timeout=60)
+                       capture_output=True, encoding="utf-8", text=True, timeout=60)
     assert r.returncode == 2 and "line 1:" in r.stdout, r.stderr

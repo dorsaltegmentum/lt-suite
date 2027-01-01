@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Layout and drawing for quick.py: measures the case in its own fonts, lays it out with elkjs several ways,
 // keeps the drawing whose text is largest on A4, and leaves it in the page as JSON.
-const FS = 14, LH = 18, TAG = 12, PAD = 10, BAND = 38, MARGIN = 14, ROW = 24
+const FS = 14, LH = 18, TAG = 13, PAD = 9, BAND = 38, MARGIN = 12, ROW = 24
 const PAGES = { portrait: [538.6, 785.2], landscape: [785.2, 538.6] }   // A4 inside 10 mm margins, in pt
 const MAX_SCALE = 0.86                                                  // body text stops growing at 12 pt
 const KEY_ARROWS = { stim: "Causes or increases", req: "Is needed for", inh: "Blocks or reduces", excl: "Argues against" }
@@ -25,28 +25,33 @@ function wrap(text, max, weight, size = FS, family = SANS) {
 }
 // the narrowest box that needs no extra line, so lines come out even and no word is left alone
 function sizeBox(b, max) {
-  const weight = b.flags.includes("key") ? 700 : 500, k = wrap(b.text, max, weight).length
-  let w = max
+  const weight = b.flags.includes("key") ? 700 : 500, flags = b.flags.filter(f => f !== "key").map(f => f.replace("_", " "))
+  const tagWeight = flags.length ? 700 : 500, tags = wrap([D.names[b.role], ...flags].join(" · "), 147, tagWeight, TAG)
+  const tagWidth = Math.max(...tags.map(l => TAG + 5 + width(l, TAG, tagWeight)))
+  let w = Math.max(max, tagWidth)
+  const k = wrap(b.text, w, weight).length
   while (w > 60 && wrap(b.text, w - 4, weight).length === k) w -= 4
-  const lines = wrap(b.text, w, weight), flags = b.flags.filter(f => f !== "key").map(f => f.replace("_", " "))
-  const tag = [D.names[b.role], ...flags].join(" · ")
-  const inner = Math.max(TAG + 5 + width(tag, TAG, flags.length ? 700 : 500), ...lines.map(l => width(l, FS, weight)))
-  return { ...b, weight, lines, tag, flagged: flags.length > 0, w: Math.ceil(inner) + 2 * PAD, h: 2 * PAD + LH * k + 12 }
+  const lines = wrap(b.text, w, weight), inner = Math.max(tagWidth, ...lines.map(l => width(l, FS, weight)))
+  return { ...b, weight, lines, tags, tagWeight, w: Math.ceil(inner) + 2 * PAD, h: 2 * PAD + LH * (tags.length + k) - 5 }
 }
-async function layout(max, dir, order) {
+async function layout(max, dir, seed) {
   const stages = D.stages.map((s, i) => ({ ...s, n: i + 1, tw: 24 + width(s.title, FS, 700, MONO), boxes: s.boxes.map(b => sizeBox(b, max)) }))
+  const space = {   // given to every stage as well: elk does not pass spacing down
+    "elk.spacing.nodeNode": "18", "elk.layered.spacing.nodeNodeBetweenLayers": "28", "elk.layered.spacing.edgeNodeBetweenLayers": "15",
+    "elk.layered.spacing.edgeEdgeBetweenLayers": "9", "elk.spacing.edgeNode": "12",
+  }
   const g = await new ELK().layout({
     id: "root",
     layoutOptions: {
       "elk.algorithm": "layered", "elk.direction": dir, "elk.edgeRouting": "ORTHOGONAL", "elk.hierarchyHandling": "INCLUDE_CHILDREN",
-      "elk.padding": "[top=0,left=0,bottom=0,right=0]", "elk.spacing.nodeNode": "20", "elk.layered.spacing.nodeNodeBetweenLayers": "36",
-      "elk.layered.spacing.edgeNodeBetweenLayers": "20", "elk.layered.spacing.edgeEdgeBetweenLayers": "10", "elk.spacing.edgeNode": "12",
-      "elk.layered.thoroughness": "30", "elk.layered.nodePlacement.strategy": "NETWORK_SIMPLEX", "elk.layered.considerModelOrder.strategy": order,
+      "elk.padding": "[top=0,left=0,bottom=0,right=0]", ...space,
+      "elk.layered.thoroughness": "30", "elk.layered.nodePlacement.strategy": "NETWORK_SIMPLEX",
+      "elk.layered.considerModelOrder.strategy": "NODES_AND_EDGES", "elk.randomSeed": String(seed),
       "elk.json.edgeCoords": "ROOT", "elk.json.shapeCoords": "ROOT",
     },
     children: stages.map(s => ({
       id: "stage " + s.n,
-      layoutOptions: { "elk.padding": `[top=${BAND},left=${MARGIN},bottom=${MARGIN},right=${MARGIN}]`,
+      layoutOptions: { ...space, "elk.padding": `[top=${BAND},left=${MARGIN},bottom=${MARGIN},right=${MARGIN}]`,
         "elk.nodeSize.constraints": "MINIMUM_SIZE", "elk.nodeSize.minimum": `(${s.tw + 24},60)` },
       children: s.boxes.map(b => ({ id: b.id, width: b.w, height: b.h })),
     })),
@@ -61,6 +66,8 @@ async function layout(max, dir, order) {
   })
   const arrows = g.edges.map((e, i) => ({ ...D.arrows[i], pts: straight(e.sections[0]), tag: e.labels?.[0] }))
   const fig = { stages, arrows, w: g.width, h: g.height, hits: [] }
+  // a later stage above an earlier one in the same column reads in the wrong order
+  fig.disorder = stages.filter((s, i) => stages.slice(0, i).some(e => e.x < s.x + s.w && s.x < e.x + e.w && s.y < e.y)).length
   fig.crossings = countCrossings(arrows)
   for (const s of stages) placeTitle(s, fig)
   for (const e of arrows) for (const b of stages.flatMap(s => s.boxes))
@@ -68,12 +75,15 @@ async function layout(max, dir, order) {
   return fig
 }
 const rect = c => ({ x: c.x, y: c.y, w: c.width, h: c.height })
-// elk leaves steps of a pixel or less where an arrow enters a stage: level them
+// elk leaves steps of a pixel or less where an arrow enters a stage, and a small one before a head: level them
 function straight(s) {
   const p = [s.startPoint, ...(s.bendPoints || []), s.endPoint].map(q => ({ ...q }))
   for (let i = 1; i < p.length; i++)
     if (Math.abs(p[i].x - p[i - 1].x) < Math.abs(p[i].y - p[i - 1].y)) p[i].x = p[i - 1].x; else p[i].y = p[i - 1].y
-  return p.filter((q, i) => !i || i === p.length - 1 || !(p[i - 1].x === q.x && q.x === p[i + 1].x) && !(p[i - 1].y === q.y && q.y === p[i + 1].y))
+  const corners = p => p.filter((q, i) => !i || i === p.length - 1 || !["x", "y"].some(k => p[i - 1][k] === q[k] && q[k] === p[i + 1][k]))
+  const out = corners(p), [c, b, a] = out.slice(-3)
+  if (out.length > 3) for (const k of ["x", "y"]) if (a[k] === b[k] && Math.abs(b[k] - c[k]) < 8) a[k] = b[k] = c[k]
+  return corners(out)
 }
 const segments = p => p.slice(1).map((b, i) => ({ x: Math.min(p[i].x, b.x), y: Math.min(p[i].y, b.y), w: Math.abs(p[i].x - b.x), h: Math.abs(p[i].y - b.y) }))
 const cuts = (a, b, m = 0) => a.x < b.x + b.w + m && a.x + a.w > b.x - m && a.y < b.y + b.h + m && a.y + a.h > b.y - m
@@ -100,7 +110,7 @@ function key(w) {
   if (D.stages.some(s => s.boxes.some(b => /[↑↓]/.test(b.text)))) items.push({ lab: true, text: "Above or below normal" })
   const col = Math.ceil(Math.max(...items.map(i => 46 + width(i.text, TAG))) + 16)
   const cols = Math.max(1, Math.min(items.length, Math.floor((w - 16) / col))), rows = Math.ceil(items.length / cols)
-  return { items, col, rows, w: cols * col + 16, h: rows * ROW + 36 }
+  return { items, col, rows, w: Math.max(w, cols * col + 16), h: rows * ROW + 36 }
 }
 // title on top, key below or beside, whichever leaves larger text, on the better of the two pages
 function compose(fig) {
@@ -126,7 +136,7 @@ const frame = (r, role, bold, w = 7) => { const [fill, stroke] = T.roles[role]
 const panel = (r, fill, stroke) => `<rect x="${num(r.x)}" y="${num(r.y)}" width="${num(r.w)}" height="${num(r.h)}" rx="10" fill="${fill}" stroke="${stroke}"/>`
 function arrow(pts, kind) {
   const [colour, dash, head] = T.edges[kind], p = pts.map(q => ({ ...q })), end = p.at(-1), from = p.at(-2)
-  const back = head === "tee" ? 5 : 11, len = Math.hypot(end.x - from.x, end.y - from.y) || 1
+  const back = head === "tee" ? 5 : 10, len = Math.hypot(end.x - from.x, end.y - from.y) || 1
   const ux = (end.x - from.x) / len, uy = (end.y - from.y) / len
   end.x -= ux * back; end.y -= uy * back
   let d = `M${num(p[0].x)} ${num(p[0].y)}`
@@ -137,14 +147,14 @@ function arrow(pts, kind) {
     if (c) d += `Q${num(b.x)} ${num(b.y)} ${num(b.x + (c.x - b.x) / l2 * r)} ${num(b.y + (c.y - b.y) / l2 * r)}`
   }
   const at = (along, side) => `${num(end.x + ux * along - uy * side)} ${num(end.y + uy * along + ux * side)}`
-  const tip = head === "tee" ? `<path d="M${at(0, -7)}L${at(0, 7)}" stroke="${colour}" stroke-width="3"/>` : `<path d="M${at(0, -4.5)}L${at(9, 0)}L${at(0, 4.5)}z" fill="${colour}"/>`
+  const tip = head === "tee" ? `<path d="M${at(0, -7)}L${at(0, 7)}" stroke="${colour}" stroke-width="3"/>` : `<path d="M${at(0, -4.5)}L${at(8, 0)}L${at(0, 4.5)}z" fill="${colour}"/>`
   const line = dash ? ` stroke-dasharray="${dash === true ? "5 3.5" : dash}"${dash === true ? "" : ' stroke-linecap="round"'}` : ""
   return `<path d="${d}" fill="none" stroke="${colour}" stroke-width="1.6"${line}/>${tip}`
 }
 function box(b) {
   const x = b.x + PAD, out = [`<title>Source: ${esc(b.source)}</title>`, frame(b, b.role, b.weight === 700), icon(b.role, x - 1, b.y + PAD - 2, TAG + 2),
-    text(b.tag, x + TAG + 5, b.y + PAD + 9, { size: TAG, weight: b.flagged ? 700 : 500, fill: T.roles[b.role][2] })]
-  b.lines.forEach((l, i) => out.push(text(l, x, b.y + PAD + 9 + LH * (i + 1), { weight: b.weight, fill: T.roles[b.role][2] })))
+    ...b.tags.map((l, i) => text(l, x + TAG + 5, b.y + PAD + 10 + LH * i, { size: TAG, weight: b.tagWeight, fill: T.roles[b.role][2] }))]
+  b.lines.forEach((l, i) => out.push(text(l, x, b.y + PAD + 10 + LH * (b.tags.length + i), { weight: b.weight, fill: T.roles[b.role][2] })))
   return `<g class="box">${out.join("")}</g>`
 }
 function keySvg(k) {
@@ -176,8 +186,8 @@ async function figure() {
   SANS = `'${T.sans}', '${T.mono}', Arial, sans-serif`; MONO = `'${T.mono}', Consolas, monospace`
   await Promise.all([[500, SANS], [700, SANS], [700, MONO]].map(([w, f]) => document.fonts.load(`${w} 14px ${f}`)))
   let best
-  for (const max of [150, 190, 230]) for (const dir of ["DOWN", "RIGHT"]) for (const order of ["NODES_AND_EDGES", "NONE"]) {
-    const f = compose(await layout(max, dir, order)), score = f.pt - 0.3 * f.crossings - 3 * f.hits.length
+  for (const max of [130, 150, 190]) for (const dir of ["DOWN", "RIGHT"]) for (const seed of [1, 2, 3, 4, 5, 6]) {
+    const f = compose(await layout(max, dir, seed)), score = f.pt - 0.3 * f.crossings - 0.4 * f.disorder - 3 * f.hits.length
     if (!best || score > best.score + 0.01) best = { ...f, score }
   }
   return { svg: svg(best), w: best.w, h: best.h, page: best.page, scale: best.scale, pt: best.pt, crossings: best.crossings, hits: best.hits }
