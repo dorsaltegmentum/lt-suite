@@ -77,7 +77,7 @@ test('rx-guard: commit wordings blocked on a button', () => {
   const { reaches } = setup();
   const texts = ['Submission', 'Final submission', 'Resubmission', 'Final answers', 'Lock in', 'Lock answer', 'Lock my answers',
     'End attempt', 'End module', 'End the quiz', 'Close attempt', 'Submit1', 'btnSubmit', 'Completing', 'Attempt complete',
-    'Finish later', 'Complete my coursework', 'Submitted', 'Completed', 'Finished', 'Hand-in', 'Turn in'];
+    'Finish later', 'Complete my coursework', 'Submitted', 'Completed', 'Finished', 'Hand-in', 'Turn in', 'Send answers', 'Send my answer'];
   assert.deepEqual(texts.filter(text => reaches('button', { text })), []);
 });
 

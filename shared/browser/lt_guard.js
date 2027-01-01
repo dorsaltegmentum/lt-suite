@@ -69,7 +69,7 @@
   const STRONG = '(?:re-?)?submit(?:s|ting)?|commit(?:s|ting)?|finali[sz](?:es?|ing)';
   const NOUNS = '|checkpoint|final\\s+answers?';
   const THE = '\\s+(?:(?:the|this|all|my|your)\\s+)?';
-  const VERBS = STRONG + '|finish|complete|(?:hand|turn)[\\s-]*(?:it[\\s-]*)?in|lock[\\s-]+in|lock' + THE + 'answers?|' +
+  const VERBS = STRONG + '|finish|complete|(?:hand|turn)[\\s-]*(?:it[\\s-]*)?in|lock[\\s-]+in|(?:lock|send)' + THE + 'answers?|' +
     '(?:end|close)' + THE + 'attempt|end' + THE + '(?:module|test|quiz|exam|run)';
   const NAMED = words(STRONG + NOUNS, 'i');
   const VERB = words(VERBS + NOUNS, 'i');
