@@ -424,3 +424,14 @@ def test_an_edited_plan_file_never_steers_the_tab(rig):
     rig.kit.write(path, dict(good, stop_before_page=None, checkpoint_pages=[], pages=[]))
     assert rig.run()[0] == 0
     assert rig.tab.plan == good == rig.kit.read(rig.payload())["plan"]
+
+
+def test_an_open_dialog_goes_to_the_user(rig):
+    rig.setup(text_pages(1))
+
+    def use(tab_id):
+        raise BrowserError("dialog", "the tab does not answer; close any dialog that is open in it")
+    rig.tab.use = use
+    code, out = rig.run()
+    assert code == 2 and "0 of 1" in out and "log: " in out
+    assert "Ask the user to close the dialog, then run the same command" in out

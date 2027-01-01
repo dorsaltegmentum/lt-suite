@@ -492,13 +492,15 @@ def go(args) -> int:
             return run.finish(f"{e}", 2)
         return run.finish(f"{e} Use references/tool-route.md.", 4)
     with browser:
-        tab = run.tab(browser)
-        if tab is None:
-            return run.finish(f"no open tab shows this run. Ask the user to open {run.mod.get('source_url')}", 2)
-        browser.use(tab)
         try:
+            tab = run.tab(browser)
+            if tab is None:
+                return run.finish(f"no open tab shows this run. Ask the user to open {run.mod.get('source_url')}", 2)
+            browser.use(tab)
             run.fill(browser)
         except chrome.BrowserError as e:
+            if e.code == "dialog":
+                return run.finish(f"{e}. Ask the user to close the dialog, then run the same command.", 2)
             if e.code == "save-pending":   # only the user may drop or keep what that tab holds
                 return run.finish(f"{e} Ask the user to check and reload that tab, then run the same command.", 2)
             return run.finish(str(e))
