@@ -41,6 +41,7 @@ from icons import ICONS  # noqa: E402
 KINDS = {"->": "stim", "-|": "inh", "-x": "excl", "..": "req"}
 FLAGS = ("key", *themes.FLAG_ORDER)
 MIN_PT = 7
+EDGE = 20    # empty px round the PNG; the PDF has its page margin
 MARK = "<!-- lt-suite quick.py: change the text file and run it again -->"
 BOX = re.compile(r"(\w+): *(.+?) *\| *([^|=]+?)(?: *= *(.+))?")
 ARROW = re.compile(r"(\w+) *(->|-\||-x|\.\.) *(\w+)(?:: *(.+))?")
@@ -92,8 +93,9 @@ def parse(text):
             elif not case["stages"]:
                 bad(n, "a box before the first stage; expected '[id] STAGE TITLE' above it")
             else:
-                boxes[nid] = {"id": nid, "text": BIND(words), "role": role, "flags": flags,
-                              "source": own or source, "line": n}
+                why = own if set(flags) - {"key"} else ""
+                boxes[nid] = {"id": nid, "text": BIND(words), "role": role, "flags": flags, "why": BIND(why) if why else "",
+                              "source": (why and source) or own or source, "line": n}
                 case["stages"][-1]["boxes"].append(boxes[nid])
         else:
             bad(n, "expected '[id] STAGE TITLE', 'id: text | role flags = source' or 'a -> b: label' "
@@ -130,6 +132,9 @@ def problems(case):
             found.append((b["line"], f"no arrow ends in {b['id']}; join it to its cause or delete it"))
         elif b["id"] not in into | out_of:
             found.append((b["line"], f"no arrow at {b['id']}"))
+    role = {b["id"]: b["role"] for s in case["stages"] for b in s["boxes"]}
+    found += [(e["line"], f"{e['b']} already points at the step it acts on; delete this arrow") for e in case["arrows"]
+              if (role[e["a"]], role[e["b"]]) == ("dx", "tx") and e["b"] in out_of]
     return found
 
 
@@ -176,7 +181,7 @@ def print_page(fig, title):
             f"font-src data:\"><style>{_fonts_css()}@page{{size:A4 {fig['page']};margin:10mm}}"
             "html,body{margin:0}svg{display:block;margin:0 auto}"
             f"@media print{{svg{{width:{fig['w'] * fig['scale']:.2f}pt;height:{fig['h'] * fig['scale']:.2f}pt}}}}"
-            "@media screen{svg{width:100vw;height:100vh}}</style>")
+            f"@media screen{{svg{{width:calc(100vw - {2 * EDGE}px);height:calc(100vh - {2 * EDGE}px);padding:{EDGE}px}}}}</style>")
     return _html(head, fig["svg"], title)
 
 
@@ -275,7 +280,7 @@ def main(argv=None):
             fig = draw(browser, case, theme, tmp)
             if not args.check:
                 chrome(browser, print_page(fig, case["title"]), tmp, f"--print-to-pdf={tmp / 'fig.pdf'}", "--no-pdf-header-footer",
-                       f"--screenshot={tmp / 'fig.png'}", f"--window-size={fig['w']:.0f},{fig['h']:.0f}",
+                       f"--screenshot={tmp / 'fig.png'}", f"--window-size={fig['w'] + 2 * EDGE:.0f},{fig['h'] + 2 * EDGE:.0f}",
                        "--force-device-scale-factor=2")
                 (tmp / "fig.svg").write_text(fig["svg"], encoding="utf-8", newline="\n")
                 if not all((tmp / f"fig.{ext}").is_file() for ext in files):
@@ -287,8 +292,8 @@ def main(argv=None):
         print(f"The browser failed ({browser}): {ex}")
         return 4
     found = [f"line {n}: {text}" for n, text in sorted(problems(case) + [tuple(h) for h in fig["hits"]])]
-    if fig["pt"] < MIN_PT:
-        found.insert(0, f"the text is under {MIN_PT} pt: {split_hint(case['stages'])}")
+    if round(fig["pt"], 1) < MIN_PT:
+        found.insert(0, f"the text is under {MIN_PT} pt: shorten the longest chain and its labels, or {split_hint(case['stages'])}")
     say([*([] if args.check else [f"wrote {files['svg']}, .pdf, .png"]),
          f"smallest text {fig['pt']:.1f} pt on A4 {fig['page']}, {fig['crossings']} crossings", *found])
     return 1 if found else 0

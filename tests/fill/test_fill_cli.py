@@ -649,7 +649,7 @@ def test_scripts_left_by_a_killed_command_are_deleted(rig, tmp_path):
     js, mine = tmp_path / "js", tmp_path / "notes.js"
     rig.kit.config(f"[browser]\njs_tmp_dir = '{js}'\n")
     rig.setup(text_pages(2))
-    mine.write_text("keep", encoding="utf-8")
+    mine.write_text("keep", encoding="utf-8", newline="\n")
     unlink = type(mine).unlink
     rig.tab.error[1] = KeyboardInterrupt()
     with pytest.MonkeyPatch.context() as mp, pytest.raises(KeyboardInterrupt):   # SIGKILL: nothing is cleaned up

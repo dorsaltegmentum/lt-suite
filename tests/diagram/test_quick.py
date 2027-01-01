@@ -146,6 +146,30 @@ def test_the_worked_example_is_drawn_on_one_page(run, tmp_path):
 
 
 @needs_browser
+def test_the_reason_of_a_flag_is_printed_in_its_box(run, tmp_path):
+    code, out = run(SMALL.replace("Finding | sign", "Finding | sign pitfall = looks like something else"))
+    assert code == 0, out
+    svg = ElementTree.fromstring((tmp_path / "case.svg").read_text(encoding="utf-8"))
+    words = " ".join(t.text for t in svg.iter("{http://www.w3.org/2000/svg}text"))
+    assert "looks like something else" in words and "notes" not in words
+    assert "Source: notes" in "".join(svg.itertext())
+
+
+@pytest.mark.parametrize("pt, code", [(6.96, 0), (6.94, 1)])
+def test_the_size_limit_agrees_with_the_printed_size(run, monkeypatch, pt, code):
+    monkeypatch.setattr(quick, "find_browser", lambda: "a browser")
+    monkeypatch.setattr(quick, "draw", lambda *_: {"pt": pt, "page": "portrait", "crossings": 0, "hits": []})
+    got, out = run(SMALL, "--check")
+    assert got == code and ("smallest text 7.0 pt" in out) == (code == 0), out
+
+
+def test_a_diagnosis_joined_to_a_drug_that_has_its_target_is_a_problem():
+    case, errors = quick.parse(SMALL + "d: Disease | dx\nt: Drug | tx\nr: Rest | tx\ny -> d\nt -| x\nd -> t\nd -> r\n")
+    assert errors == []
+    assert [text for _, text in quick.problems(case)] == ["t already points at the step it acts on; delete this arrow"]
+
+
+@needs_browser
 def test_markup_in_the_text_is_drawn_as_text(run, tmp_path):
     code, out = run(SMALL.replace("Cause of it", "K < 3 & <script>alert(1)</script>"))
     assert code == 0, out

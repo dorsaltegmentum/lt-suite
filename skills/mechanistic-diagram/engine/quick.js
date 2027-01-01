@@ -2,10 +2,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Layout and drawing for quick.py: measures the case in its own fonts, lays it out with elkjs several ways,
 // keeps the drawing whose text is largest on A4, and leaves it in the page as JSON.
-const FS = 14, LH = 18, TAG = 13, PAD = 9, BAND = 38, MARGIN = 12, ROW = 24
+const FS = 14, LH = 18, TAG = 13, PAD = 9, BAND = 38, MARGIN = 12, ROW = 24, GAP = 7
 const PAGES = { portrait: [538.6, 785.2], landscape: [785.2, 538.6] }   // A4 inside 10 mm margins, in pt
 const MAX_SCALE = 0.86                                                  // body text stops growing at 12 pt
-const KEY_ARROWS = { stim: "Causes or increases", req: "Is needed for", inh: "Blocks or reduces", excl: "Argues against" }
+const KEY_ARROWS = { stim: "Causes or leads to", req: "Is needed for", inh: "Blocks or reduces", excl: "Argues against" }
 const pen = document.createElement("canvas").getContext("2d")
 const esc = s => s.replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c])
 const num = v => +v.toFixed(1)
@@ -31,11 +31,13 @@ function sizeBox(b, max) {
   let w = Math.max(max, tagWidth)
   const k = wrap(b.text, w, weight).length
   while (w > 60 && wrap(b.text, w - 4, weight).length === k) w -= 4
-  const lines = wrap(b.text, w, weight), inner = Math.max(tagWidth, ...lines.map(l => width(l, FS, weight)))
-  return { ...b, weight, lines, tags, tagWeight, w: Math.ceil(inner) + 2 * PAD, h: 2 * PAD + LH * (tags.length + k) - 5 }
+  const lines = wrap(b.text, w, weight), why = b.why ? wrap(b.why, w, 500, TAG) : []
+  const inner = Math.max(tagWidth, ...lines.map(l => width(l, FS, weight)), ...why.map(l => width(l, TAG)))
+  return { ...b, weight, lines, why, tags, tagWeight, w: Math.ceil(inner) + 2 * PAD, h: 2 * PAD + LH * (tags.length + k + why.length) - 5 + (why.length ? GAP : 0) }
 }
-async function layout(max, dir, seed) {
+async function layout(max, dir, seed, even) {
   const stages = D.stages.map((s, i) => ({ ...s, n: i + 1, tw: 24 + width(s.title, FS, 700, MONO), boxes: s.boxes.map(b => sizeBox(b, max)) }))
+  if (even) for (const s of stages) { const w = Math.max(...s.boxes.map(b => b.w)); for (const b of s.boxes) b.w = w }
   const space = {   // given to every stage as well: elk does not pass spacing down
     "elk.spacing.nodeNode": "18", "elk.layered.spacing.nodeNodeBetweenLayers": "28", "elk.layered.spacing.edgeNodeBetweenLayers": "15",
     "elk.layered.spacing.edgeEdgeBetweenLayers": "9", "elk.spacing.edgeNode": "12",
@@ -155,6 +157,9 @@ function box(b) {
   const x = b.x + PAD, out = [`<title>Source: ${esc(b.source)}</title>`, frame(b, b.role, b.weight === 700), icon(b.role, x - 1, b.y + PAD - 2, TAG + 2),
     ...b.tags.map((l, i) => text(l, x + TAG + 5, b.y + PAD + 10 + LH * i, { size: TAG, weight: b.tagWeight, fill: T.roles[b.role][2] }))]
   b.lines.forEach((l, i) => out.push(text(l, x, b.y + PAD + 10 + LH * (b.tags.length + i), { weight: b.weight, fill: T.roles[b.role][2] })))
+  const y = b.y + PAD + 10 + LH * (b.tags.length + b.lines.length) + GAP   // the reason of a flag, under a thin rule
+  if (b.why.length) out.push(`<path d="M${num(x)} ${num(y - 15)}H${num(b.x + b.w - PAD)}" stroke="${T.roles[b.role][1]}"/>`)
+  b.why.forEach((l, i) => out.push(text(l, x, y + LH * i, { size: TAG, fill: T.roles[b.role][2] })))
   return `<g class="box">${out.join("")}</g>`
 }
 function keySvg(k) {
@@ -186,8 +191,8 @@ async function figure() {
   SANS = `'${T.sans}', '${T.mono}', Arial, sans-serif`; MONO = `'${T.mono}', Consolas, monospace`
   await Promise.all([[500, SANS], [700, SANS], [700, MONO]].map(([w, f]) => document.fonts.load(`${w} 14px ${f}`)))
   let best
-  for (const max of [130, 150, 190]) for (const dir of ["DOWN", "RIGHT"]) for (const seed of [1, 2, 3, 4, 5, 6]) {
-    const f = compose(await layout(max, dir, seed)), score = f.pt - 0.3 * f.crossings - 0.4 * f.disorder - 3 * f.hits.length
+  for (const max of [130, 150, 190]) for (const dir of ["DOWN", "RIGHT"]) for (const even of [true, false]) for (const seed of [1, 2, 3, 4]) {
+    const f = compose(await layout(max, dir, seed, even)), score = f.pt + 0.3 * even - 0.3 * f.crossings - 0.4 * f.disorder - 3 * f.hits.length
     if (!best || score > best.score + 0.01) best = { ...f, score }
   }
   return { svg: svg(best), w: best.w, h: best.h, page: best.page, scale: best.scale, pt: best.pt, crossings: best.crossings, hits: best.hits }
