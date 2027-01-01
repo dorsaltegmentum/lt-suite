@@ -3,6 +3,8 @@
 """Shared pytest setup for every test area.
 
 - Puts shared/ on sys.path, so tests import ``ltcore`` the way skills do.
+- Gives each test folder its own sys.path and its own copy of the repository's modules,
+  so one pytest process runs every folder as a separate process would.
 - ``@pytest.mark.requires_bin("node", "rsvg-convert")`` skips a test unless every
   named program is on PATH.
 - Every test runs with the lt-suite environment variables removed and the XDG and
@@ -28,6 +30,61 @@ if str(SHARED) not in sys.path:
 # Bind the package before skill entry points prepend their generated copies.
 # Each copy contains only its skill's closure; the integrated suite needs shared/.
 import ltcore  # noqa: E402,F401
+
+TESTS = REPO / "tests"
+SOURCES = tuple(str(REPO / name) + os.sep for name in ("shared", "skills", "tools", "tests"))
+BASE_PATH = sys.path[:]
+_area = None
+_areas: dict[str, tuple[list, dict]] = {}
+
+
+def _repo_modules() -> dict:
+    return {name: mod for name, mod in list(sys.modules.items())
+            if str(getattr(mod, "__dict__", {}).get("__file__")).startswith(SOURCES)}
+
+
+def _enter(area: str | None) -> None:
+    """Switch sys.path and the repository modules to those of one test folder; None is the clean state."""
+    global _area
+    if area == _area:
+        return
+    loaded = _repo_modules()
+    if _area:
+        _areas[_area] = sys.path[:], loaded
+    for name in loaded:
+        del sys.modules[name]
+    path, modules = _areas.get(area, (BASE_PATH, {}))
+    sys.path[:] = path
+    sys.modules.update(modules)
+    import ltcore  # noqa: F401,PLC0415
+    _area = area
+
+
+def _area_of(path: Path) -> str:
+    return Path(path).relative_to(TESTS).parts[0]
+
+
+def pytest_plugin_registered(plugin):
+    global _area
+    path = Path(getattr(plugin, "__file__", None) or "")
+    if path.name == "conftest.py" and path.parent.parent == TESTS:
+        _area = path.parent.name     # the folder's conftest has just run in the clean state
+        _enter(None)
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_make_collect_report(collector):
+    if isinstance(collector, pytest.Module):
+        _enter(_area_of(collector.path))
+    try:
+        return (yield)
+    finally:
+        _enter(None)
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_runtest_protocol(item):
+    _enter(_area_of(item.path))
 
 LT_ENV = ("LT_SUITE_CONFIG", "LT_SUITE_DATA", "LT_SUITE_CACHE", "LT_SUITE_NO_INSTALL",
           "LT_SUITE_BOOTSTRAPPED")
