@@ -181,6 +181,35 @@ def test_single_attempt_with_a_recorded_approval(kit):
     assert rc == 3 and "has no draft_digest" in out and "ask for approval again" in out
 
 
+@pytest.mark.parametrize("dumps", [
+    lambda d: json.dumps(d, indent=1, ensure_ascii=False) + "\n", lambda d: json.dumps(d, indent=4),
+    json.dumps, lambda d: json.dumps(d, separators=(",", ":")),
+    lambda d: json.dumps(d, indent=2).replace("\n", "\r\n")], ids=["indent-1", "indent-4", "one-line", "compact", "crlf"])
+def test_approve_writes_the_pointer_into_the_item_and_changes_nothing_else(kit, dumps):
+    from ltcore import approvals
+    cfg(kit)
+    kit.write("module.json", single_mod())
+    kit.write("answers.json", answers([drafted("p4-10", question_note='"p4-10" {"caf\u00e9"}'), drafted("p4-11")]))
+    path, doc = kit.tmp / "answers.json", kit.read("answers.json")
+    path.write_bytes(dumps(doc).encode("utf-8"))
+    path.chmod(0o640)
+    digest = approvals.draft_digest(doc["items"][0])
+    for quote in ("Yes, write p4-10.", "Yes, again."):   # a second approval replaces the first pointer
+        r = kit.emit("approve", "--module", "module.json", "--answers", "answers.json", "--item", "p4-10",
+                     "--quote", quote)
+        assert r.returncode == 0, r.stderr
+        doc["items"][0]["single_attempt_approval"] = {"approved_by": "user", "approval_id": r.stdout.split()[0]}
+        assert path.read_bytes() == dumps(doc).encode("utf-8")
+    assert approvals.draft_digest(doc["items"][0]) == digest
+    assert sys.platform == "win32" or path.stat().st_mode & 0o777 == 0o640
+    assert sorted(p.name for p in kit.tmp.iterdir() if p.name.startswith(".")) == []
+
+
+def test_an_approval_that_cannot_reach_answers_json_says_what_to_add(emit_mod):
+    with pytest.raises(emit_mod.Refusal, match="A-12345678"):
+        emit_mod.with_pointer('{"items": []}', {"item_id": "p4-10"}, "A-12345678")
+
+
 @pytest.mark.parametrize("label,approval", [
     ("an id the file does not have", {"approved_by": "user", "approval_id": "A-00000000"}),
     ("a malformed id", {"approved_by": "user", "approval_id": "approved by voice"}),

@@ -89,9 +89,9 @@ is read, never written. A RAT sheet payload is never re-pinned. Exit 0 re-pinned
 refused (it names each job whose draft changed).
 
 approve: records the user's words for one single-attempt item in the run's approvals.json
-(ltcore.approvals) and prints the approval_id that answers.json's
-single_attempt_approval must carry. The agent asks the user first and passes the reply
-verbatim.
+(ltcore.approvals), prints the approval_id and writes it into that item of answers.json as
+single_attempt_approval; no other byte of the file changes. The agent asks the user first and
+passes the reply verbatim.
 
 Refused before any script exists (exit 3):
   * a single-attempt item without single_attempt_approval, or with an approval that is
@@ -114,7 +114,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent / "_shared"))
 import ltcore  # noqa: E402
 ltcore.bootstrap([])
 from ltcore import approvals, config, store  # noqa: E402
-from ltcore.digest import question_digest  # noqa: E402
+from ltcore.digest import question_digest, write_atomic  # noqa: E402
 
 from ltcore import page_kinds, rat, validate
 
@@ -1752,6 +1752,41 @@ def record_check(args,cfg,mod,st):
 
 
 # ---- approve ----------------------------------------------------------------------------------
+def with_pointer(text: str, draft: dict, approval_id: str) -> str:
+    """The answers.json `text` with the approval pointer in the item equal to `draft`, in the
+    file's own layout. Refuses unless the result parses to exactly that one change."""
+    pointer = {"approved_by": "user", "approval_id": approval_id}
+    new, decoder = "", json.JSONDecoder()
+    for start in (m.start() for m in re.finditer(r"\{", text)):
+        try:
+            found, end = decoder.raw_decode(text, start)
+        except ValueError:
+            continue   # a brace inside a string
+        if found != draft:
+            continue
+        block = text[start:end]
+        lead = re.match(r"\{(\s*)", block)[1]                    # before a key of the item
+        tail = re.search(r"(\s*)\}$", block)[1]                  # before its closing brace
+        gap = re.match(r'\{\s*"[^"]*"\s*:(\s*)', block)[1]      # after a colon
+        inner = lead + lead[len(tail):]
+        value = (f'{{{inner}"approved_by":{gap}"user",{inner or gap}"approval_id":{gap}{json.dumps(approval_id)}{lead}}}')
+        old = re.search(r'"single_attempt_approval"\s*:\s*', block)
+        if old:
+            block = block[:old.end()] + value + block[decoder.raw_decode(block, old.end())[1]:]
+        else:
+            block = f'{block[:-1 - len(tail)]},{lead or gap}"single_attempt_approval":{gap}{value}{tail}}}'
+        new = text[:start] + block + text[end:]
+        break
+    want = json.loads(text)
+    for row in want["items"]:
+        if row == draft:
+            row["single_attempt_approval"] = pointer
+    if not new or json.loads(new) != want:
+        raise Refusal(f"the approval is recorded, but answers.json could not be edited; add to item "
+                      f"{draft.get('item_id')}: \"single_attempt_approval\": {json.dumps(pointer)}")
+    return new
+
+
 def cmd_approve(args, cfg) -> int:
     mod = load_module(args.module)
     st = _open_store(args, cfg)
@@ -1766,7 +1801,8 @@ def cmd_approve(args, cfg) -> int:
         raise Refusal("--quote is empty: ask the user and pass the reply verbatim")
     if not args.answers:
         raise Refusal(f"{args.item}: an approval covers one draft; pass --answers <answers.json>")
-    ans = load(args.answers)
+    ans, apath = load(args.answers), Path(args.answers).resolve()
+    text = apath.read_bytes().decode("utf-8")
     check_binding(mod, ans)
     draft = next((a for a in ans.get("items", []) if a.get("item_id") == args.item), None)
     if (draft or {}).get("skip_reason") == "rat-sheet":
@@ -1781,9 +1817,10 @@ def cmd_approve(args, cfg) -> int:
     except approvals.ApprovalError as e:
         raise Refusal("; ".join(e.problems))
     print(rec["approval_id"])
-    print(f"recorded in {path}", file=sys.stderr)
-    print(f"answers.json item {args.item}: \"single_attempt_approval\": "
-          f"{{\"approved_by\": \"user\", \"approval_id\": \"{rec['approval_id']}\"}}", file=sys.stderr)
+    mode = apath.stat().st_mode
+    write_atomic(apath, with_pointer(text, draft, rec["approval_id"]))
+    apath.chmod(mode)
+    print(f"recorded in {path} and in item {args.item} of {apath}", file=sys.stderr)
     return 0
 
 
