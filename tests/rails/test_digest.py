@@ -100,6 +100,7 @@ def test_a_changed_table_label_refuses_the_draft_and_an_earlier_digest_says_why(
     r = check()
     assert r.returncode == 1 and "did not cover the author's table cells" in r.stdout, r.stdout + r.stderr
     assert "QUESTIONS this draft answers have changed" not in r.stdout
+    assert "the questions changed" not in r.stdout
 
 
 def test_a_changed_page_text_is_named_as_not_compared(run_py, tmp_path):

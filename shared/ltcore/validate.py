@@ -695,8 +695,10 @@ def source_binding_errors(doc, ctx: _Ctx):
         if not bound_q:
             errs.append("the supplied capture questions have no verifiable source_module binding")
         elif question_digest(ctx.module) != bound_q:
-            errs.append("the supplied capture question_digest differs from source_module: "
-                        "the questions changed; re-draft and request a new approval")
+            why = ("the draft's digest does not cover the author's table cells"
+                   if bound_q == digest_before_cells(ctx.module) else "the questions changed")
+            errs.append(f"the supplied capture question_digest differs from source_module: "
+                        f"{why}; re-draft and request a new approval")
     return errs
 
 
