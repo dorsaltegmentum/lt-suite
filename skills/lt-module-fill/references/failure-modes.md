@@ -18,6 +18,10 @@ Look up the receipt name or symptom. A fresh-load verify is the only proof of a 
 | The tool returns `{}` for a fill script. | The tool did not await the promise. Evaluate the whole rendered file in the form your adapter needs, then verify the page. |
 | `check-url` says `recapture-needed`, "both claim" or "numbered pages reach it", or the plan prints `ROUTES REFUSED`. | The capture lacks reliable page routes, so a URL could land past a Checkpoint. Capture again with `--arg module_only=true` and re-plan. Never shift URL numbers or edit the plan by hand. |
 | `fatal: wrong-run`, `preview-url`, `wrong-page`, `wrong-course`, `wrong-instance`, `wrong-origin` or `not-a-run-page`. | Nothing was written. Open the captured run at the planned page. Never write to a preview. |
+| `other-origin`, `not-a-run-page`, `moved`. | The tab ended on another address, usually a login page. Ask the user to sign in and open the run, then run the same command. |
+| `complete`, `checkpoint`, `crosses-checkpoint`, `at-or-past-stop`, `crosses-stop`, `never-navigated`, `report-page`. | The move would reach or cross a one-way door. Stop and report. With `crosses-`, the tab is past the door already: ask the user to open an earlier page. Never edit the plan. |
+| `bad-from-url`, `current-not-in-plan`, `page-not-in-plan`. | The tab or the target is no page of the plan. Ask the user to open a planned page of the run. |
+| `bad-plan`, `refused-script`, `guard-failed`, `no-receipt`. | The plan or script was refused, or the page returned no guard receipt. What a script wrote before `no-receipt` is unknown until a fresh-load verify. Stop and report; never run the script another way. |
 | `fatal: stub-hash-mismatch`. | The text changed in transit. Render again and evaluate the file unchanged. |
 | `fatal: lib-integrity`. | Served mode fetched a source that differs from the build. Stop and resolve the mismatch. |
 | `guard-degraded`. | Stop fill, verify, probe and check calls in that document. |

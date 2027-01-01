@@ -454,3 +454,11 @@ def test_a_guard_trip_and_an_unlocked_single_attempt_get_no_way_around(rig):
     rig.tab.fatal.clear()
     rig.tab.error[1] = Stop("guard-trip", "1 trip")
     assert "--exclude" not in rig.run()[1]
+
+
+@pytest.mark.parametrize("name", ["other-origin", "complete", "checkpoint", "crosses-checkpoint", "at-or-past-stop",
+                                  "crosses-stop", "never-navigated", "bad-from-url", "current-not-in-plan",
+                                  "bad-plan", "moved", "no-receipt", "refused-script", "guard-failed"])
+def test_every_stop_name_of_the_visit_is_explained(name):
+    text = (SCRIPTS.parent / "references" / "failure-modes.md").read_text(encoding="utf-8")
+    assert f"`{name}`" in text
