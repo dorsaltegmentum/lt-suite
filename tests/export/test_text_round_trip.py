@@ -260,7 +260,7 @@ def test_a_byte_order_mark_changes_nothing(build_page, export_module, tmp_path, 
     import module_pdf_qc
 
     path = tmp_path / "marked.json"
-    path.write_text('{"a": 1}', encoding="utf-8-sig")
+    path.write_text('{"a": 1}', encoding="utf-8-sig", newline="\n")
     assert export_module.load_json(path) == {"a": 1}
     write = Path.write_text
     monkeypatch.setattr(Path, "write_text", lambda self, text, encoding=None, **kw: write(
