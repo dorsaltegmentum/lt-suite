@@ -551,7 +551,7 @@
       if (st.entries.get(e.key) !== e) continue;
       const outcome = requestOutcome(rec, e);
       /* A success from before the latest write proves nothing about it; a failure still counts. */
-      if (e.seq !== gen && outcome !== 'failed') continue;
+      if (e.seq !== gen && outcome === 'ok') continue;
       e.net.push({ outcome, path: rec.url.pathname, t1: rec.t1, method: rec.method, tpl: rec.tpl, seq: rec.seq,
         typed: rec.adapter === 'run-data' });
     }
@@ -816,10 +816,11 @@
     const final = acks.filter(a => a.outcome !== 'accepted');
     if (final.length) {
       const last = final.reduce((a, b) => (b.t1 >= a.t1 ? b : a));
-      // A table sends one request per cell: only a later success on the same path repairs a failure.
-      const lost = named.some(a => a.outcome === 'failed' &&
+      // A table sends one request per cell: only a later success on the same path repairs a failure or confirms a 202.
+      const open = outcome => named.some(a => a.outcome === outcome &&
         !final.some(b => b.outcome === 'ok' && b.path === a.path && b.seq > a.seq));
-      return last.outcome === 'ok' && !lost ? { state: 'saved', by: 'net', t: last.t1 } : { state: 'failed', by: 'net' };
+      if (last.outcome !== 'ok' || open('failed')) return { state: 'failed', by: 'net' };
+      return open('accepted') ? { state: 'sent' } : { state: 'saved', by: 'net', t: last.t1 };
     }
     return { state: (mp.state === 'sent' || acks.length || e.wsSent) ? 'sent' : 'pending' };
   }

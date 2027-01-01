@@ -407,6 +407,19 @@ test('lt_net: HTTP 202 leaves the key pending', async () => {
   assert.equal(r.keys_pending, 1);
 });
 
+test('lt_net: HTTP 202 for one cell stays unconfirmed when a later cell saves', async () => {
+  const calibration = { source: 'net', method: 'PUT', path_template: '/api/panels/{uuid}/cells/{n}' };
+  const send = (env, n, status) => env.request('PUT', '/api/panels/' + K1 + '/cells/' + n, '{}', { status, latency: 100 });
+  for (const [cells, signal] of [[[[1, 202], [2, 200]], 'unconfirmed'], [[[1, 200], [2, 202]], 'unconfirmed'],
+    [[[1, 202], [2, 200], [1, 200]], 'net'], [[[1, 202], [2, 500]], 'error']]) {
+    const { env, N } = setup();
+    for (const [n, status] of cells) { N.expect(K1); send(env, n, status); }
+    const r = await N.waitForSave([K1], cal({ calibration, max_ms: 1000 }));
+    assert.equal(r.save_signal, signal, JSON.stringify(cells));
+    assert.equal(r.keys_pending, signal === 'unconfirmed' ? 1 : 0);
+  }
+});
+
 test('lt_net: expect(..., {contains}) refuses a payload without the written value', async () => {
   const { env, N } = setup();
   N.expect(K1, null, null, { contains: 'NEW-VALUE' });
