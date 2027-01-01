@@ -16,7 +16,7 @@ Look up the receipt name or symptom. A fresh-load verify is the only proof of a 
 | Keys stay pending with `keys_weak` above 0. | Lt's save request named panels in a shape the suite cannot read. Report the `run_data` counts in `save_diag`; keep the fresh-load verify and never widen the match by hand. |
 | `confirm_dialog.js` returns `refused: no-pending-upload`, `several-dialogs` or `several-ok-buttons`. | Nothing was clicked. Report the dialog to the user and wait. |
 | The tool returns `{}` for a fill script. | The tool did not await the promise. Evaluate the whole rendered file in the form your adapter needs, then verify the page. |
-| `check-url` says `recapture-needed`, "both claim" or "numbered pages reach it", or the plan prints `ROUTES REFUSED`. | The capture lacks reliable page routes, so a URL could land past a Checkpoint. Capture again with `--arg module_only=true` and re-plan. Never shift URL numbers or edit the plan by hand. |
+| `check-url` says `recapture-needed`, "both claim" or "numbered pages reach it", or the plan prints `ROUTES REFUSED`. | The capture lacks reliable page routes, so a URL could land past a Checkpoint. Capture again with `capture.py --module-only` (by the tool route, render capture with `--arg module_only=true`) and re-plan. Never shift URL numbers or edit the plan by hand. |
 | `forbidden-route` with the `route`, `fatal: wrong-run`, `preview-url`, `wrong-page`, `wrong-course`, `wrong-instance`, `wrong-origin` or `not-a-run-page`. | Nothing was written. Open the captured run at the planned page. Never write to a preview. |
 | `other-origin`, `not-a-run-page`, `moved`. | The tab ended on another address, usually a login page. Ask the user to sign in and open the run, then run the same command. |
 | `tab-moved`, `two-sign-ins`, `other-profile`. | The user moved the tab, the run is open under two sign-ins, or a new tab opens in another profile. The message names the step: ask the user for it, then run the same command. |
@@ -27,7 +27,7 @@ Look up the receipt name or symptom. A fresh-load verify is the only proof of a 
 | `bad-plan`, `refused-script`, `guard-failed`, `no-receipt`. | The plan or script was refused, or the page returned no guard receipt. What a script wrote before `no-receipt` is unknown until a fresh-load verify. Stop and report; never run the script another way. |
 | `fatal: stub-hash-mismatch`. | The text changed in transit. Render again and evaluate the file unchanged. |
 | `fatal: lib-integrity`. | Served mode fetched a source that differs from the build. Stop and resolve the mismatch. |
-| `guard-degraded`. | Stop fill, verify, probe and check calls in that document. |
+| `guard-degraded`. | The script may have written. Stop fill, verify, probe and check calls in that document. |
 | `guard_trips` above 0. | A commit mutator was called and refused. Stop and report. Never retry through another mutator. |
 | `fatal: lt-not-painted`. | Lt painted no page within `fill.save_wait.render_wait_ms`; nothing was written and this document cannot recover. Report it, quoting `guard_last` and `guard_late_define_blocked`. If the user agrees, run `check-url`, load the page again and run the guard next. |
 | `refused-single-attempt`, `single-attempt-not-locked`. | The item lacks a recorded approval, or an earlier submitted item no longer reads read-only. Stop and ask. One on a RAT sheet page is the user's to enter. |

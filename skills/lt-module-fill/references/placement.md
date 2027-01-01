@@ -89,7 +89,7 @@ If the citation still supports the answer, keep that answer written.
 Do not clear or revert the answer to match Lt feedback.
 Never submit to resolve a disagreement.
 
-Record the disagreement only in `items[].lt_conflict` in `fill-report.json`:
+Record the disagreement under `items.<item_id>.lt_conflict` in `fill-notes.json`, then rebuild the report:
 
 | Field | Content |
 |---|---|
