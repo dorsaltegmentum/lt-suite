@@ -210,10 +210,13 @@ const captureLtRun = async (opts) => {
       ['commit-route', /run\/complete/i]
     ].filter(([, pattern]) => pattern.test(text)).map(([reason]) => reason);
   };
+  const flagText = (record, text) => {
+    const flags = suspectText(text);
+    if (flags.length) record.suspect_text = flags;
+  };
   const decorate = (record, before) => {
     if (hiddenTextDropped > before) record.hidden_text_dropped = hiddenTextDropped - before;
-    const flags = suspectText(record);
-    if (flags.length) record.suspect_text = flags;
+    flagText(record, record);
   };
 
   /* A table row has one of two shapes, and nothing signals which. One shape uses `cells`;
@@ -886,6 +889,7 @@ const captureLtRun = async (opts) => {
       title: S(U(pg.title)), is_report_page: isReport, is_checkpoint: isCheckpoint,
       content: out.content, items: out.items   // the report page repeats earlier panels, so its items stay empty
     };
+    flagText(page, page.title);
     if (isCheckpoint) {
       page.checkpoint = { index: U(pg.index) ?? null, committed: U(pg.committed) === true };
     }
@@ -1033,6 +1037,7 @@ const captureLtRun = async (opts) => {
     },
     pages: modPages
   };
+  flagText(module.lesson, [module.lesson.title, module.lesson.course_title]);
 
   // Format controls can also arrive in plain labels or metadata outside HTML readers.
   const stripFormats = value => {
@@ -1144,10 +1149,11 @@ const captureLtRun = async (opts) => {
     module_only: moduleOnly,
     ...(o.badPatterns.length ? { bad_drop_patterns: o.badPatterns } : {}),
     untrusted_flags: (() => {
-      const ids = modPages.flatMap(p => [
+      const ids = (module.lesson.suspect_text ? ['lesson title'] : []).concat(modPages.flatMap(p => [
+        ...(p.suspect_text ? [`page ${p.page_index} title`] : []),
         ...p.items.filter(i => i.suspect_text?.length).map(i => i.item_id),
         ...p.content.filter(c => c.suspect_text?.length).map(c => `p${p.page_index}-${c.panel_key}`)
-      ]);
+      ]));
       return {count: ids.length, item_ids: ids};
     })(),
     summary: {

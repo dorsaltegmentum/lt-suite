@@ -85,6 +85,21 @@
     "course_title": {
      "type": "string"
     },
+    "suspect_text": {
+     "type": "array",
+     "uniqueItems": true,
+     "description": "Reason codes when the lesson or course title holds text that addresses an agent.",
+     "items": {
+      "type": "string",
+      "enum": [
+       "instruction-override",
+       "agent-address",
+       "agent-imperative",
+       "tool-reference",
+       "commit-route"
+      ]
+     }
+    },
     "page_count": {
      "type": "integer",
      "minimum": 1,
@@ -323,6 +338,21 @@
     },
     "title": {
      "type": "string"
+    },
+    "suspect_text": {
+     "type": "array",
+     "uniqueItems": true,
+     "description": "Reason codes when the page title holds text that addresses an agent.",
+     "items": {
+      "type": "string",
+      "enum": [
+       "instruction-override",
+       "agent-address",
+       "agent-imperative",
+       "tool-reference",
+       "commit-route"
+      ]
+     }
     },
     "is_report_page": {
      "type": "boolean",
