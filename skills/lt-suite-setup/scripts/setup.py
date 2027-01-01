@@ -40,6 +40,7 @@ import tempfile
 import time
 import traceback
 from pathlib import Path
+from urllib.parse import urlsplit
 
 if sys.version_info < (3, 8):
     sys.exit("lt-suite setup needs Python 3.8 or newer to start. Install Python 3.11 "
@@ -69,7 +70,7 @@ KNOWN_SKILLS = ("lt-suite-setup", "lt-module-capture", "lt-module-answer",
                 "lt-module-fill", "lt-module-export", "mechanistic-diagram")
 
 # Distribution name (as written in requirements.txt) -> import name. Same table as
-# ltcore.DIST_TO_IMPORT; tests/setup/test_setup_bootstrap.py keeps them equal. It is
+# ltcore.DIST_TO_IMPORT; tests/setup/test_setup.py keeps them equal. It is
 # repeated here because ltcore cannot be imported on Python older than 3.11.
 DIST_TO_IMPORT = {
     "rpds-py": "rpds",
@@ -503,12 +504,14 @@ def collect_requirements(skills_dir):
 
 def network_targets(environ):
     """host, port pairs to try: the proxy when one is set, else the package index."""
-    for var in ("HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy", "HTTP_PROXY", "http_proxy"):
-        val = environ.get(var)
-        if val:
-            m = re.match(r"^(?:[a-z0-9+.-]+://)?(?:[^@/]*@)?([^:/]+)(?::(\d+))?", val, re.I)
-            if m:
-                return [(m.group(1), int(m.group(2) or 3128))]
+    for var in ("HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"):
+        val = environ.get(var, "")
+        try:
+            url = urlsplit(val if "://" in val else "http://" + val)
+            if url.hostname:
+                return [(url.hostname, url.port or 3128)]
+        except ValueError:
+            continue
     return [("pypi.org", 443)]
 
 
@@ -523,20 +526,25 @@ def have_network(environ=None, timeout=5.0):
     return False
 
 
-def _modules_missing(venv_py, import_names):
-    """Import names the venv cannot find."""
-    if not import_names:
+def _modules_missing(venv_py, wanted):
+    """Import names from {import name: (distribution, pinned version or None)} that the venv
+    cannot find or holds in another version. -I keeps the working folder off sys.path."""
+    if not wanted:
         return []
-    code = ("import importlib.util, json, sys\n"
-            "print(json.dumps([m for m in %s if importlib.util.find_spec(m) is None]))"
-            % json.dumps(list(import_names)))
-    rc, out, _e = run([venv_py, "-c", code], timeout=60)
+    code = """import importlib.metadata, importlib.util, json, sys
+def ready(name, dist, pin):
+    try:
+        return importlib.util.find_spec(name) and pin in (None, importlib.metadata.version(dist))
+    except importlib.metadata.PackageNotFoundError:
+        return pin is None
+print(json.dumps([n for n, (d, p) in json.loads(sys.argv[1]).items() if not ready(n, d, p)]))"""
+    rc, out, _e = run([venv_py, "-I", "-c", code, json.dumps(wanted)], timeout=60)
     if rc != 0:
-        return list(import_names)
+        return list(wanted)
     try:
         return json.loads(out.strip().splitlines()[-1])
     except (ValueError, IndexError):
-        return list(import_names)
+        return list(wanted)
 
 
 def cmd_bootstrap(a):
@@ -613,15 +621,20 @@ def cmd_bootstrap(a):
             err(tail(e or out))
             return 1
         progress("created %s with Python %d.%d.%d" % (venv, ver[0], ver[1], ver[2]))
+    else:
+        ver = existing[0]
     plan["venv_python"] = str(venv_py)
     for c in conflicts:
         progress("note: conflicting pins: " + c)
     reqfile = venv / "lt-suite-requirements.txt"
     with reqfile.open("w", encoding="utf-8", newline="\n") as stream:
         stream.write("\n".join(required) + ("\n" if required else ""))
-    want = {dist_name(r): DIST_TO_IMPORT.get(dist_name(r), dist_name(r).replace("-", "_"))
-            for r in required if requirement_applies(r, ver)}
-    missing = _modules_missing(str(venv_py), sorted(set(want.values())))
+    want = {}
+    for r in required:
+        if requirement_applies(r, ver):
+            pin = re.match(r"[^\s;]+==([^\s;]+)", r)
+            want[import_name(dist_name(r))] = (dist_name(r), pin.group(1) if pin else None)
+    missing = _modules_missing(str(venv_py), want)
     plan["missing_before"] = missing
     if not missing:
         progress("ready: %s has all %d required packages" % (venv, len(want)))
@@ -650,7 +663,7 @@ def cmd_bootstrap(a):
         err("error: the install failed (exit %d): %s" % (rc, quote_command(cmd)))
         err(tail(e or out, 14))
         return 1
-    still = _modules_missing(str(venv_py), sorted(set(want.values())))
+    still = _modules_missing(str(venv_py), want)
     plan["installed"] = [m for m in missing if m not in still]
     if still:
         err("error: still missing after the install: " + ", ".join(still))
@@ -794,6 +807,8 @@ def cmd_write(a):
                     t.setdefault(k, v)
         if a.merge and loc.target.is_file():
             doc = deep_merge(config.read_toml(loc.target), doc)
+        if a.data_dir:
+            doc = deep_merge(doc, {"paths": {"data_dir": os.path.abspath(os.path.expanduser(a.data_dir))}})
         config.build(doc, config.Location(loc.target, loc.source, loc.target, loc.target_source))
         if a.stdout:
             sys.stdout.write(config.render(doc))
@@ -805,7 +820,7 @@ def cmd_write(a):
     say("wrote %s" % out)
     try:
         cfg = config.load(out)
-        st = store.Store(cfg).ensure()
+        st = store.Store(cfg, data_dir=a.data_dir).ensure()
         say("data folder %s  [%s]" % (st.data_dir, st.data_source))
     except Exception as exc:  # the config is written; a folder problem is reported by doctor
         err("note: could not prepare the data folder: %s" % exc)
@@ -965,7 +980,9 @@ def cmd_ping(a):
     actual = reply.get("origin")
     if not isinstance(actual, str) or not actual:
         problems.append("the reply has no origin; run the rendered ping in the Lt tab again")
-    elif expected and actual.rstrip("/") != expected.rstrip("/"):
+    elif not expected:
+        problems.append("lt.origin is not set, so the tab's origin %s cannot be checked; set it first" % actual)
+    elif actual.rstrip("/") != expected.rstrip("/"):
         problems.append("the tab's origin %s differs from lt.origin %s" % (actual, expected))
     if problems:
         for p in problems:
@@ -974,13 +991,9 @@ def cmd_ping(a):
     say("PASS ping: origin %s, path kind %s, Lt client present"
         % (reply.get("origin"), reply.get("path_kind", "?")))
     if a.record_dir:
-        from ltcore import config as config_mod
-        loc = config_mod.locate(a.config)
-        if loc.path is None or not loc.exists:
-            err("note: no config file yet, so %s was not recorded; write the config first" % a.record_dir)
-            return 0
-        doc = deep_merge(config_mod.read_toml(loc.path), {"browser": {"js_tmp_dir": a.record_dir}})
-        config_mod.write(doc, loc.path, force=True)
+        loc = config.locate(a.config)
+        doc = deep_merge(config.read_toml(loc.path), {"browser": {"js_tmp_dir": a.record_dir}})
+        config.write(doc, loc.path, force=True)
         say("recorded browser.js_tmp_dir = %s in %s" % (json.dumps(a.record_dir), loc.path))
     return 0
 
@@ -1451,7 +1464,9 @@ def check_rat(ctx):
     try:
         cfg = config.load(ctx["config"])
         report = rat.roots(rat.policy_from_config(cfg))
-    except (config.ConfigError, rat.RatError):
+    except config.ConfigError:
+        return []  # check_config reports it
+    except rat.RatError:
         return [Result("config", "FAIL", "RAT root configuration is invalid")]
     rows = [Result("config", "PASS", "RAT reading: irat=%s trat=%s" %
                    (report["read"]["irat"], report["read"]["trat"]))]

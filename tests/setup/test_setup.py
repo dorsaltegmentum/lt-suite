@@ -8,6 +8,7 @@ import importlib.util
 import io
 import json
 import os
+import subprocess
 import sys
 import tomllib
 from pathlib import Path
@@ -195,7 +196,7 @@ def test_bootstrap_stub_uv_builds_and_installs_union(setup, tmp_path, monkeypatc
         raise AssertionError(argv)
 
     monkeypatch.setattr(setup, "run", fake_run)
-    monkeypatch.setattr(setup, "_modules_missing", lambda py, names: [] if installed else names)
+    monkeypatch.setattr(setup, "_modules_missing", lambda py, wanted: [] if installed else list(wanted))
     assert setup.main(["bootstrap", "--skills-dir", str(root), "--network", "yes"]) == 0
     assert "reportlab>=4.2" in installed
     assert installed.count("Pillow>=11.0") == 1
@@ -820,3 +821,101 @@ def test_manifest_may_state_that_no_package_is_needed(setup, tmp_path):
     manifest.write_text("# Generated\n# No required packages.\n# Optional\n# scipy>=1\n",
                         encoding="utf-8", newline="\n")
     assert setup.parse_requirements(manifest) == ([], ["scipy>=1"])
+
+
+@pytest.fixture
+def real_environment(setup, tmp_path, monkeypatch):
+    """A real, empty setup environment; returns a function that adds one fake package."""
+    own = tmp_path / "skills/lt-suite-setup"
+    own.mkdir(parents=True)
+    (own / "SKILL.md").write_text("example", encoding="utf-8", newline="\n")
+    (own / "requirements.txt").write_text("pillow==13.0.0 --hash=sha256:" + "a" * 64 + "\n",
+                                          encoding="utf-8", newline="\n")
+    monkeypatch.setattr(setup, "SKILL_DIR", own)
+    env = tmp_path / "data/venv"
+    subprocess.run([sys.executable, "-m", "venv", "--without-pip", str(env)], check=True)
+    site = env / ("Lib/site-packages" if os.name == "nt" else
+                  "lib/python%d.%d/site-packages" % sys.version_info[:2])
+
+    def add(version):
+        (site / "PIL").mkdir()
+        (site / "PIL/__init__.py").touch()
+        info = site / ("pillow-%s.dist-info" % version)
+        info.mkdir()
+        (info / "METADATA").write_text("Metadata-Version: 2.1\nName: pillow\nVersion: %s\n" % version,
+                                       encoding="utf-8", newline="\n")
+    return add
+
+
+@pytest.mark.parametrize(("version", "code"), [("12.0.0", 3), ("13.0.0", 0)])
+def test_bootstrap_applies_a_changed_pin(setup, real_environment, capsys, version, code):
+    real_environment(version)
+    assert setup.main(["bootstrap", "--python", sys.executable, "--network", "no"]) == code
+    assert ("(PIL) were not installed" in capsys.readouterr().err) is (code == 3)
+
+
+def test_bootstrap_ignores_a_package_name_in_the_working_folder(setup, real_environment, tmp_path):
+    (tmp_path / "PIL").mkdir()
+    assert setup.main(["bootstrap", "--python", sys.executable, "--network", "no"]) == 3
+
+
+def test_bootstrap_selects_pins_for_the_python_in_the_environment(setup, monkeypatch, tmp_path, built_environment):
+    # The newest Python on PATH can differ from the one the kept environment uses.
+    (tmp_path / "requirements.txt").write_text(
+        "numpy==2.4.6 ; python_full_version < '3.12'\nnumpy==2.5.4 ; python_full_version >= '3.12'\n",
+        encoding="utf-8", newline="\n")
+    monkeypatch.setattr(setup, "SKILL_DIR", tmp_path)
+    monkeypatch.setattr(setup, "find_python", lambda flag: (sys.executable, (3, 13, 0), "PATH"))
+    seen = []
+    monkeypatch.setattr(setup, "_modules_missing", lambda py, wanted: seen.append(wanted) or [])
+    assert setup.main(["bootstrap", "--network", "no", "--skills-dir", str(tmp_path)]) == 0
+    assert seen == [{"numpy": ("numpy", "2.4.6")}]
+
+
+def test_ping_verify_needs_a_configured_origin(setup, tmp_path, capsys):
+    cfg = tmp_path / "config.toml"
+    cfg.write_text("schema_version = 1\n", encoding="utf-8", newline="\n")
+    before = cfg.read_bytes()
+    reply = json.dumps({"ok": True, "origin": "https://other.example.org", "lt_client": True})
+    assert setup.main(["ping", "verify", "--config", str(cfg), "--reply", reply,
+                       "--record-dir", str(tmp_path / "js")]) == 1
+    assert "lt.origin is not set" in capsys.readouterr().err
+    assert cfg.read_bytes() == before
+
+
+@pytest.mark.parametrize("extra", [[], ["--workspace"], ["--merge"]])
+def test_write_stores_the_data_dir_flag(setup, tmp_path, monkeypatch, extra):
+    monkeypatch.delenv("LT_SUITE_DATA")
+    answers = tmp_path / "answers.json"
+    answers.write_text('{"paths": {"data_dir": "from-answers"}}', encoding="utf-8", newline="\n")
+    target = tmp_path / "config/lt-suite.toml"
+    assert setup.main(["write", "--answers", str(answers), "--config", str(target),
+                       "--data-dir", "mydata"] + extra) == 0
+    assert (tmp_path / "mydata").is_dir()
+    doc = tomllib.loads(target.read_text(encoding="utf-8"))
+    assert doc["paths"]["data_dir"] == str(tmp_path / "mydata")
+
+
+def test_doctor_reports_a_config_error_once(setup, tmp_path, capsys):
+    cfg = tmp_path / "config.toml"
+    cfg.write_text("schema_version = 1\n[fill]\nbogus_key = 1\n", encoding="utf-8", newline="\n")
+    assert setup.main(["doctor", "--config", str(cfg), "--json"]) == 1
+    rows = [r["detail"] for r in json.loads(capsys.readouterr().out)["results"]
+            if r["part"] == "config" and r["status"] == "FAIL"]
+    assert len(rows) == 1 and "bogus_key" in rows[0]
+
+
+@pytest.mark.parametrize(("environ", "target"), [
+    ({"HTTPS_PROXY": "http://[::1]:8080"}, ("::1", 8080)),
+    ({"https_proxy": "proxy.example.com"}, ("proxy.example.com", 3128)),
+    ({"ALL_PROXY": "socks5://name:word" + chr(64) + "proxy.example.com:1080"}, ("proxy.example.com", 1080)),
+    ({"HTTPS_PROXY": "http://[bad", "ALL_PROXY": "proxy.example.com:81"}, ("proxy.example.com", 81)),
+    ({"HTTP_PROXY": "http://proxy.example.com:1"}, ("pypi.org", 443)),
+    ({}, ("pypi.org", 443))])
+def test_network_targets_follow_the_https_proxy(setup, environ, target):
+    assert setup.network_targets(environ) == [target]
+
+
+def test_import_name_tables_are_equal(setup):
+    import ltcore
+    assert setup.DIST_TO_IMPORT == ltcore.DIST_TO_IMPORT
