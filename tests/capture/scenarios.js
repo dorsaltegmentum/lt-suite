@@ -55,7 +55,7 @@ function demoEnv(trips = []) {
                                 labelItems: coll(mdl({ label: 'thing a' }), mdl({ label: 'thing b' })) },
           { categoryAnswerItems: coll(mdl({ labelAnswerItems: coll() }), mdl({ labelAnswerItems: coll() })) }),
     panel('subpage', '30', { subpages: coll(mdl({ rows: coll(mdl({ cells: coll(mdl({ panels: coll(
-      mdl({ pluginKey: 'text-question', panelKey: '31', panelState: { content: { question: 'Inner question' }, input: { answer: '' } } })
+      mdl({ pluginKey: 'text-question', panelKey: '31', panelState: { content: { question: 'Inner question', singleAttempt: false }, input: { answer: '' } } })
     ) })) })) })) }),
     panel('notebook', '32', { question: obs('Notes') }, { notes: obs('') }),
     panel('kcNewWidget', '33', { question: obs('New kind') }, { value: obs(1) })
