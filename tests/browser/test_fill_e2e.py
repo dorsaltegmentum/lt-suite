@@ -132,7 +132,7 @@ def run(tmp_path, chromium, lt):
         for tab in left:
             devtools(f"close/{tab}")
         return left
-    run.open, run.shut = lambda: devtools(f"new?{lt.url}{RUN}/page/1"), shut
+    run.open_tab, run.shut = lambda: devtools(f"new?{lt.url}{RUN}/page/1"), shut
     run.open_tab()
     yield run
     assert len(shut()) == 1, "a tab that the command opened stayed open"

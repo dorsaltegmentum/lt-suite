@@ -68,7 +68,7 @@ It fills each planned page, verifies it from a fresh load and records the receip
 Run after ordinary fills verify and before any RAT entry. Read [write-paths.md](references/write-paths.md#check-answer) and [tool-route.md](references/tool-route.md) first. Only rendered `_check-` scripts press.
 
 ### 5. Lt's model answer
-To settle an uncertain placement, unless `model_answer.read` is false: run `LTJS render model_answer --arg keys=<k1,k2>` by the tool route, then `EMIT save-model-answer --module M --from <result.json>`. A cited draft that Lt contradicts stays on the page; record `lt_conflict` ([placement.md](references/placement.md)).
+To settle an uncertain placement, unless `model_answer.read` is false: run `LTJS render model_answer --arg keys=<k1,k2>` by the tool route. A cited draft that Lt contradicts stays on the page; record `lt_conflict` ([placement.md](references/placement.md)).
 
 ### 6. Report
 Put `approval_mode` and what only you saw in `RUN/fill-notes.json` ([fill-notes.md](references/fill-notes.md): keys, waivers, refusals, `repin`). The mode is `manual` when the user approved each filled page, else `auto` or `skip-all`. Then:
