@@ -136,7 +136,7 @@ def _socket_unsafe(path: str) -> str:
     if st.st_uid != os.getuid():
         return f"{path} belongs to another account (uid {st.st_uid})"
     try:  # inside a user namespace, root and every unmapped account show as the overflow uid
-        overflow = int(Path("/proc/sys/kernel/overflowuid").read_text(encoding="ascii"))
+        overflow = int(Path("/proc/sys/kernel/overflowuid").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         overflow = 65534
     folders: dict[Path, None] = {}
@@ -473,7 +473,7 @@ class Chrome:
                 raise BrowserError("dialog", "the tab does not answer; close any dialog that is open in it") from None
         self.tab = tab_id
 
-    def open(self) -> str:
+    def open_tab(self) -> str:
         """A new background tab on about:blank. It becomes the current tab."""
         tab = self._ask("Target.createTarget", {"url": "about:blank", "background": True})["targetId"]
         self._opened.add(tab)

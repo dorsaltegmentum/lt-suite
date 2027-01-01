@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: 2026 dorsaltegmentum
 # SPDX-License-Identifier: AGPL-3.0-or-later
 name: lt-module-capture
-description: Read one Lt run from the signed-in browser into module.json, read-only. Use to capture or re-capture a module; not to draft, fill, export or query a saved one.
+description: Read one Lt run from the signed-in browser into module.json, read-only, or give an overview of a saved module. Not for drafting, filling or exporting.
 license: AGPL-3.0-or-later
 compatibility: Python 3.11+; Chromium signed in to Lt.
 metadata:

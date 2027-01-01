@@ -90,7 +90,7 @@
   {
    "path": "scripts/_shared/ltcore/chrome.py",
    "source": "shared/ltcore/chrome.py",
-   "sha256": "573d04cbdcd12c6843232dd678183e7b21103cbfa74f70ac7ca6ea645cdc4614"
+   "sha256": "d241daf6548a62d03710ed113b52728f652e019208f89bf2152363c4cad680e5"
   },
   {
    "path": "scripts/_shared/ltcore/cleaners.py",
@@ -175,7 +175,7 @@
   {
    "path": "scripts/_shared/ltcore/visit.py",
    "source": "shared/ltcore/visit.py",
-   "sha256": "9407de5f31aef42c483e22b45b38ae1893ef36fb4b91df5354f71e241d661a50"
+   "sha256": "f4b59aef38723394fc68edd3b3783ae6a628fdef29678a3c414f9c72fc296ff1"
   },
   {
    "path": "scripts/_shared/palettes/ATTRIBUTION.md",

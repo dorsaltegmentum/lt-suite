@@ -340,7 +340,8 @@ def test_report_never_quotes_a_reference(world):
     for name in ("reference-c1-r9.json", "renamed.json"):
         path = world.tmp / name
         path.write_text(json.dumps({"module_id": MID, "never_load_into_drafting_context": True,
-                                    "pages": [], "items": [{"item_id": "p1-12", "type": ANSWER}]}), encoding="utf-8", newline="\n")
+                                    "pages": [], "items": [{"item_id": "p1-12", "type": ANSWER}]}), encoding="utf-8",
+                        newline="\n")
         assert world.run("report", path)[0] == 3
     assert world.run("report", "no-such-module")[0] == 3
     assert world.run("raport", "x")[0] == 3

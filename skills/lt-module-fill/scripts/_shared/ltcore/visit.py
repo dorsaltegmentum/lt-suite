@@ -52,7 +52,7 @@ class Visit:
         want = self._check(url, start)
         if fresh_tab:
             first = self.chrome.tab
-            self._tabs = (first, self.chrome.open())
+            self._tabs = (first, self.chrome.open_tab())
         final = self.chrome.navigate(url)
         if self._check(final, start, ended=True) != want:
             raise Stop("moved", f"the tab ended on another page: {ltjs._shown(final)}")

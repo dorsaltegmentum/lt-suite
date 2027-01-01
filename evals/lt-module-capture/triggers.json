@@ -60,6 +60,11 @@
    "should_trigger": true
   },
   {
+   "id": "capture-trigger-12",
+   "query": "Count the items by type in the module.json that is already saved",
+   "should_trigger": true
+  },
+  {
    "id": "capture-negative-01",
    "query": "Draft answers for the module we captured earlier",
    "should_trigger": false
@@ -102,11 +107,6 @@
   {
    "id": "capture-negative-09",
    "query": "Fix errors in this lecture transcript",
-   "should_trigger": false
-  },
-  {
-   "id": "capture-negative-10",
-   "query": "Count the items by type in the module.json that is already saved",
    "should_trigger": false
   }
  ]
