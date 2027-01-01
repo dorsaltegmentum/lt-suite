@@ -656,3 +656,17 @@ def test_sigterm_deletes_the_rendered_scripts(rig, tmp_path):
                        env=rig.kit.env, capture_output=True, text=True, timeout=120, encoding="utf-8")
     assert r.returncode == 143, r.stdout + r.stderr
     assert list(js.iterdir()) == []
+
+
+def test_an_item_missing_from_the_receipt_is_never_excluded(rig):
+    """Its write is unknown, so leaving it out of the next run would hide it."""
+    rig.setup(text_pages(1, 2))
+    fill = rig.tab.fill
+
+    def short(cfg, jobs, head):
+        doc = fill(cfg, jobs, head)
+        return dict(doc, items=doc["items"][:1])
+    rig.tab.fill = short
+    code, out = rig.run()
+    assert code == 1 and "p1-11 page 1: unconfirmed (missing from the receipt)" in out
+    assert "--exclude" not in out and "failure-modes.md" in out

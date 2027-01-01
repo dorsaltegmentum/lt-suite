@@ -228,7 +228,7 @@ class Run:
         ver, verify_path = self.script(check)
         if ver.get("ok") is not True or ver.get("fresh_load") is not True:
             raise Halt(str(ver.get("fatal") or "fresh_load is not true"), f"verify of page {call['pages'][0]}")
-        results = {r["item"]: r["result"] for r in got.get("items") or []}
+        results = {r["item"]: r["result"] for r in got["items"]} if ran else {}
         self.quiet(emit_fill.cmd_record, fill=[*self.unrecorded(results), fill_path], verify=verify_path,
                    payload=[str(self.payload)], supersede=False, check=None, dialog=None)
         if not ran:
@@ -262,7 +262,7 @@ class Run:
                 self.status[iid] = ("skipped", result)
             else:
                 unknown[iid] = result
-                self.status[iid] = ("stopped", result)
+                self.status[iid] = ("stopped" if iid in results else "unconfirmed", result)
         if unknown:
             raise Halt(next(iter(unknown.values())), f"item {next(iter(unknown))}")
         return {self.page_of[i] for i in items if self.status[i][0] == "unconfirmed"}
