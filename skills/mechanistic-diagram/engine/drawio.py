@@ -153,12 +153,12 @@ class Doc:
 
 def node_style(role, bold):
     fill, border, text = ROLE[role]
-    s = (f"rounded=1;absoluteArcSize=1;arcSize=14;whiteSpace=wrap;html=1;fillColor={fill};strokeColor={border};"
-         f"fontColor={text};{FONT}fontSize={E.FS};spacing=4;strokeWidth={'2.2' if bold else '1.5'};")
+    s = (f"rounded=1;absoluteArcSize=1;arcSize={2 * themes.RADIUS['node']};whiteSpace=wrap;html=1;fillColor={fill};strokeColor={border};"
+         f"fontColor={text};{FONT}fontSize={E.FS};spacing=4;strokeWidth={themes.STROKE['node_bold' if bold else 'node']};")
     if bold:
         s += "fontStyle=1;"
     if role == "anat":
-        s += anat_dash(2.2 if bold else 1.5)
+        s += anat_dash(themes.STROKE['node_bold' if bold else 'node'])
     return s
 
 
@@ -276,7 +276,7 @@ def key_rows(d, rows, kx0, ky0):
         tag = f"{k}_{kid}" if kid else k
         if k == "role":
             fill, border, _ = ROLE[kid]
-            d.vertex(f"key_sw_{kid}", "", "rounded=1;absoluteArcSize=1;arcSize=12;html=1;" + f"fillColor={fill};strokeColor={border};strokeWidth=1.5;"
+            d.vertex(f"key_sw_{kid}", "", f"rounded=1;absoluteArcSize=1;arcSize={2 * themes.RADIUS['swatch']};html=1;" + f"fillColor={fill};strokeColor={border};strokeWidth={themes.STROKE['node']};"
                      + (anat_dash() if kid == "anat" else ""), x, y, 34, 20, parent="key")
             ic = decor.role_icon(CASE, kid)
             if ic and decor.roles_on(CASE):
@@ -297,7 +297,7 @@ def key_rows(d, rows, kx0, ky0):
                      x, y - 2, 52, 24, parent="key")
         elif k == "bar":
             fill, border, _ = ROLE["inv"]
-            d.vertex("key_barbox", "", f"rounded=1;absoluteArcSize=1;arcSize=12;html=1;fillColor={fill};strokeColor={border};strokeWidth=1.5;",
+            d.vertex("key_barbox", "", f"rounded=1;absoluteArcSize=1;arcSize={2 * themes.RADIUS['swatch']};html=1;fillColor={fill};strokeColor={border};strokeWidth={themes.STROKE['node']};",
                      x - 2, y, 56, 20, parent="key")
             add_bar(d, "key_bar", dict(x0=rx + 6, x1=rx + 38, y=ry + 10, band=[rx + 12, rx + 24], vx=rx + 38, clamp="high",
                                        dir="high"), "inv", kx0, ky0, "key")
@@ -326,8 +326,8 @@ def add_inset(d, ins, case):
     x0, y0, x1, y1 = ins["rect"]
     card = (ins["images"].get(T["flavour"]) or next(iter(ins["images"].values())))["card"]
     d.vertex("inset", html.escape(ins["title"], quote=False),
-             ("rounded=1;absoluteArcSize=1;arcSize=24;whiteSpace=wrap;html=1;"
-              f"fillColor={card};strokeColor={T['cl_stroke']};strokeWidth=1.2;verticalAlign=top;align=left;spacing=0;"
+             (f"rounded=1;absoluteArcSize=1;arcSize={2 * themes.RADIUS['panel']};whiteSpace=wrap;html=1;"
+              f"fillColor={card};strokeColor={T['cl_stroke']};strokeWidth={themes.STROKE['panel']};verticalAlign=top;align=left;spacing=0;"
               f"spacingLeft={n(ins['title_x'])};spacingTop=10;fontStyle=1;fontSize={E.CL_FS};fontColor={T['cl_text']};{MONO}"
               "container=1;collapsible=0;recursiveResize=0;"), x0, y0, x1 - x0, y1 - y0)
     if ins.get("icon"):
@@ -412,8 +412,8 @@ def write(case, theme=None):
     # KEY: a container on the stage grid (same geometry as render.key_block)
     kx0, ky0, kx1, ky1 = g["key"]
     kw, kh = kx1 - kx0, ky1 - ky0
-    d.vertex("key", "KEY", ("rounded=1;absoluteArcSize=1;arcSize=24;whiteSpace=wrap;html=1;"
-                            f"fillColor={T['key_fill']};strokeColor={T['key_stroke']};strokeWidth=1.2;verticalAlign=top;"
+    d.vertex("key", "KEY", (f"rounded=1;absoluteArcSize=1;arcSize={2 * themes.RADIUS['panel']};whiteSpace=wrap;html=1;"
+                            f"fillColor={T['key_fill']};strokeColor={T['key_stroke']};strokeWidth={themes.STROKE['panel']};verticalAlign=top;"
                             f"align=left;spacing=0;spacingLeft=16;spacingTop=10;fontStyle=1;fontSize={E.CL_FS};"
                             f"fontColor={T['cl_text']};{MONO}container=1;collapsible=0;recursiveResize=0;"), kx0, ky0, kw, kh)
     if layers:
@@ -423,7 +423,7 @@ def write(case, theme=None):
     for i, r in enumerate(roles if not layers else ()):
         fill, border, text = ROLE[r]
         yy = 48 + i * step
-        sw = ("rounded=1;absoluteArcSize=1;arcSize=12;html=1;" + f"fillColor={fill};strokeColor={border};strokeWidth=1.5;"
+        sw = (f"rounded=1;absoluteArcSize=1;arcSize={2 * themes.RADIUS['swatch']};html=1;" + f"fillColor={fill};strokeColor={border};strokeWidth={themes.STROKE['node']};"
               + (anat_dash() if r == "anat" else ""))
         d.vertex(f"key_sw_{r}", "", sw, 18, yy, 34, 20, parent="key")
         d.vertex(f"key_lb_{r}", html.escape(ROLE_NAME[r], quote=False), f"text;html=1;align=left;verticalAlign=middle;spacing=0;{FONT}"
@@ -469,8 +469,8 @@ def write(case, theme=None):
     # clusters (containers) and their nodes
     for cid, (x0, y0, x1, y1) in rects.items():
         st = stages.get(cid, {})
-        d.vertex(cid, html.escape(CLUSTERS[cid], quote=False), ("rounded=1;absoluteArcSize=1;arcSize=24;whiteSpace=wrap;html=1;"
-                                      f"fillColor={T['cl_fill']};strokeColor={T['cl_stroke']};strokeWidth=1.2;verticalAlign=top;"
+        d.vertex(cid, html.escape(CLUSTERS[cid], quote=False), (f"rounded=1;absoluteArcSize=1;arcSize={2 * themes.RADIUS['panel']};whiteSpace=wrap;html=1;"
+                                      f"fillColor={T['cl_fill']};strokeColor={T['cl_stroke']};strokeWidth={themes.STROKE['panel']};verticalAlign=top;"
                                       f"align=left;spacing=0;spacingLeft={n(decor.title_x(st))};spacingTop=10;fontStyle=1;fontSize={E.CL_FS};"
                                       f"fontColor={T['cl_text']};{MONO}container=1;collapsible=0;recursiveResize=0;"),
                  x0, y0, x1 - x0, y1 - y0)

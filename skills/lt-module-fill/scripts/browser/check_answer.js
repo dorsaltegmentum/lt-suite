@@ -93,6 +93,11 @@ const LtCheck = (function (G) {
     .replace(/<\s*br\s*\/?>/gi, '\n')
     .replace(/<\s*li[^>]*>/gi, '\n- ')
     .replace(/<\s*\/\s*(p|div|li|ul|ol|h[1-6]|tr|table|blockquote)\s*>/gi, '\n')
+    // Marks for superscript, subscript and picture, the same in every copy of this cleaner. An empty one
+    // leaves nothing, and a space ends the mark where the next digit or letter would read as part of it.
+    .replace(/<img(?:[\s/][^>]*)?>/gi, '[picture]')
+    .replace(/<su([pb])(?:\s[^>]*)?>(?!(?:\s|&nbsp;|<[^>]*>)*<\/su\1\s*>)/gi, (_, m) => (/p/i.test(m) ? '^' : '_'))
+    .replace(/(?<=\d(?:<\/[^>]*>)*)<\/su[pb]\s*>(?=(?:<[^>]*>)*\d)|(?<=\p{L}(?:<\/[^>]*>)*)<\/su[pb]\s*>(?=(?:<[^>]*>)*\p{L})/giu, ' ')
     .replace(/<[^>]+>/g, '')
     .replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>')
     .replace(/&#39;|&rsquo;/g, "'").replace(/&quot;/g, '"').replace(/&#43;/g, '+')
@@ -115,7 +120,7 @@ const LtCheck = (function (G) {
         items[key]={plugin_key:plugin,attempts:'multi',assessment_type:'noAssessment'};continue;
       }
       if ('input' in st) {
-        items[key]={plugin_key:plugin,attempts:f.U(c.singleAttempt)===true?'single':'multi',
+        items[key]={plugin_key:plugin,attempts:f.U(c.singleAttempt)===false?'multi':'single',
           assessment_type:String(f.U(c.assessmentType)||'noAssessment')};continue;
       }
       let value='';

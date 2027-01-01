@@ -16,6 +16,8 @@ Each skill hands its work to the next as one JSON file. These schemas define the
 | `run.schema.json` | every skill to the improvement loop | every skill | the run review in `lt-suite-setup` |
 | `reference.schema.json` | eval ground truth | `lt-module-capture` on a completed module | the eval grader only |
 | `approvals.schema.json` | the user's recorded approvals for one run | `ltcore.approvals` (`emit_fill.py approve`) | `lt-module-fill`, the validator |
+| `page-kinds.schema.json` | the user's decision on each possible test page of one run | `ltcore.page_kinds` | `lt-module-answer`, `lt-module-fill`, `lt-module-export`, the validator |
+| `reconciled.schema.json` | the user's own choices on the test sheets, compared after the test | `ltcore.reconcile` | the human, `lt-module-export`, the validator |
 | `config.schema.json` | the config file | `lt-suite-setup` | every script (see `docs/configuration.md`) |
 
 Validate any file:
@@ -27,7 +29,7 @@ python3 -m ltcore.validate fill-report.json --module module.json --approvals app
 python3 -m ltcore.validate reference.json --model-answer-read false
 ```
 
-Run it from a skill folder as `python3 scripts/_shared/ltcore/validate.py <file.json>`, or from the repository with `PYTHONPATH=shared`. The file name picks the schema: `module*`, `answers*`, `reference*`, `fill-report*`, `fill-notes*`, `run*`, `approvals*`. Exit codes: `0` valid, `1` rail violation, `2` schema violation, `3` usage, file or config error, or `jsonschema` not installed.
+Run it from a skill folder as `python3 scripts/_shared/ltcore/validate.py <file.json>`, or from the repository with `PYTHONPATH=shared`. The file name picks the schema: `module*`, `answers*`, `reference*`, `fill-report*`, `fill-notes*`, `run*`, `approvals*`, `page-kinds*`, `reconciled*`. Exit codes: `0` valid, `1` rail violation, `2` schema violation, `3` usage, file or config error.
 
 ## Two capture files: `module.json` and `reference.json`
 
@@ -36,7 +38,7 @@ A completed module's page data holds the student's own submitted answers. If the
 - `module.json`: structure, prompts and boundaries. Item state is an `answered` boolean and nothing more.
 - `reference.json`: the student's own answers and any feedback Lt returned after a Check Answer. Its flag `never_load_into_drafting_context` is true, and only the grader opens it. A draft that cites a `reference-*.json` file fails the validator.
 
-Lt's model answer (`panelState.modelAnswer`) is readable from page data. Reading it is on by default; the config key `model_answer.read = false` turns it off. It never enters `module.json`, so captures stay shareable as eval fixtures. Capture stores it in `model-answer.json` in the run folder when the setting is on. A reference built from it records `provenance_of_reference: "lt-model-answer"`, and an answer that cites it uses `source_id: "lt-model-answer"`. With `model_answer.read = false` the `model-answer-policy` rail rejects both, and a fill report whose `lt_conflict` was observed through the model answer. A reference built from the model answer grades against Lt's key, not against the student, so evals should prefer the student's own answers.
+Lt's model answer (`panelState.modelAnswer`) is readable from page data. Reading it is on by default; the config key `model_answer.read = false` turns it off. It never enters `module.json`, so captures stay shareable as eval fixtures. The fill run keeps the browser result in the run's `logs/` folder when the setting is on. A reference built from it records `provenance_of_reference: "lt-model-answer"`, and an answer that cites it uses `source_id: "lt-model-answer"`. With `model_answer.read = false` the `model-answer-policy` rail rejects both, and a fill report whose `lt_conflict` was observed through the model answer. A reference built from the model answer grades against Lt's key, not against the student, so evals should prefer the student's own answers.
 
 ## A draft is segments, not prose
 
@@ -84,12 +86,12 @@ Page routes decide where a navigation lands, so a wrong one can cross a Checkpoi
 
 ## Approvals
 
-The user's yes is a record in `<data>/runs/<module_id>/approvals.json`, with the reply verbatim. `approval_id` is `"A-" + sha256(module_id + item_id + quote + recorded_at)[:8]`, so an edited record no longer matches its id. Two kinds:
+The user's yes is a record in `<data>/runs/<module_id>/approvals.json`, with the reply verbatim. `approval_id` hashes the whole record, so an edited record no longer matches its id. Two kinds:
 
-- `single-attempt`: lets the fill write one single-attempt item. `answers.json` names it in `single_attempt_approval.approval_id`, and the fill report names it in the item's `approval_id`. Nothing ever clicks Submit.
+- `single-attempt`: lets the fill write one single-attempt item. It carries the item's `draft_digest`, so a changed draft needs a new approval. `answers.json` names it in `single_attempt_approval.approval_id`, and the fill report names it in the item's `approval_id`. Nothing ever clicks Submit.
 - `waiver`: lets one waivable rail pass (`approval-manual-at-boundary`, `write-past-first-door`, `passed-single-approval`). The fill report's `user_decisions[]` entry names the rail, the items and the `approval_id`.
 
-`python3 -m ltcore.approvals add|check|show` records and checks them. With `--approvals` the validator checks every id against the file; without it, only the id format.
+`emit_fill.py approve` records the first kind; `python3 -m ltcore.approvals add|check|show` records and checks both, and `add` needs `--answers answers.json` for the first. The validator checks every id against `--approvals`, or else `approvals.json` beside the document. An id with no file to check it against fails.
 
 Approval files reject malformed dates, duplicate item scopes and edited records.
 An append that reuses an id for different contents fails without changing the file.
@@ -129,7 +131,7 @@ Schema violations are structural. Rails reject documents that parse but break a 
 | `never_navigated` lists the completion route; `pages_filled` excludes report and policy-skipped pages | the completion page is out of bounds, not merely stop-before-Commit |
 | No `pages_filled` entry or write at or past the first checkpoint | a run never advances through a live checkpoint |
 | A single-attempt item written by automation carries an `approval_id`; never a drag | the user approves each single-attempt write |
-| `result: filled` requires `verified: true`; a receipt decides both; a receipt with `binding: unbound-legacy` gives `filled-unverified` at best | every item is verified by a fresh load before the run moves on, against a payload bound to today's draft |
+| `result: filled` requires `verified: true`; neither stands without a receipt, which decides both; a receipt with `binding: unbound-legacy` gives `filled-unverified` at best | every item is verified by a fresh load before the run moves on, against a payload bound to today's draft |
 | Boundary stop implies `approval_mode: manual` | a page with a boundary is filled under manual approval |
 | A waiver rests on a recorded approval and waives a real violation | an idle waiver would pass the next violation unread |
 | Tier-4 `source_id` is a DOI or `PMID:` | an unresolvable identifier is a fabrication |
@@ -150,6 +152,6 @@ Schema violations are structural. Rails reject documents that parse but break a 
 - Every approval requires the capture's `question_digest`. IDs hash the complete record and module ID using canonical JSON. Editing kind, rail, item scope, digest or reply invalidates the ID. Changed questions require a new approval; state changes preserve the question digest. Legacy approvals without a digest require a fresh recorded reply.
 - `approvals.append(..., question_digest=question_digest(module))` records the binding. `approval_id` accepts scope keywords `kind`, `rail`, `item_ids`, `question_digest`, `approved_by` and `note`. Waiver verification also needs the current capture digest. Fill reports checked against approval records require the supplied capture.
 - Policy-skipped pages forbid every written item, including failed writes through the view model, even when `pages_filled` omits that page.
-- `python3 -m ltcore.digest --fix-pins <dir>` rewrites stale pins; `--fix-pins --check <dir>` reports them and exits 1.
+- `python3 tools/fix_pins.py <dir>` rewrites stale pins in a fixture folder; `--check` reports them and exits 1.
 - `tests/fixtures/examples/*.example.json` are synthetic: an invented microscopy practical, not a captured module. They are the template a skill emits against and the input to the rails tests. `module.example.json` exercises a report page, a policy-skipped RAT page, a single-attempt drag item, an upload-and-annotate panel with target geometry, a subpage and its child, and an unmapped type.
 - Older files that still carry `permission` (module) or `permission_check` (run) validate after `ltcore.validate.drop_legacy_fields()` removes them, with one note. The permission gate those fields recorded is retired.

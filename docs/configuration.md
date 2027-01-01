@@ -77,9 +77,8 @@ Linux `${XDG_DATA_HOME:-~/.local/share}/lt-suite`, macOS
 <data>/incoming/            the capture sink writes here; stamp_capture.py moves files on
 <data>/runs/<module_id>/    run.json, logs/, fill-js/, fill-report.json, approvals.json,
                             page-kinds.json, check-answer.json, reconcile-worklist.json,
-                            fill-report-pre-rat.json, reconciled.json,
-                            model-answer.json
-<data>/state/               calibration.json, ledger.json, applied.json
+                            fill-report-pre-rat.json, reconciled.json
+<data>/state/               calibration.json, applied.json
 <data>/lexicon/             lexicon entries proposed by run review
 <data>/fonts/               fonts fetched by setup
 <data>/venv/                Python environment when the directory is outside git work trees
@@ -137,7 +136,7 @@ Who the config is for. Labels only; nothing here gates a run.
 | `institution.name` | str | `""` | Institution and programme name, for display only. |
 | `institution.unit_code` | str | `""` | Optional unit or course code recorded in run.json. No gate reads it. |
 | `institution.locale` | str | `"en"` | Spelling and synonym set used by the diagram consistency checks. One of: `en`, `en-AU`, `en-GB`, `en-US`. |
-| `institution.timezone` | str | `""` | IANA time zone name, for example Europe/London. Empty means the system zone. |
+| `institution.timezone` | str | `""` | Not used: no script reads it. Kept so that existing configs still load. |
 
 ### `lt`
 
@@ -147,7 +146,7 @@ The Lt address the capture and fill skills may open.
 |---|---|---|---|
 | `lt.origin` | str | `""` | Lt address, https://<tenant>.lt.app, with no path. Capture and fill refuse to run while it is empty. |
 | `lt.instance` | str | `""` | Optional Lt instance id. Empty means read it from the page URL. |
-| `lt.allowed_url_patterns` | list[str] | `[]` | URL patterns for the browser server's --allowedUrlPattern option, shown in the setup docs. |
+| `lt.allowed_url_patterns` | list[str] | `[]` | Not used: lt-chrome filters no URLs. Kept so that existing configs still load. |
 
 ### `paths`
 
@@ -347,7 +346,7 @@ How skills reach the signed-in browser.
 | `browser.chromium` | str | `"chrome"` | Chromium browser lt-chrome attaches to with auto-connect. Chrome channels use Chrome's own profile folder; the others use the folder listed in docs/browser-adapters.md; other needs browser.chromium_user_data_dir. One of: `chrome`, `chrome-beta`, `chrome-dev`, `chrome-canary`, `chromium`, `edge`, `brave`, `vivaldi`, `other`. |
 | `browser.chromium_user_data_dir` | str | `""` | The browser's user data folder: the parent of the Profile Path shown at chrome://version. Empty means the folder for browser.chromium. Used by auto-connect only. Relative paths resolve against the config file; ~ expands. Control characters, double quotes, percent and exclamation marks are refused. Path; relative to the config file's folder. |
 | `browser.devtools_url` | str | `""` | Empty: lt-chrome auto-connects after you turn on remote debugging at chrome://inspect/#remote-debugging. Set: lt-chrome attaches to a browser you started with --remote-debugging-port and its own --user-data-dir. Only http://127.0.0.1:<port> or http://[::1]:<port>, with port 1 to 65535, is accepted. |
-| `browser.devtools_socket` | str | `""` | Unix socket that forwards to the browser.devtools_url listener, for agents in a sandbox with its own network. Needs browser.devtools_url. lt-chrome tries the port first; when it does not answer, lt-chrome listens on a free loopback port, gives chrome-devtools-mcp that port and forwards each connection to this socket. The socket must belong to your account, in a folder other accounts cannot change. Linux and macOS only. Relative paths resolve against the config file; ~ expands. Control characters, double quotes, percent and exclamation marks are refused. Path; relative to the config file's folder. |
+| `browser.devtools_socket` | str | `""` | Unix socket that forwards to the browser.devtools_url listener, for agents in a sandbox with its own network. Needs browser.devtools_url. lt-chrome tries the port first; when it does not answer, lt-chrome forwards a free loopback port to this socket. The socket must belong to your account, in a folder other accounts cannot change. Linux and macOS only. Relative paths resolve against the config file; ~ expands. Control characters, double quotes, percent and exclamation marks are refused. Path; relative to the config file's folder. |
 
 ### `fill`
 
@@ -355,7 +354,7 @@ Fill skill behaviour.
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `fill.approval_mode` | str | `"manual"` | manual, auto or skip-all. Boundary pages always need manual. One of: `manual`, `auto`, `skip-all`. |
+| `fill.approval_mode` | str | `"manual"` | How the agent runs Check Answer pages: manual, auto or skip-all. No script reads it: a fill takes its mode from fill.py --approval-mode. Boundary pages always need manual. One of: `manual`, `auto`, `skip-all`. |
 | `fill.max_pages_per_call` | int | `5` | Most pages filled per browser call. Values above 1 apply only after the origin's cross-page calibration passes. |
 | `fill.save_wait.quiet_ms` | int | `300` | No request in flight for this long after every key is saved. |
 | `fill.save_wait.max_ms` | int | `20000` | Cap counted from the last write; reaching it returns unconfirmed. |

@@ -8,6 +8,8 @@ import importlib.util
 import io
 import json
 import os
+import re
+import subprocess
 import sys
 import tomllib
 from pathlib import Path
@@ -195,7 +197,7 @@ def test_bootstrap_stub_uv_builds_and_installs_union(setup, tmp_path, monkeypatc
         raise AssertionError(argv)
 
     monkeypatch.setattr(setup, "run", fake_run)
-    monkeypatch.setattr(setup, "_modules_missing", lambda py, names: [] if installed else names)
+    monkeypatch.setattr(setup, "_modules_missing", lambda py, wanted: [] if installed else list(wanted))
     assert setup.main(["bootstrap", "--skills-dir", str(root), "--network", "yes"]) == 0
     assert "reportlab>=4.2" in installed
     assert installed.count("Pillow>=11.0") == 1
@@ -733,7 +735,8 @@ def test_combined_feature_config_roundtrip_and_doctor(setup, tmp_path, capsys):
 
 def test_first_setup_feature_question_order():
     """RAT questions precede the opt-in, then the browser route and font choices."""
-    skill = (SCRIPTS.parent / 'SKILL.md').read_text(encoding="utf-8")
+    assert 'references/setup-questions.md' in (SCRIPTS.parent / 'SKILL.md').read_text(encoding="utf-8")
+    skill = (SCRIPTS.parent / 'references/setup-questions.md').read_text(encoding="utf-8")
     prompts = [
         'Do you keep RAT answer sheets',
         'Team RAT: From my sheets',
@@ -756,7 +759,7 @@ def test_first_setup_feature_question_order():
 def test_check_answer_setup_question_and_default():
     from ltcore import config
     assert config.load().get('fill.check_answer.enabled') is False
-    text=(Path(__file__).resolve().parents[2]/'skills/lt-suite-setup/SKILL.md').read_text(encoding="utf-8")
+    text=(Path(__file__).resolve().parents[2]/'skills/lt-suite-setup/references/setup-questions.md').read_text(encoding="utf-8")
     assert 'no press limit' in text and 'individual' in text and 'tests' in text
 
 
@@ -764,3 +767,293 @@ def test_check_answer_doctor_prints_opt_in(setup,tmp_path):
     p=tmp_path/'lt-suite.toml';p.write_text('[fill.check_answer]\nenabled=true\n', encoding="utf-8", newline="\n")
     rows=setup.check_config({'config':p})
     assert any('fill.check_answer.enabled = true' in row.text for row in rows)
+
+
+def _doctor_args(setup, **over):
+    return setup.build_parser().parse_args(["doctor"] + [k for k, v in over.items() if v])
+
+
+def test_doctor_prints_summary_and_problems_only(setup, capsys):
+    rows = [setup.Result("python", "PASS", "fine"), setup.Result("binaries", "WARN", "qpdf missing"),
+            setup.Result("data", "FAIL", "not writable")]
+    assert setup._report(rows, _doctor_args(setup)) == 1
+    assert capsys.readouterr().out.splitlines() == [
+        "doctor: 1 PASS, 1 WARN, 1 FAIL", "WARN binaries  qpdf missing",
+        "FAIL data      not writable; fix: " + setup.FIXES["data"]]
+    assert setup._report(rows, _doctor_args(setup, **{"--verbose": True})) == 1
+    assert "PASS python    fine" in capsys.readouterr().out
+    assert setup._report(rows, _doctor_args(setup, **{"--json": True})) == 1
+    assert len(json.loads(capsys.readouterr().out)["results"]) == 3
+
+
+def test_doctor_package_hint_names_the_checked_data_folder(setup, tmp_path, monkeypatch):
+    monkeypatch.setattr(setup, "required_distributions", lambda d: (["absent-example"], [], []))
+    row, = setup.check_packages({"skills_dir": tmp_path, "data": tmp_path / "custom"})
+    assert row.status == "FAIL"
+    assert "--data-dir" in row.fix and str(tmp_path / "custom") in row.fix
+    assert "--skills-dir" in row.fix and str(tmp_path) in row.fix
+
+
+@pytest.fixture
+def built_environment(setup, tmp_path, monkeypatch):
+    py = setup.venv_python_path(tmp_path / "data")
+    py.parent.mkdir(parents=True)
+    py.touch()
+    monkeypatch.setattr(setup, "find_python", lambda flag: (sys.executable, (3, 11, 9), "PATH"))
+    monkeypatch.setattr(setup, "python_info", lambda cmd: ((3, 11, 9), str(py)))
+    return py
+
+
+def test_bootstrap_json_stdout_is_one_document(setup, monkeypatch, capsys, built_environment):
+    monkeypatch.setattr(setup, "_modules_missing", lambda *args: [])
+    assert setup.main(["bootstrap", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["installed"] == []
+
+
+def test_bootstrap_offline_command_keeps_selected_flags(setup, monkeypatch, tmp_path, capsys, built_environment):
+    monkeypatch.setattr(setup, "_modules_missing", lambda *args: ["PIL"])
+    skills = str(setup.SKILL_DIR.parent)
+    assert setup.main(["bootstrap", "--network", "no", "--with-optional", "--python", sys.executable,
+                       "--skills-dir", skills]) == 3
+    command = capsys.readouterr().err.strip().splitlines()[-1]
+    assert "--with-optional" in command and "--python" in command and "--skills-dir" in command
+
+
+def test_manifest_may_state_that_no_package_is_needed(setup, tmp_path):
+    manifest = tmp_path / "requirements.txt"
+    manifest.write_text("# Generated\n# No required packages.\n# Optional\n# scipy>=1\n",
+                        encoding="utf-8", newline="\n")
+    assert setup.parse_requirements(manifest) == ([], ["scipy>=1"])
+
+
+@pytest.fixture
+def real_environment(setup, tmp_path, monkeypatch):
+    """A real, empty setup environment; returns a function that adds one fake package."""
+    own = tmp_path / "skills/lt-suite-setup"
+    own.mkdir(parents=True)
+    (own / "SKILL.md").write_text("example", encoding="utf-8", newline="\n")
+    (own / "requirements.txt").write_text("pillow==13.0.0 --hash=sha256:" + "a" * 64 + "\n",
+                                          encoding="utf-8", newline="\n")
+    monkeypatch.setattr(setup, "SKILL_DIR", own)
+    env = tmp_path / "data/venv"
+    subprocess.run([sys.executable, "-m", "venv", "--without-pip", str(env)], check=True)
+    site = env / ("Lib/site-packages" if os.name == "nt" else
+                  "lib/python%d.%d/site-packages" % sys.version_info[:2])
+
+    def add(version):
+        (site / "PIL").mkdir()
+        (site / "PIL/__init__.py").touch()
+        info = site / ("pillow-%s.dist-info" % version)
+        info.mkdir()
+        (info / "METADATA").write_text("Metadata-Version: 2.1\nName: pillow\nVersion: %s\n" % version,
+                                       encoding="utf-8", newline="\n")
+    return add
+
+
+@pytest.mark.parametrize(("version", "code"), [("12.0.0", 3), ("13.0.0", 0)])
+def test_bootstrap_applies_a_changed_pin(setup, real_environment, capsys, version, code):
+    real_environment(version)
+    assert setup.main(["bootstrap", "--python", sys.executable, "--network", "no"]) == code
+    assert ("(PIL) were not installed" in capsys.readouterr().err) is (code == 3)
+
+
+def test_bootstrap_ignores_a_package_name_in_the_working_folder(setup, real_environment, tmp_path):
+    (tmp_path / "PIL").mkdir()
+    assert setup.main(["bootstrap", "--python", sys.executable, "--network", "no"]) == 3
+
+
+def test_bootstrap_selects_pins_for_the_python_in_the_environment(setup, monkeypatch, tmp_path, built_environment):
+    # The newest Python on PATH can differ from the one the kept environment uses.
+    (tmp_path / "requirements.txt").write_text(
+        "numpy==2.4.6 ; python_full_version < '3.12'\nnumpy==2.5.4 ; python_full_version >= '3.12'\n",
+        encoding="utf-8", newline="\n")
+    monkeypatch.setattr(setup, "SKILL_DIR", tmp_path)
+    monkeypatch.setattr(setup, "find_python", lambda flag: (sys.executable, (3, 13, 0), "PATH"))
+    seen = []
+    monkeypatch.setattr(setup, "_modules_missing", lambda py, wanted: seen.append(wanted) or [])
+    assert setup.main(["bootstrap", "--network", "no", "--skills-dir", str(tmp_path)]) == 0
+    assert seen == [{"numpy": ("numpy", "2.4.6")}]
+
+
+def test_ping_verify_needs_a_configured_origin(setup, tmp_path, capsys):
+    cfg = tmp_path / "config.toml"
+    cfg.write_text("schema_version = 1\n", encoding="utf-8", newline="\n")
+    before = cfg.read_bytes()
+    reply = json.dumps({"ok": True, "origin": "https://other.example.org", "lt_client": True})
+    assert setup.main(["ping", "verify", "--config", str(cfg), "--reply", reply,
+                       "--record-dir", str(tmp_path / "js")]) == 1
+    assert "lt.origin is not set" in capsys.readouterr().err
+    assert cfg.read_bytes() == before
+
+
+@pytest.mark.parametrize("extra", [[], ["--workspace"], ["--merge"]])
+def test_write_stores_the_data_dir_flag(setup, tmp_path, monkeypatch, extra):
+    monkeypatch.delenv("LT_SUITE_DATA")
+    answers = tmp_path / "answers.json"
+    answers.write_text('{"paths": {"data_dir": "from-answers"}}', encoding="utf-8", newline="\n")
+    target = tmp_path / "config/lt-suite.toml"
+    assert setup.main(["write", "--answers", str(answers), "--config", str(target),
+                       "--data-dir", "mydata"] + extra) == 0
+    assert (tmp_path / "mydata").is_dir()
+    doc = tomllib.loads(target.read_text(encoding="utf-8"))
+    assert doc["paths"]["data_dir"] == str(tmp_path / "mydata")
+
+
+def test_doctor_reports_a_config_error_once(setup, tmp_path, capsys):
+    cfg = tmp_path / "config.toml"
+    cfg.write_text("schema_version = 1\n[fill]\nbogus_key = 1\n", encoding="utf-8", newline="\n")
+    assert setup.main(["doctor", "--config", str(cfg), "--json"]) == 1
+    rows = [r["detail"] for r in json.loads(capsys.readouterr().out)["results"]
+            if r["part"] == "config" and r["status"] == "FAIL"]
+    assert len(rows) == 1 and "bogus_key" in rows[0]
+
+
+@pytest.mark.parametrize(("environ", "target"), [
+    ({"HTTPS_PROXY": "http://[::1]:8080"}, ("::1", 8080)),
+    ({"https_proxy": "proxy.example.com"}, ("proxy.example.com", 3128)),
+    ({"ALL_PROXY": "socks5://name:word" + chr(64) + "proxy.example.com:1080"}, ("proxy.example.com", 1080)),
+    ({"HTTPS_PROXY": "http://[bad", "ALL_PROXY": "proxy.example.com:81"}, ("proxy.example.com", 81)),
+    ({"HTTP_PROXY": "http://proxy.example.com:1"}, ("pypi.org", 443)),
+    ({}, ("pypi.org", 443))])
+def test_network_targets_follow_the_https_proxy(setup, environ, target):
+    assert setup.network_targets(environ) == [target]
+
+
+def test_import_name_tables_are_equal(setup):
+    import ltcore
+    assert setup.DIST_TO_IMPORT == ltcore.DIST_TO_IMPORT
+
+
+BOM = b"\xef\xbb\xbf"
+
+
+@pytest.mark.parametrize("old_python", [False, True])
+def test_a_config_with_a_bom_names_the_same_data_folder(setup, tmp_path, monkeypatch, old_python):
+    # Windows Notepad adds a BOM. bootstrap once built its environment in the default folder.
+    monkeypatch.delenv("LT_SUITE_DATA")
+    if old_python:
+        monkeypatch.setitem(sys.modules, "tomllib", None)
+    cfg = tmp_path / "bom.toml"
+    cfg.write_bytes(BOM + b'[paths]\ndata_dir = "mine"\n')
+    assert setup.resolve_data_dir(None, str(cfg)) == (tmp_path / "mine", "config paths.data_dir")
+
+
+def test_write_and_ping_read_files_with_a_bom(setup, tmp_path, capsys):
+    answers, reply, cfg = (tmp_path / n for n in ("a.json", "reply.json", "c.toml"))
+    answers.write_bytes(BOM + b'{"lt": {"origin": "https://example.invalid"}}')
+    assert setup.main(["write", "--answers", str(answers), "--config", str(cfg)]) == 0
+    reply.write_bytes(BOM + b'{"ok": true, "lt_client": true, "origin": "https://example.invalid"}')
+    assert setup.main(["ping", "verify", "--config", str(cfg), "--reply-file", str(reply)]) == 0
+
+
+def test_doctor_package_hint_omits_the_default_skills_folder(setup, tmp_path, monkeypatch):
+    monkeypatch.setattr(setup, "required_distributions", lambda d: (["absent-example"], [], []))
+    row, = setup.check_packages({"skills_dir": setup.SKILL_DIR.parent, "data": tmp_path})
+    assert "--skills-dir" not in row.fix
+
+
+def test_every_doctor_part_has_a_fix_for_its_fail_lines(setup, capsys):
+    rows = [setup.Result(part, "WARN", "synthetic") for part in setup.PARTS]
+    assert set(setup.FIXES) == set(setup.PARTS)
+    args = setup.build_parser().parse_args(["doctor", "--require", "all"])
+    assert setup._report(rows, args) == 1
+    lines = capsys.readouterr().out.splitlines()[1:]
+    assert len(lines) == len(setup.PARTS)
+    assert all(line.startswith("FAIL ") and line.count("; fix: ") == 1 for line in lines)
+
+
+def test_doctor_names_the_binary_to_install_when_required(setup, monkeypatch, capsys):
+    monkeypatch.setattr(setup.shutil, "which", lambda n: None)
+    assert setup.main(["doctor", "--require", "binaries", "--json"]) == 1
+    rows = {r["detail"].split()[0]: r["fix"] for r in json.loads(capsys.readouterr().out)["results"]
+            if r["part"] == "binaries" and r["status"] == "FAIL"}
+    assert rows["pdfinfo"].startswith("apt install poppler-utils") and rows["xmllint"].startswith("apt install libxml2-utils")
+
+
+def test_an_optional_program_is_never_a_fail(setup, monkeypatch, capsys):
+    monkeypatch.setattr(setup.shutil, "which", lambda n: None)
+    optional = {name for name, need, _ in setup.BINARIES if need == "optional"}
+    assert {"qpdf", "exiftool", "potrace", "drawio"} == optional
+    for part in ("binaries", "all"):
+        args = setup.build_parser().parse_args(["doctor", "--json", "--require", part])
+        assert setup._report(setup.check_binaries({}), args) == 1
+        rows = json.loads(capsys.readouterr().out)["results"]
+        assert {r["detail"].split()[0] for r in rows if r["status"] == "WARN"} == optional
+        assert not any("optional" in r["detail"] for r in rows if r["status"] == "FAIL")
+
+
+def test_a_missing_render_program_names_the_full_diagram_route(setup, monkeypatch):
+    monkeypatch.setattr(setup.shutil, "which", lambda n: None)
+    row = setup.check_binaries({})[0]
+    assert "lt-module-export and the full route of mechanistic-diagram need it" in row.text
+
+
+@pytest.mark.parametrize("cfg, keys", [
+    ({"fonts.sans": "Missing Synthetic Family"}, "pdf sans reads fonts.sans, fonts.sans_path"),
+    ({"fonts.sans_path": "missing.ttf"}, "pdf sans reads fonts.sans, fonts.sans_path"),
+    ({"fonts.diagram.mono": "Missing Synthetic Family"}, "diagram mono reads fonts.diagram.mono"),
+    ({"fonts.pdf.sans": "Missing Synthetic Family"}, "labels sans reads fonts.pdf.sans")])
+def test_a_font_problem_names_the_keys_the_check_read(setup, monkeypatch, cfg, keys):
+    from ltcore import fonts
+    monkeypatch.setattr(fonts, "fc_match", lambda *a, **k: None)
+    monkeypatch.setattr(fonts, "scan_family", lambda *a, **k: [])
+    rows = [r for r in setup.check_fonts({"cfg": cfg}) if r.status != "PASS"]
+    assert any(r.text.endswith("; " + keys) for r in rows), [r.text for r in rows]
+    assert all("<key>" not in r.fix for r in rows)
+
+
+def test_doctor_fix_for_a_missing_config_file_writes_one(setup, tmp_path):
+    row, = setup.check_config({"config": str(tmp_path / "absent.toml")})
+    assert row.status == "FAIL" and "setup.py write" in row.fix
+
+
+def test_doctor_help_lists_its_exit_codes(setup, capsys):
+    with pytest.raises(SystemExit):
+        setup.main(["doctor", "--help"])
+    assert "Exit codes: 0 no FAIL line, 1 a FAIL line, 2 usage error or crash" in capsys.readouterr().out
+    assert "Exit 0: no FAIL. 1:" in (SCRIPTS.parent / "SKILL.md").read_text(encoding="utf-8")
+
+
+def test_snippet_says_when_the_launcher_is_not_installed(setup, tmp_path, monkeypatch, capsys):
+    from ltcore import paths
+    monkeypatch.setattr(paths, "config_dir", lambda *a, **k: tmp_path / "conf")
+    assert setup.main(["lt-chrome", "snippet", "--host", "codex"]) == 0
+    out = capsys.readouterr()
+    assert "lt-chrome install" in out.err and "lt-chrome install" not in out.out
+    assert setup.main(["lt-chrome", "install"]) == 0
+    capsys.readouterr()
+    assert setup.main(["lt-chrome", "snippet", "--host", "codex"]) == 0
+    assert capsys.readouterr().err == ""
+
+
+def test_locate_probes_no_tool_that_setup_does_not_start(setup, capsys):
+    # npx starts only the optional Playwright server; doctor checks it for that adapter.
+    assert setup.main(["locate", "--json"]) == 0
+    assert set(json.loads(capsys.readouterr().out)["environment"]["tools"]) == {"uv", "node", "rsvg-convert"}
+
+
+def test_browser_questions_number_their_options():
+    text = (SCRIPTS.parent / "references/setup-questions.md").read_text(encoding="utf-8")
+    browser = text.split("## Browser", 1)[1].split("\n## ", 1)[0]
+    q1, rest = browser.split("ask Q2", 1)
+    q2, rest = rest.split("ask Q3", 1)
+    q4 = rest.split("ask Q4", 1)[1].split("ask Q5", 1)[0]
+    for part, values in ((q1, ["auto", "claude-in-chrome", "chrome-devtools-mcp", "manual-paste"]),
+                         (q2, ["chrome", "chrome-beta", "chrome-dev", "chrome-canary", "chromium", "edge",
+                               "brave", "vivaldi", "other"]), (q4, ["Auto-connect", "DevTools address"])):
+        for number, value in enumerate(values, 1):
+            assert re.search(rf"\b{number}\. [^\n]*?{value}", part), (number, value)
+
+
+def test_rat_question_names_the_doctor_flag_that_shows_the_counts():
+    text = (SCRIPTS.parent / "references/setup-questions.md").read_text(encoding="utf-8")
+    assert "`--verbose`" in text.split("## RAT", 1)[1].split("\n## ", 1)[0]
+
+
+@pytest.mark.parametrize(("source", "name"), [
+    ("default", "paths.data_dir"), ("config paths.data_dir", "paths.data_dir"),
+    ("env LT_SUITE_DATA", "LT_SUITE_DATA"), ("flag --data-dir", "--data-dir")])
+def test_doctor_data_fix_names_the_setting_that_applies(setup, tmp_path, monkeypatch, source, name):
+    monkeypatch.setattr(setup, "probe_dir", lambda d: (False, "denied"))
+    row, = setup.check_data({"data": tmp_path, "data_src": source})
+    assert row.status == "FAIL" and row.fix.endswith(name)

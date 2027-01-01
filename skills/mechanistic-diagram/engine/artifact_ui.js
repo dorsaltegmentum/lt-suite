@@ -26,9 +26,8 @@
 
   function store(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* storage blocked */ } }
   function recall(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
-  function reduceMotion() {
-    return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
-  }
+  function media(q) { return !!(window.matchMedia && window.matchMedia(q).matches); }
+  function reduceMotion() { return media('(prefers-reduced-motion: reduce)'); }
 
   var liveTimer = null;
   function announce(msg) {
@@ -211,8 +210,8 @@
   var saved = recall(KEY);
   var state = {
     mode: 'read', size: 'actual',
-    sizePref: (saved === null ? window.innerWidth < 900 : saved === '1') ? 'fit' : 'actual',
-    presentSize: 'fit', step: 0, later: 'gone',
+    sizePref: (saved === null ? paper.clientWidth < VB0[2] : saved === '1') ? 'fit' : 'actual',
+    sizeChosen: saved !== null, presentSize: 'fit', step: 0, later: 'gone',
     sel: null, depth: 0,
     scope: '', shown: {}
   };
@@ -236,7 +235,7 @@
     paper.classList.toggle('zoom', size === 'zoom');
     Object.keys(sizeBtn).forEach(function (k) { sizeBtn[k].setAttribute('aria-pressed', String(k === size)); });
     if (state.mode === 'present') state.presentSize = size;
-    else if (byUser) { state.sizePref = size; store(KEY, size === 'fit' ? '1' : '0'); }
+    else if (byUser) { state.sizePref = size; state.sizeChosen = true; store(KEY, size === 'fit' ? '1' : '0'); }
     frame(byUser);
     if (byUser && state.mode === 'present') scrollToStep(false);
   }
@@ -266,7 +265,8 @@
       });
     });
     if (mode === 'present') setSize(state.presentSize, false);
-    else if (prev === 'present' || state.size === 'zoom') setSize(state.sizePref, false);
+    // at fit width the boxes are smaller than a fingertip: a touch screen opens these modes at full size
+    else setSize(interactive && !state.sizeChosen && media('(pointer: coarse)') ? 'actual' : state.sizePref, false);
     render(true);
     var say = {read: 'Read mode: the whole figure.',
                present: 'Present mode. Use Next and Back, or the arrow keys, to step through the stages.',
@@ -577,6 +577,10 @@
   });
   paper.addEventListener('pointercancel', function () { swipe = null; });
 
+  /* paper shows the whole figure, also from a zoomed stage */
+  window.addEventListener('beforeprint', function () { setViewBox(VB0, false); });
+  window.addEventListener('afterprint', function () { frame(false); });
+
   document.addEventListener('keydown', function (e) {
     if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey) return;
     var t = e.target, tag = t && t.tagName ? String(t.tagName).toLowerCase() : '';
@@ -590,6 +594,29 @@
       clearTrace();
     }
   });
+
+  /* the mechanism as text: every stage in story order, its boxes in reading order, each with the arrows that
+     leave it; the same words a sighted reader gets from the figure */
+  function writeText() {
+    var body = $('fig-text');
+    data.stages.forEach(function (s) {
+      var ids = data.order.filter(function (id) { return data.nodes[id].s === s.id; }).sort(reading);
+      if (!ids.length) return;
+      body.appendChild(el('h3', null, s.title));
+      var ol = el('ol');
+      ids.forEach(function (id) {
+        var n = data.nodes[id], li = rich(el('li'), L.withLabel(n.t, (n.f || []).join(', '))), ul = el('ul');
+        data.edges.forEach(function (e) {
+          if (e.a === id) ul.appendChild(rich(el('li'), L.withLabel(L.verb(data, e.k, id, e.b, false), e.label) + ': ' + data.nodes[e.b].t));
+        });
+        if (ul.childNodes.length) li.appendChild(ul);
+        ol.appendChild(li);
+      });
+      body.appendChild(ol);
+    });
+    $('fig-alt').hidden = false;
+  }
+  writeText();
 
   /* start in Read mode, at the viewer's remembered size */
   setSize(state.sizePref, false);

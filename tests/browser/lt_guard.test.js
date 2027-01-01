@@ -315,6 +315,29 @@ test('lt_guard: a navigation that would pass a checkpoint page or the stop is ca
   assert.equal(G.classify(o + RUN + '/page/4', Object.assign({}, pol, { page_map: { 4: 4 } })).reason, 'checkpoint');
 });
 
+test('lt_guard: a live uncommitted checkpoint the plan does not know refuses every script', async () => {
+  const live = committed => [1, 2, 3, 4].map(i => Object.assign(H.page({ current: i === 1, checkpoint: i === 3 }),
+    i === 3 ? { committed: H.obs(committed) } : {}));
+  const route = async (pages, extra) => {
+    const { G } = setup({ pages, path: RUN + '/page/1' });
+    return (await run(G, Object.assign({}, POLICY, extra))).route;
+  };
+  assert.equal(await route(live(false)), 'unplanned-checkpoint');
+  assert.equal(await route(live(false), { checkpoint_indexes: [3] }), undefined, 'the plan knows it');
+  assert.equal(await route(live(false), { stop_before_page: 3 }), undefined, 'the plan stops before it');
+  assert.equal(await route(live(true)), undefined, 'already committed');
+  const { G } = setup({ pages: live(false), path: RUN + '/page/1' });
+  assert.equal((await run(G, POLICY)).route, 'unplanned-checkpoint');
+  assert.equal((await run(G, { mode: 'block-all' })).fatal, undefined, 'the new capture runs in the same page');
+});
+
+test('lt_guard: a painted page of another run or site is refused under a plan', async () => {
+  const other = setup({ path: RUN.replace('101', '102') + '/page/1' });
+  assert.equal((await run(other.G, POLICY)).route, 'wrong-run');
+  const site = setup({ origin: 'https://other.example.invalid', path: '/mail' });
+  assert.equal((await run(site.G, POLICY)).route, 'other-origin');
+});
+
 test('lt_guard: an unmapped current page in the run forbids navigation; a page outside the run does not', async () => {
   const lost = setup({ rootReady: false, path: RUN + '/page/8' });
   await run(lost.G, POLICY);
@@ -702,4 +725,56 @@ test('lt_guard: with no script waiting, the deferred mutators lock 5 s after $ro
   await env.clock.advance(2000);
   assert.throws(() => env.root.removePagesAfterUncommittedCheckpoints(), /never-submit/);
   assert.equal(env.commits.length, 0);
+});
+
+test('lt_guard: the 22nd policy never evicts an earlier one', async () => {
+  const { env, G } = setup();
+  await run(G, POLICY);
+  await run(G, { ...POLICY, never_indexes: [3, 4] });
+  for (let i = 0; i < 25; i++) await run(G, { ...POLICY, never_routes: ['complete', 'r' + i] });
+  assert.equal(env.navigateEvent(H.DEFAULT_ORIGIN + RUN + '/page/4').canceled, true, 'page 4 stays forbidden');
+});
+test('lt_guard: a commit word after 300 label characters still blocks the click', () => {
+  const { env, G } = setup();
+  let calls = 0;
+  const b = env.el('button', { text: 'x'.repeat(300) + ' Submit attempt', on: { click: () => { calls++; } } });
+  b.click();
+  assert.equal(calls, 0);
+  assert.equal(G.trips(), 1);
+});
+test('lt_guard: a script press on an input or aria-label Check Answer needs a token', () => {
+  const { env, G } = setup();
+  let calls = 0;
+  const on = { click: () => { calls++; } };
+  env.el('input', { attrs: { type: 'button', value: 'Check Answer' }, on }).click();
+  env.el('button', { attrs: { 'aria-label': 'Check Answer' }, on }).click();
+  assert.equal(calls, 0);
+  assert.equal(G.trips(), 2);
+});
+test('lt_guard: a control the guard cannot read is blocked', () => {
+  const { env, G } = setup();
+  let calls = 0;
+  const b = env.el('button', { text: 'Save', on: { click: () => { calls++; } } });
+  b.getAttribute = () => ({ toString() { throw new Error('unreadable'); } });
+  b.click();
+  assert.equal(calls, 0);
+  assert.equal(G.status().guard_trips, 1);
+});
+
+test('lt_guard: a run that ends before $root binds leaves Lt start-up working', async () => {
+  const { env, G } = setup({ rootReady: false, pages: [H.page({ title: 'P1' })] });
+  const r = await run(G, null, async () => ({ ok: true }), { render_wait_ms: 5000 });
+  assert.equal(r.fatal, 'guard-degraded');
+  env.setRootReady(true);
+  await env.clock.advance(1000);
+  env.root.removeCommittedCheckpoints();
+  assert.equal(env.commits.length, 1);
+  assert.throws(() => env.root.commitClicked(), /never-submit/);
+  await env.clock.advance(6000);
+  assert.throws(() => env.root.removeCommittedCheckpoints(), /never-submit/);
+});
+test('lt_guard: a first install reports wrapped forms and no rewraps', () => {
+  const st = setup().G.status();
+  assert.equal(st.form, 'wrapped');
+  assert.equal(st.rewraps, 0);
 });

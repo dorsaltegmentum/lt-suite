@@ -324,3 +324,15 @@ def test_rat_learning_outcome_export_refuses_before_read(export_module, make_con
     with pytest.raises(ValueError, match='RAT root'):
         export_module.parse_ilo_section(alias, '1', 'Demo', cfg)
     assert opened == []
+
+
+def test_an_approved_answer_exports_only_with_the_run_s_approvals(run, export_args, fixtures, tmp_path):
+    args = export_args(module_id="c1-r104")
+    rc, out, err = run(*args)
+    assert rc and "no approvals.json was named" in out + err
+    recorded = tmp_path / "data/runs/c1-r104/approvals.json"
+    recorded.parent.mkdir(parents=True, exist_ok=True)
+    recorded.write_bytes((fixtures / "runs/c1-r104/approvals.json").read_bytes())
+    rc, out, err = run(*args)
+    assert "approval_id" not in out + err, out + err
+    assert rc == 0, out + err

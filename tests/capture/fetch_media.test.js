@@ -42,7 +42,7 @@ async function runMedia({ panels = [], pathname, args = {}, reply, entry = false
   const flowList = flow ? flow(clock, pageVm) : [pageVm];
   const root = { lessonFlowPages: () => flowList };
   const sandbox = {
-    console, URL, Blob, AbortController, TextEncoder, crypto: webcrypto,
+    console, URL, Blob, btoa, AbortController, TextEncoder, crypto: webcrypto,
     performance: {now: () => clock.now()},
     document: {
       querySelector: sel => (sel === 'div.pageList' ? { __el: true } : null),
@@ -131,6 +131,26 @@ describe('fetch-media', () => {
     assert.deepEqual(redactionHits(r.receipt), []);
   });
 
+  test('fetch-media: return hands the bytes to the caller and posts nothing', async () => {
+    const r = await runMedia({ panels: [author, upload], args: { transport: 'return', token: '' } });
+    assert.deepEqual(r.posts, []);
+    assert.equal(r.requests.some(q => q.url.includes('/hello')), false);
+    assert.equal(r.receipt.receipt.summary.saved, 2);
+    assert.deepEqual(r.receipt.files, [
+      { name: `lt-${H.MODULE_ID}-30.png`, type: 'image/png', b64: PNG.toString('base64') },
+      { name: `lt-${H.MODULE_ID}-u31.png`, type: 'image/png', b64: PNG.toString('base64') }]);
+  });
+
+  test('fetch-media: return stops at 32 MB a call and lists the rest as pending', async () => {
+    const big = size => ({ type: 'basic', ok: true, status: 200, blob: async () => new Blob([Buffer.alloc(size)], { type: 'image/png' }) });
+    const r = await runMedia({ panels: [author, upload], args: { transport: 'return' }, imageReply: () => big(20 << 20) });
+    assert.deepEqual(r.receipt.files.map(f => f.name), [`lt-${H.MODULE_ID}-30.png`]);
+    assert.deepEqual(r.receipt.receipt.pending_keys, ['u31']);
+    const one = await runMedia({ panels: [author], args: { transport: 'return' }, imageReply: () => big(33 << 20) });
+    assert.deepEqual([one.receipt.files, one.receipt.receipt.pending_keys], [[], []]);
+    assert.match(one.receipt.receipt.images[0].error, /32 MB/);
+  });
+
   test('fetch-media: the receipt carries URL shapes, never the signed URL', async () => {
     const r = await runMedia({ panels: [author] });
     assert.equal(JSON.stringify(r.receipt).includes('sig=abc'), false);
@@ -143,6 +163,17 @@ describe('fetch-media', () => {
     const r = await runMedia({ panels: [p] });
     assert.deepEqual([r.receipt.images[0].paired, r.receipt.images[0].file],
       ['by-position', `lt-${H.MODULE_ID}-40.png`]);
+  });
+
+  test('fetch-media: a key goes to the one figure of its panel, never to an icon or to one of two figures', async () => {
+    const shown = async (...imgs) => {
+      const r = await runMedia({ panels: [{ vm: vmPanel('23', { imageResourceKey: '40' }), imgs }] });
+      return [r.receipt.images.map(i => i.key ?? null), r.receipt.summary.keys_not_fetched];
+    };
+    const icon = { src: `${IMG_HOST}zoom`, w: 24, h: 24 }, figure = { src: `${IMG_HOST}figure`, w: 800, h: 600 };
+    assert.deepEqual(await shown(icon, figure), [[null, '40'], []]);
+    assert.deepEqual(await shown(figure, figure), [['40'], []], 'the same picture shown twice');
+    assert.deepEqual(await shown({ src: `${IMG_HOST}prompt`, w: 300, h: 200 }, figure), [[null, null], ['40']]);
   });
 
   test('fetch-media: a key matches the src only as a whole token', async () => {
@@ -459,4 +490,34 @@ test('fetch-media: key selection separates author images and student uploads',as
   assert.deepEqual(r.downloads,['lt-c1-r101-u101.png']);
   assert.equal(r.requests.filter(r=>r.url.startsWith(IMG_HOST)).length,1);
   assert.deepEqual(r.receipt.pending_keys,[]);
+});
+
+test('fetch-media: a keyed call reports only the keys it was asked for',async()=>{
+  const panels=['100','101'].map(k=>({vm:vmPanel(k,{imageResourceKey:k}),imgs:[{src:IMG_HOST+k}]}));
+  const r=await runMedia({panels,args:{keys:'101'}});
+  assert.deepEqual(r.receipt.summary.keys_not_fetched,[]);
+});
+
+test('fetch-media: a requested key the page does not hold is named',async()=>{
+  const panels=[{vm:vmPanel('1',{},{imageKey:'31'}),imgs:[{src:IMG_HOST+'31'}]}];
+  const r=await runMedia({panels,args:{keys:'31'}});
+  assert.deepEqual(r.receipt.summary.unknown_keys,['31'],'the upload is u31');
+  assert.equal('unknown_keys' in (await runMedia({panels,args:{keys:'u31'}})).receipt.summary,false);
+});
+
+test('fetch-media: images without a key that the budget left out are counted',async()=>{
+  const panels=[{vm:vmPanel('1',{}),imgs:Array.from({length:10},(_,i)=>({src:IMG_HOST+'prose'+i}))}];
+  const r=await runMedia({panels,args:{budget_ms:6000,fetch_delay_ms:900}});
+  const {saved,imgs_without_a_captured_key:seen,imgs_without_a_key_not_fetched:left}=r.receipt.summary;
+  assert.equal(r.receipt.budget_exhausted,true);
+  assert.deepEqual(r.receipt.pending_keys,[]);
+  assert.ok(saved>0&&seen===saved,JSON.stringify(r.receipt.summary));
+  assert.equal(left,10-saved);
+  assert.equal('imgs_without_a_key_not_fetched' in (await runMedia({panels})).receipt.summary,false);
+});
+
+test('fetch-media: a saved image costs the agent under 130 bytes',async()=>{
+  const panels=Array.from({length:12},(_,i)=>({vm:vmPanel(String(i+1),{imageResourceKey:String(i+100)}),imgs:[{src:IMG_HOST+(i+100)}]}));
+  const r=await runMedia({panels});
+  assert.ok(JSON.stringify(r.receipt.images).length/12<130,String(JSON.stringify(r.receipt.images).length/12));
 });

@@ -102,6 +102,16 @@ describe('boundaries', () => {
     assert.equal(r.doc.pages[0].items[1].automation, 'structured-path');
   });
 
+  test('boundaries: only a literal false singleAttempt reads as multi-attempt', async () => {
+    const values = [false, true, undefined, null, 0, 1, 'false', 'true'];
+    const r = await runCapture(env([contentPage('a', values.map((v, k) =>
+      panel('text-question', String(60 + k), { question: obs('Q'), singleAttempt: obs(v) }, { answer: obs('') }))), reportPage()], []));
+    const items = r.doc.pages[0].items;
+    assert.deepEqual(items.map(i => i.attempts), ['multi', ...Array(7).fill('single')]);
+    assert.deepEqual(cb(r).single_attempt_items, items.slice(1).map(i => i.item_id));
+    assert.deepEqual(items.map(i => /singleAttempt/.test(i.capture_note || '')), [false, false, ...Array(6).fill(true)]);
+  });
+
   test('boundaries: subpage children are recursed once, and a promoted duplicate is skipped', async () => {
     const child = mdl({ pluginKey: 'text-question', panelKey: '41',
                         panelState: { content: { question: 'Inner' }, input: { answer: 'done' } } });
@@ -256,6 +266,15 @@ describe('boundaries', () => {
     assert.equal(r.doc.route_source, 'datakey+location');
     assert.deepEqual(routesOf(r), BACKGROUND_ROUTES);
     assert.deepEqual(r.receipt.summary.routes, { offset: 1, background_page: 1, unverified_pages: [] });
+  });
+
+  test('boundaries: a flagged Background page is named in the receipt though it has no page number', async () => {
+    const mcq = k => panel('select', k, { question: obs(`Q${k}`), answers: coll(mdl({ answer: 'A' }), mdl({ answer: 'B' })) },
+                           { selectedAnswers: obs([]) });
+    const pages = [keyed(contentPage('Background', [mcq('31'), mcq('32')]), 814, true), keyed(contentPage('a'), 1, false)];
+    const r = await runCapture(Object.assign(env(pages, []), { location: at('background') }));
+    assert.deepEqual([!!r.doc.pages[0].rat_candidate, r.doc.pages[0].page_no], [true, null]);
+    assert.equal(r.receipt.summary.rat_candidate_page, 1);
   });
 
   test('boundaries: a tab on /run/page/1 with flow 2 current gives the same routes', async () => {

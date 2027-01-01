@@ -36,14 +36,15 @@ function dom() {
     e.click = () => { clicks++; };
     e.dispatchEvent = ev => { events.push({ el: e, type: ev.type }); if (ev.type === 'click') clicks++; return true; };
     Object.defineProperty(e, 'value', { get: () => e._value, set: v => { e._value = v; e.valueCleared = v === ''; } });
-    Object.defineProperty(e, 'files', { get: () => e._files, set: v => { e._files = v; } });
+    Object.defineProperty(e, 'files', { configurable: true, get: () => e._files, set: v => { e._files = v; } });
     return e;
   };
   const body = el('body');
   const d = { all, events, el, body, clicks: () => clicks };
   return d;
 }
-const panelVm = key => ({ attributes: { panelKey: key, pluginKey: 'image-annotation' } });
+const MULTI = { content: { singleAttempt: false } };
+const panelVm = (key, state = MULTI, own) => ({ attributes: Object.assign({ panelKey: key, pluginKey: 'image-annotation', panelState: state }, own || {}) });
 
 function uploadEnv(build, o) {
   o = o || {};
@@ -159,6 +160,48 @@ test('upload: refuses to run off a run page', async () => {
   assert.equal(r.fatal, 'not-a-run-page');
 });
 
+test('upload: read-only, locked and unapproved single-attempt panels refuse, with no event', async () => {
+  const obs = v => Object.assign(() => v, { __obs: true });
+  const one = (state, own) => d => {
+    d.body.appendChild(d.el('div', {}, panelVm('15', state, own))).appendChild(d.el('input', { type: 'file' }));
+  };
+  const single = one(obs({ attributes: { content: { singleAttempt: obs(true) } } }));
+  for (const [fatal, panel, args] of [
+    ['refused-single-attempt', single, {}],
+    ['refused-single-attempt', single, { single_attempt_approved: 'true' }],
+    // A flag that Lt leaves out or empties counts as single, as in module.schema.json.
+    ['refused-single-attempt', one({}), {}],
+    ['refused-single-attempt', one({ content: { singleAttempt: null } }), {}],
+    ['read-only-refused', one(MULTI, { isReadOnly: true }), {}],
+    ['read-only-refused', one({ content: { singleAttempt: true }, isReadOnly: obs(true) }, { isReadOnly: false }), { single_attempt_approved: true }],
+    ['locked-refused', one({ ...MULTI, input: { attributes: { locked: obs(true) } } }), {}]]) {
+    const d = uploadEnv(panel);
+    const r = await d.run(Object.assign({ panel: '15', file: fileArg() }, args));
+    assert.deepEqual([r.ok, r.fatal, r.set, d.events.length, d.ctx.__ltPendingUploads], [false, fatal, false, 0, undefined]);
+  }
+  const d = uploadEnv(single);
+  assert.equal((await d.run({ panel: '15', file: fileArg(), single_attempt_approved: true })).ok, true);
+});
+
+test('upload: a render bound to one run refuses another run', async () => {
+  const d = uploadEnv(build);
+  const r = await d.run({ panel: '15', file: fileArg(), run_id: 102 });
+  assert.deepEqual([r.fatal, d.events.length], ['wrong-run', 0]);
+  assert.equal((await d.run({ panel: '15', file: fileArg(), run_id: 101 })).ok, true);
+});
+
+test('upload: the Background route holds panels too', async () => {
+  const d = uploadEnv(build, { path: '/i/inst0001/student/courses/1/runs/101/run/background' });
+  assert.equal((await d.run({ panel: '15', file: fileArg() })).ok, true);
+});
+
+test('upload: with no dialog the next step is the fresh-load verify, never null', async () => {
+  const d = uploadEnv(build);
+  const r = await d.run({ panel: '15', file: fileArg() });
+  assert.equal(r.dialog_open, false);
+  assert.match(r.next, /fresh load/);
+});
+
 test('upload: reports Lt\'s replace dialog for confirm_dialog.js', async () => {
   const d = uploadEnv(build, { dialogOnChange: true });
   const r = await d.run({ panel: '15', file_name: 'x.png', file_type: 'image/png', file_b64: PNG.toString('base64'), file_sha256: sha(PNG) });
@@ -175,4 +218,13 @@ test('upload: a second upload of one panel supersedes its first pending record',
   await d.run({ panel: '14', file: fileArg() });
   assert.deepEqual(JSON.parse(JSON.stringify(d.ctx.__ltPendingUploads.map(p => [p.panel, p.state]))),
     [['15', 'superseded'], ['15', 'pending'], ['14', 'pending']]);
+});
+
+test('upload: an input that ignores the file assignment refuses, with no change event', async () => {
+  const d = uploadEnv(build);
+  Object.defineProperty(inputOf(d, '15'), 'files', { get: () => [], set: () => {} });
+  const r = await d.run({ panel: '15', file: fileArg() });
+  assert.equal(r.ok, false);
+  assert.equal(r.fatal, 'files-not-set');
+  assert.deepEqual(d.events, []);
 });

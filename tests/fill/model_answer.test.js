@@ -45,6 +45,16 @@ test('model-answer: a text answer comes back in chunks of 800 characters', async
   assert.ok(x.slice(4).every(s => s.length <= 800));
 });
 
+test('model-answer: a long table cell comes back whole, one prefixed string per chunk', async () => {
+  const cell = 'abcdefghij'.repeat(200);
+  const env = makeEnv(e => [page(1, 'One', [withMa(e, '15', 'table-question', {},
+    mdl({ rows: coll([mdl({ cells: coll([mdl({ content: cell }), mdl({ content: 'short' })]) })]) }))])], { page: 1 });
+  const parts = row(await runMa(env, { keys: '15' }), '15').slice(4);
+  assert.equal(parts.filter(s => s.startsWith('0,0: ')).map(s => s.slice(5)).join(''), cell);
+  assert.ok(parts.every(s => s.length <= 800));
+  assert.equal(parts.at(-1), '0,1: short');
+});
+
 test('model-answer: a selection names its option text', async () => {
   const r = await runMa(makeEnv(build, { page: 1 }), { keys: ['11'] });
   same(row(r, '11'), ['11', 1, 'select', 'ok', '1: Second']);

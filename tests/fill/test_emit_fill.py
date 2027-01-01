@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import hashlib
+import os
 import shutil
 import subprocess
 import sys
@@ -20,6 +21,7 @@ import urllib.error
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -149,7 +151,9 @@ def test_single_attempt_without_approval_is_refused_alone(kit):
 def test_single_attempt_with_a_recorded_approval(kit):
     cfg(kit)
     kit.write("module.json", single_mod())
-    r = kit.emit("approve", "--module", "module.json", "--item", "p4-10", "--quote", "Yes, write p4-10.")
+    kit.write("answers.json", answers([drafted("p4-10")]))
+    r = kit.emit("approve", "--module", "module.json", "--answers", "answers.json", "--item", "p4-10",
+                 "--quote", "Yes, write p4-10.")
     assert r.returncode == 0, r.stderr
     aid = r.stdout.strip().splitlines()[0]
     assert aid.startswith("A-") and len(aid) == 10
@@ -164,6 +168,46 @@ def test_single_attempt_with_a_recorded_approval(kit):
     assert (job["single_attempt_approved"], job["approval_id"]) == (True, aid)
     assert pay["pages"]["4"]["single_attempt_keys"] == ["10"]
     assert any(aid in n for n in pay["notes"])
+    changed = drafted("p4-10", single_attempt_approval=ok)
+    changed["segments"][0]["text"] = "Text the user never saw."
+    rc, _, out = kit.payload(single_mod(), answers([changed]))
+    assert rc == 3 and "p4-10: the drafted answer changed after approval" in out
+    path = kit.data / "runs/c1-r101/approvals.json"
+    path.unlink()
+    from ltcore import approvals
+    old = approvals.append(path, "c1-r101", "p4-10", "Yes.", question_digest=question_digest(single_mod()))
+    ok = {"approved_by": "user", "approval_id": old["approval_id"]}
+    rc, _, out = kit.payload(single_mod(), answers([drafted("p4-10", single_attempt_approval=ok)]))
+    assert rc == 3 and "has no draft_digest" in out and "ask for approval again" in out
+
+
+@pytest.mark.parametrize("dumps", [
+    lambda d: json.dumps(d, indent=1, ensure_ascii=False) + "\n", lambda d: json.dumps(d, indent=4),
+    json.dumps, lambda d: json.dumps(d, separators=(",", ":")),
+    lambda d: json.dumps(d, indent=2).replace("\n", "\r\n")], ids=["indent-1", "indent-4", "one-line", "compact", "crlf"])
+def test_approve_writes_the_pointer_into_the_item_and_changes_nothing_else(kit, dumps):
+    from ltcore import approvals
+    cfg(kit)
+    kit.write("module.json", single_mod())
+    kit.write("answers.json", answers([drafted("p4-10", question_note='"p4-10" {"caf\u00e9"}'), drafted("p4-11")]))
+    path, doc = kit.tmp / "answers.json", kit.read("answers.json")
+    path.write_bytes(dumps(doc).encode("utf-8"))
+    path.chmod(0o640)
+    digest = approvals.draft_digest(doc["items"][0])
+    for quote in ("Yes, write p4-10.", "Yes, again."):   # a second approval replaces the first pointer
+        r = kit.emit("approve", "--module", "module.json", "--answers", "answers.json", "--item", "p4-10",
+                     "--quote", quote)
+        assert r.returncode == 0, r.stderr
+        doc["items"][0]["single_attempt_approval"] = {"approved_by": "user", "approval_id": r.stdout.split()[0]}
+        assert path.read_bytes() == dumps(doc).encode("utf-8")
+    assert approvals.draft_digest(doc["items"][0]) == digest
+    assert sys.platform == "win32" or path.stat().st_mode & 0o777 == 0o640
+    assert sorted(p.name for p in kit.tmp.iterdir() if p.name.startswith(".")) == []
+
+
+def test_an_approval_that_cannot_reach_answers_json_says_what_to_add(emit_mod):
+    with pytest.raises(emit_mod.Refusal, match="A-12345678"):
+        emit_mod.with_pointer('{"items": []}', {"item_id": "p4-10"}, "A-12345678")
 
 
 @pytest.mark.parametrize("label,approval", [
@@ -181,7 +225,8 @@ def test_approval_for_another_item_refuses(kit):
     mod = module([(4, [item("p4-10", "10", "text-response", "text-question", attempts="single"),
                        item("p4-12", "12", "text-response", "text-question", attempts="single")])])
     kit.write("module.json", mod)
-    aid = kit.emit("approve", "--module", "module.json", "--item", "p4-12", "--quote", "Yes, p4-12.").stdout.split()[0]
+    kit.write("answers.json", answers([drafted("p4-12")]))
+    aid = kit.emit("approve", "--module", "module.json", "--answers", "answers.json", "--item", "p4-12", "--quote", "Yes, p4-12.").stdout.split()[0]
     rc, _, out = kit.payload(mod, answers([drafted("p4-10", single_attempt_approval={"approved_by": "user",
                                                                                      "approval_id": aid})]))
     assert rc == 3, out
@@ -211,7 +256,15 @@ def test_committed_capture_fills_only_the_team_quiz(kit):
         shutil.copy(src, kit.tmp / name)
     # The fixture predates measured routes; mark it as the current capture.js does.
     kit.write("module.json", {**kit.read("module.json"), "route_source": "datakey+location"})
-    kit.write("answers.json", kit.read("answers.json"))
+    # The fixture approval predates draft_digest; record the same reply against the draft.
+    ans, old = kit.read("answers.json"), kit.read("approvals.json")["approvals"][0]
+    (kit.tmp / "approvals.json").unlink()
+    r = kit.emit("approve", "--module", "module.json", "--answers", "answers.json", "--item", old["item_id"],
+                 "--quote", old["quote"], "--approvals", "approvals.json")
+    assert r.returncode == 0, r.stdout + r.stderr
+    next(i for i in ans["items"] if i["item_id"] == old["item_id"])["single_attempt_approval"][
+        "approval_id"] = r.stdout.split()[0]
+    kit.write("answers.json", ans)
     for extra in ([], ["--mark", "9=trat", "--answer", "Team test"]):
         r = kit.run("page_kinds.py", "mark" if extra else "classify", "--module", "module.json", "--answers", "answers.json", *extra)
         assert r.returncode in (0, 1), r.stdout + r.stderr
@@ -278,7 +331,8 @@ def test_plan_carries_background_routes_or_refuses_them(kit, measured):
     rc, _, out = kit.payload(mod, answers([drafted("p2-10"), drafted("p3-20")]))
     assert rc == 0, out
     plan = kit.read("out/plan.json")
-    r = kit.run("_shared/ltcore/ltjs.py", "check-url", "--plan", "out/plan.json", f"{run}/page/1")
+    r = kit.run("_shared/ltcore/ltjs.py", "check-url", "--plan", "out/plan.json", "--from", f"{run}/background",
+                f"{run}/page/1")
     if measured:
         assert (plan["route_source"], plan["route_refusal"]) == ("datakey+location", None)
         assert [p["url"] for p in plan["pages"]] == [f"{run}/page/1", f"{run}/page/2"]
@@ -305,6 +359,9 @@ def test_a_job_on_the_background_page_names_it_for_the_location_rail(kit, emit_m
     assert rc == 0, out
     assert emit_mod.background_page(pay) == 1
     sw = {"quiet_ms": 300, "max_ms": 20000, "fallback_ms": 4000, "render_wait_ms": 5000, "calibration": None}
+    # verify and a batch carry it too, or they refuse the page's own route.
+    assert emit_mod.cfg_base(pay, sw)["background_page"] == 1
+    assert emit_mod.cfg_batch(pay, sw, ["1", "2"])["background_page"] == 1
     assert emit_mod.cfg_page(pay, sw, "1", pay["pages"]["1"])["background_page"] == 1
     assert emit_mod.cfg_page(pay, sw, "2", pay["pages"]["2"])["background_page"] == 1
     man = scripts(kit)
@@ -338,9 +395,9 @@ def test_every_legacy_capture_gets_a_refused_fill_plan(kit, checkpoint):
     assert plan["route_refusal"] == ltjs.LEGACY_CAPTURE
     assert plan["checkpoint_pages"] == ([3] if checkpoint else [])
     assert all(p["url"] is None and p["page_no"] is None for p in plan["pages"] + plan["flow_pages"])
-    for frm, to in ((None, "page/1"), ("page/1", "page/2"), (None, "background")):
+    for frm, to in (("page/2", "page/1"), ("page/1", "page/2"), ("page/1", "background")):
         r = kit.run("_shared/ltcore/ltjs.py", "check-url", "--plan", "out/plan.json",
-                    *(["--from", f"{run}/{frm}"] if frm else []), f"{run}/{to}")
+                    "--from", f"{run}/{frm}", f"{run}/{to}")
         assert (r.returncode, json.loads(r.stdout)["reason"]) == (1, "recapture-needed"), (frm, to)
 
 
@@ -386,7 +443,7 @@ def test_plan_pages_and_types(kit):
     assert sorted(n.split(" ")[0] for n in pay["notes"] if n.startswith("--")) == ["--exclude", "--pages"]
 
 
-def test_labels_and_categories(kit):
+def test_labels_and_categories(kit, emit_mod):
     cfg(kit)
     opts = [{"option_id": "o1", "text": "alpha"}, {"option_id": "o2", "text": "zeta"}]
     lab = lambda iid, key: item(iid, key, "image-labeling", "kcImageLabelling", options=opts,  # noqa: E731
@@ -406,7 +463,12 @@ def test_labels_and_categories(kit):
         drafted("p4-14", label_placements=[lp("alpha", "Bin B"), lp("zeta", "Bin A", target_index=0)]),
         drafted("p4-15", label_placements=[lp("alpha", "Bin C")])])
     kit.write("anchors.json", {"p4-11": {"alpha": {"loc": 1, "x": 0.4, "y": 0.5}}})
-    rc, pay, out = kit.payload(mod, a, "--anchors", "anchors.json")
+    rc, _, out = kit.payload(mod, a, "--anchors", "anchors.json")
+    assert rc == 3 and "answers.json fails validation" in out, out  # partial and unknown mappings
+    args = SimpleNamespace(module=str(kit.tmp / "module.json"), answers=str(kit.tmp / "answers.json"),
+                           anchors=str(kit.tmp / "anchors.json"), data_dir=str(kit.data))
+    pay = emit_mod.build_jobs(mod, kit.read("answers.json"), args,
+                              emit_mod.config.load(kit.tmp / "lt-suite.toml"), approvals_path=None)
     js = {j["item"]: j for j in pay["pages"]["4"]["jobs"]}
     assert js["p4-10"]["placements"] == [{"label": "alpha", "loc": 1, "x": 0.4, "y": 0.505},
                                          {"label": "zeta", "loc": 0, "x": 0.9, "y": 0.1}]
@@ -415,7 +477,9 @@ def test_labels_and_categories(kit):
                                          {"label": "zeta", "cat_index": 0, "cat": "Bin A"}]
     assert reasons(pay, "refused") == [("p4-12", "label-not-in-capture"), ("p4-13", "bad-location"),
                                        ("p4-15", "category-not-in-capture")]
-    rc, pay, out = kit.payload(mod, a)
+    args.anchors = None
+    pay = emit_mod.build_jobs(mod, kit.read("answers.json"), args,
+                              emit_mod.config.load(kit.tmp / "lt-suite.toml"), approvals_path=None)
     assert ("p4-11", "no-location") in reasons(pay, "refused")
 
 
@@ -893,19 +957,6 @@ def test_serve_without_an_origin_refuses(kit):
     assert kit.emit("serve").returncode == 3
 
 
-# ---- model answer ---------------------------------------------------------------------------------------
-def test_save_model_answer_and_the_config_switch(eight):
-    res = eight.write("r/ma.json", {"ok": True, "rows": [["10", 1, "text", "ok", "alpha ", "beta"],
-                                                         ["20", 2, "select", "none"]]})
-    r = eight.emit("save-model-answer", "--module", "module.json", "--from", str(res))
-    assert r.returncode == 0, r.stderr
-    doc = json.loads((eight.run_dir() / "model-answer.json").read_text(encoding="utf-8"))
-    assert doc["answers"]["10"] == {"page": 1, "kind": "text", "status": "ok", "values": ["alpha beta"]}
-    assert doc["source"] == "lt-model-answer"
-    cfg(eight, "[model_answer]\nread = false\n")
-    assert eight.emit("save-model-answer", "--module", "module.json", "--from", str(res)).returncode == 4
-
-
 def test_dialog_args_carry_the_config_waits_and_the_dialog_record(eight):
     r = eight.emit("dialog-args", "--module", "module.json", "--panel", "15", "--out", "r/args.json")
     assert r.returncode == 0, r.stderr
@@ -1035,6 +1086,31 @@ def test_inline_fill_and_verify_share_cached_runner_without_payload_data(eight):
         assert call.get('ticket', 'T-secret') not in body
         assert not re.search(r'"html"\s*:', body)
     assert len(bodies) == 1
+
+
+def test_scripts_and_calibrate_name_the_manifest_instead_of_printing_it(eight):
+    for args, name in ((("scripts",), "scripts.json"),
+                       (("calibrate", "--module", "module.json", "--answers", "answers.json", "--item", "p3-30"),
+                        "scripts_calibrate.json")):
+        r = eight.emit(*args, "--out", "out", "--stub")
+        assert r.returncode == 0, r.stdout + r.stderr
+        path = eight.tmp / "out" / name
+        assert "body_sha256" not in r.stdout and "payload_path" not in r.stdout
+        assert [line for line in r.stdout.splitlines() if "runner_payload" in line and str(Path("out") / name) in line]
+        assert all(Path(c["runner_payload"]["path"]).is_file() for c in eight.read(f"out/{name}")["calls"])
+        if os.name == "posix":
+            assert path.stat().st_mode & 0o777 == 0o600
+
+
+def test_help_stays_short_and_keeps_the_exit_codes(kit, emit_mod):
+    fill, rep = (kit.run(name, "--help") for name in ("emit_fill.py", "make_fill_report.py"))
+    assert fill.returncode == rep.returncode == 0
+    for text in (fill.stdout, rep.stdout):
+        assert len(text.encode()) < 1800 and "Exit: 0 " in text
+    listed = {line.split()[0] for line in fill.stdout.splitlines() if line.startswith("    ") and line.strip()}
+    assert {"payload", "scripts", "approve", "record", "check", "check-verify", "repin", "calibrate",
+            "dialog-args", "serve", "djb2"} <= listed
+    assert "--check-notes" in rep.stdout
 
 
 # ---- the core-bundle client_sig and the run-data receipts (0.2.3 c1 records, run-data PUT) -------------

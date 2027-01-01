@@ -96,7 +96,7 @@ def test_typed_arguments_through_arg_json(tmp_path):
                  "--arg-json", 'drop_text_patterns=["^Read the"]', "--arg-json", "post_ms=5000")
     res = run(out["path"], "function", "demo")
     assert res["receipt"]["ok"] is True
-    assert res["receipt"]["bad_drop_patterns"] == []
+    assert "bad_drop_patterns" not in res["receipt"], "the receipt names only patterns that failed to compile"
 
 
 def test_download_route_survives_the_guard(tmp_path):

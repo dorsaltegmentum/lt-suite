@@ -147,6 +147,12 @@ describe('handlers', () => {
     assert.equal(r.prompt, 'Line one\nLine two');
   });
 
+  test('handlers: a text answer that holds only an image is answered', () => {
+    const r = HANDLERS['text-question']({ question: 'Q' }, { answer: '<p><img src="a.png"></p>' });
+    assert.equal(r.answered, true);
+    assert.equal(r.ref.student_answer, '[picture]');
+  });
+
   test('handlers: image-annotation geometry follows the input mode', () => {
     const annotateOnly = HANDLERS['image-annotation'](
       { inputMode: 'allowAnnotation', questionText: 'Mark it', predefinedImageKey: '7', presentedRatio: 0.75 },
@@ -224,6 +230,19 @@ describe('handlers', () => {
     assert.deepEqual(r.constraints.authored_cells, [
       { row: 0, col: 0, text: 'Head 1' }, { row: 0, col: 1, text: 'Head 2' },
       { row: 1, col: 0, text: 'Row A' }, { row: 2, col: 0, text: 'Row B' }, { row: 3, col: 0, text: 'Row C' }]);
+  });
+
+  test('handlers: an image in a cell counts as learner work unless the author put it there', () => {
+    const img = n => `<p><img src="${n}.png"></p>`;
+    const rows = (a, b) => coll(row('Head 1', 'Head 2'), row('Row A', a), row('Row B', b));
+    const r = table({ question: 'Grid', rows: rows('', img(1)) }, { rows: rows(img(2), img(1)) });
+    assert.equal(r.answered, true);
+    assert.deepEqual(ev(r).filled_map, ['aa', 'a#', 'aa']);
+    const swapped = table({ question: 'Grid', rows: rows('', 'Key' + img(1)) }, { rows: rows('', 'Key' + img(2)) });
+    assert.deepEqual(ev(swapped).filled_map, ['aa', 'a.', 'a#']);
+    const unread = table({ question: 'Grid' }, { rows: rows(img(2), '') });
+    assert.deepEqual(ev(unread).filled_map, ['##', '##', '#.']);
+    assert.equal(ev(unread).answered_suspect, undefined);
   });
 
   test('handlers: one student cell beside authored labels is answered', () => {

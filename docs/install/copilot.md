@@ -20,9 +20,7 @@ Ask the local agent to set up lt-suite.
 
 ## Browser connection
 
-Use the generated MCP configuration for your client. VS Code examples live in `examples/mcp/vscode-mcp.json`; Copilot CLI examples live in `examples/mcp/copilot-mcp-config.json`.
-
-Attach `lt-chrome` to an existing signed-in Chromium browser. Enable remote debugging and approve the connection.
+The plugin starts the `lt-chrome` server. Attach `lt-chrome` to an existing signed-in Chromium browser. Enable remote debugging and approve the connection.
 
 Use the suite's reviewed page scripts and keep action approval enabled.
 
@@ -38,5 +36,5 @@ Sources: [CLI plugins](https://docs.github.com/en/copilot/reference/copilot-cli-
 
 The plugin's Node launcher reads `browser.adapter` at startup when the host expands its plugin folder.
 Choose Claude in Chrome for zero lt-chrome tools, or configure any Chromium browser through setup.
-If doctor reports the 0.1.0 fallback, install the stable launcher and merge its host snippet.
+If lt-chrome reports that it got no plugin folder, run `setup.py lt-chrome install` and merge the `setup.py lt-chrome snippet --host <host>` output.
 Restart after changes; see [browser adapters](../browser-adapters.md) for folders and loopback limits.

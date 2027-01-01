@@ -432,3 +432,33 @@ def test_env_config_used_by_cli(run_py, tmp_path):
     r = run_py("-m", "ltcore.config", "get", "institution.name", env={"LT_SUITE_CONFIG": str(f)})
     assert r.stdout.strip() == "From env"
     assert os.environ.get("LT_SUITE_CONFIG") is None
+
+
+def test_bom_is_accepted_and_other_encodings_are_config_errors(tmp_path):
+    # Windows PowerShell 5 writes UTF-8 with a BOM and "Unicode" as UTF-16.
+    bom = tmp_path / "bom.toml"
+    bom.write_bytes("[fonts]\nsans = \"Lexend\"\n".encode("utf-8-sig"))
+    assert config.load(bom).get("fonts.sans") == "Lexend"
+    wide = tmp_path / "wide.toml"
+    wide.write_bytes("[fonts]\nsans = \"Lexend\"\n".encode("utf-16"))
+    with pytest.raises(config.ConfigError, match="not UTF-8"):
+        config.load(wide)
+    with pytest.raises(config.ConfigError, match="not UTF-8"):
+        config._read_answers(str(wide))
+
+
+def test_write_works_without_hard_links(tmp_path, monkeypatch):
+    # exFAT and some network mounts refuse os.link.
+    def no_link(*_a, **_k):
+        raise PermissionError(1, "Operation not permitted")
+    monkeypatch.setattr(config.os, "link", no_link)
+    target = tmp_path / "c.toml"
+    doc = {"fonts": {"sans": "Lexend"}}
+    assert config.write(doc, target) == target
+    before = target.read_bytes()
+    with pytest.raises(config.ConfigError, match="exists"):
+        config.write({}, target)
+    assert target.read_bytes() == before
+    config.write({}, target, force=True)
+    assert (tmp_path / "c.toml.bak").read_bytes() == before
+    assert sorted(x.name for x in tmp_path.iterdir()) == ["c.toml", "c.toml.bak"]

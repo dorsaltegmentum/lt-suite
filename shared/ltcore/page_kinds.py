@@ -20,18 +20,16 @@ answer-bearing match mappings or sheet metadata values enter this store.
 """
 from __future__ import annotations
 
-import argparse
 import copy
 import hashlib
 import json
-import os
 import re
-import tempfile
+import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
 from ltcore import config, rat, store
-from ltcore.digest import canonical_bytes, item_view, normalise_text
+from ltcore.digest import dump_json, item_view, normalise_text, write_atomic
 
 NEEDS = ["schemas/page-kinds.schema.json"]
 SCHEMA = Path(__file__).resolve().parent.parent / NEEDS[0]
@@ -116,23 +114,12 @@ def validate_record(record):
 def atomic_write(path, record):
     """Validate before replacing a store. Never expose a partially written record."""
     validate_record(record)
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, scratch = tempfile.mkstemp(prefix=".page-kinds-", dir=path.parent)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
-            f.write(json.dumps(record, indent=1, ensure_ascii=False) + "\n")
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(scratch, path)
-    finally:
-        if os.path.exists(scratch):
-            os.unlink(scratch)
+    write_atomic(path, dump_json(record))
 
 
 def record_hash(record):
     """Hash exact store serialization, matching atomic_write and CLI files."""
-    return hashlib.sha256((json.dumps(record, indent=1, ensure_ascii=False) + "\n").encode()).hexdigest() if record else None
+    return hashlib.sha256(dump_json(record).encode()).hexdigest() if record else None
 
 
 def page_current(page, record):
@@ -334,17 +321,35 @@ def choose(module, record, policy, index, fill, answer, sheet=None, answers=None
     return record
 
 
+def _line(d) -> str:
+    """One decision for a reader; the title stays JSON-quoted because it is page text."""
+    sheet, reasons = d.get("sheet"), d.get("reasons")
+    parts = [f"page {d['page_index']}", d["decision"], f"kind={d['kind'] or 'unknown'}",
+             f"sources={','.join(d['sources']) or 'none'}", f"check={'allowed' if d['check_allowed'] else 'held'}",
+             f"items={d['item_count']}", json.dumps(d["title"])]
+    if sheet:
+        parts.append(f"sheet={sheet['root']}:{sheet['name']} ({sheet['grade']})")
+    if reasons:
+        parts.append(f"reasons={','.join(reasons)}")
+    if d.get("question"):
+        parts.append(f"ask: {d['question']}")
+    return "  ".join(parts)
+
+
 def main(argv=None):
+    import argparse
+
     from ltcore.streams import configure_utf8
     configure_utf8()
 
-    ap = argparse.ArgumentParser(description=__doc__)
+    exits = "Exit: 0 decided, 1 open questions, 2 no candidate page, 3 invalid input."
+    ap = argparse.ArgumentParser(description="Classify possible RAT pages and record the user's replies.", epilog=exits)
     subs = ap.add_subparsers(dest="command", required=True)
     for name in ("classify", "mark", "choose", "roots"):
-        sub = subs.add_parser(name)
+        sub = subs.add_parser(name, epilog=exits)
         for arg in ("config", "data-dir"):
             sub.add_argument("--" + arg)
-        sub.add_argument("--json", action="store_true")
+        sub.add_argument("--json", action="store_true", help="print every field")
         if name != "roots":
             sub.add_argument("--module", required=True)
             sub.add_argument("--answers")
@@ -365,8 +370,8 @@ def main(argv=None):
             result = rat.roots(policy)
             print(json.dumps(result, indent=1))
             return 0
-        module = json.loads(Path(a.module).read_text(encoding="utf-8"))
-        answers = json.loads(Path(a.answers).read_text(encoding="utf-8")) if a.answers else None
+        module = json.loads(Path(a.module).read_text(encoding="utf-8-sig"))
+        answers = json.loads(Path(a.answers).read_text(encoding="utf-8-sig")) if a.answers else None
         path = store.Store(cfg, data_dir=a.data_dir).run_dir(module["module_id"]) / "page-kinds.json"
         old = json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
         answer_hash = hashlib.sha256(Path(a.answers).read_bytes()).hexdigest() if a.answers else None
@@ -382,9 +387,12 @@ def main(argv=None):
         atomic_write(path, record)
         decisions = [dict(rat.decide(p, policy, record, answers), title=p.get("title"), item_count=len(p.get("items") or []))
                      for p in module["pages"] if is_candidate(p, policy)]
-        print(json.dumps({"module_id": module["module_id"], "pages": decisions}, indent=1))
+        if a.json:
+            print(json.dumps({"module_id": module["module_id"], "pages": decisions}, indent=1))
+        else:
+            print("\n".join(map(_line, decisions)) or "no candidate page")
         return 2 if not decisions else 1 if any(d.get("question") for d in decisions) else 0
     except (config.ConfigError, rat.RatError, OSError, ValueError, KeyError, TypeError) as exc:
         message = str(exc) if isinstance(exc, rat.RatError) else "input, config or root error"
-        print("page-kinds: " + message, file=__import__("sys").stderr)
+        print("page-kinds: " + message, file=sys.stderr)
         return 3

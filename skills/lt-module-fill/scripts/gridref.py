@@ -18,7 +18,7 @@ if sys.version_info < (3, 11):
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent / "_shared"))
 import ltcore  # noqa: E402
-ltcore.bootstrap(["PIL", "numpy", "scipy"])   # re-runs inside <data>/venv when one exists and a package is missing
+ltcore.bootstrap(["PIL"])   # re-runs inside <data>/venv when one exists and a package is missing
 from ltcore import config  # noqa: E402
 
 import argparse
@@ -33,7 +33,7 @@ def main() -> int:
     from ltcore.streams import configure_utf8
     configure_utf8()
 
-    global Image, ImageDraw, ImageFont
+    global Image, ImageDraw
 
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("src", nargs="?")
@@ -65,7 +65,7 @@ def main() -> int:
         ap.error("src and dst are required unless --help-rules is given")
 
     try:
-        from PIL import Image, ImageDraw, ImageFont
+        from PIL import Image, ImageDraw
     except ImportError:
         print(ltcore.missing_hint(["PIL"]), file=sys.stderr)
         return 3

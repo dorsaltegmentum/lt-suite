@@ -99,3 +99,18 @@ def test_lexicon_review_by_passes_only_in_lexicon(gate):
     assert g.scan_text(line, "x", "skills/lt-module-fill/references/_shared/lexicon/a.md") == []
     for path, text in (("docs/guide.md", line), ("shared/lexicon/a.md", "reviewed on 2027-10-24\n")):
         assert [h.pid for h in g.scan_text(text, "x", path)] == ["study-date"]
+
+
+def test_playwright_alpha_lock_versions_are_not_study_dates(gate):
+    # CI history covers every branch, so one Dependabot lock file failed the gate on all pull requests.
+    rules = gate.load_rules(gate.PATTERNS_FILE)
+    g = gate.Gate(rules, gate.load_allowlist(gate.ALLOWLIST_FILE, rules), [])
+    day = "2026-12-" + "10"
+    lock = "packaging/package-lock.json"
+    for line in (f'        "playwright": "1.66.0-alpha-{day}",',
+                 f'      "version": "1.66.0-alpha-{day}",',
+                 '      "resolved": "https://registry.npmjs.org/playwright-core/-/playwright-core-'
+                 f'1.66.0-alpha-{day}.tgz",'):
+        assert not g.scan_blob(line.encode(), lock, lock), line
+        assert g.scan_blob(line.encode(), "notes.json", "notes.json"), line
+    assert g.scan_blob(f'  "note": "{day}"'.encode(), lock, lock)

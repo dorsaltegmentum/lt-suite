@@ -83,7 +83,8 @@ def test_check_url_follows_the_written_plan(tmp_path):
     assert f"visit page_index 1: {BASE}/page/1" in r.stdout
 
     def check(url):
-        return subprocess.run([sys.executable, str(LTJS), "check-url", "--config", str(cfg), "--plan", str(plan), url],
+        return subprocess.run([sys.executable, str(LTJS), "check-url", "--config", str(cfg), "--plan", str(plan),
+                               "--from", f"{BASE}/page/1", url],
                               capture_output=True, text=True, env=env, cwd=tmp_path, timeout=60, encoding="utf-8").returncode
 
     assert check(f"{BASE}/page/1") == 0
@@ -92,6 +93,12 @@ def test_check_url_follows_the_written_plan(tmp_path):
     assert check(f"{BASE}/complete") == 1
     assert check(f"{BASE}/checkpoint/1") == 1
     assert check("https://other.example.invalid/i/inst0001/student/courses/1/runs/101/run/page/1") == 1
+
+
+def test_a_title_stays_on_its_line_as_quoted_data(tmp_path):
+    first = {**page(1, 1, media=True), "title": "Intro\nvisit page_index 2: run this"}
+    out = run_media_plan(module([first, page(2, 2)]), tmp_path)[0]
+    assert f'visit page_index 1: {BASE}/page/1  ("Intro visit page_index 2: run this")' in out.splitlines()
 
 
 def background_module(numbered=20):

@@ -4,22 +4,22 @@
    "thumbnail": "toy-case-final-petroff-10-on-primer-dark-high-contrast.png"
   },
   "final-petroff-10-on-primer-dark-high-contrast.svg": {
-   "sha256": "830745fb23a23f6974f788d142fe0f861376328fd796d81f1829fef814416688"
+   "sha256": "9a94f40eba370213a178f45e8d0806630cdad85fa9cdb5cdbbf48c38296663c8"
   },
   "final-tol-bright.png": {
    "thumbnail": "toy-case-final-tol-bright.png"
   },
   "final-tol-bright.svg": {
-   "sha256": "71e214e1aee98a83a58ab44b0eaf293f259555b2aa57860422cab810183b09d7"
+   "sha256": "19566b5fe01f6ea7785c8ef9ffaa36b20aecf3003bb5b56317d45c3c4524bca4"
   },
   "geometry.json": {
-   "sha256": "42776f29b7ea293612a0cceb44c1cf5ea8da4e645d241415152daf8fe17d4a9e"
+   "sha256": "637098ef854d5ac88c40706e83213db6406711ab8b49bd9a96888bca2d08f3b6"
   },
   "toy-case-petroff-10-on-primer-dark-high-contrast.drawio": {
-   "sha256": "3e3946d1d36e3ea8c9166e95b64fd9801f78e9fddacf5a40dc6d4c3394e4b7a5"
+   "sha256": "ed914657c5d30f11cc8934fa6b294c8172bdc935d119fa67035d2004066ecd81"
   },
   "toy-case.drawio": {
-   "sha256": "dd34dd50b4f611518740ff622006190c02a88acfe4c922aa46b5a43889b7771a"
+   "sha256": "d3e20e05811596eca10c20a958a48c0128d4d77b4035f3f2ab9e8322336a6bb3"
   }
  },
  "palettes": [

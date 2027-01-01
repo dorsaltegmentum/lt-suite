@@ -7,11 +7,10 @@ updates:
     directory: /
     schedule:
       interval: weekly
-  - package-ecosystem: pip
-    directories:
-      - /skills/*
-    schedule:
-      interval: weekly
+    groups:
+      python:
+        patterns: ["*"]
+  # No pip entry: tools/sync_shared.py generates skills/*/requirements.txt from uv.lock.
   - package-ecosystem: github-actions
     directory: /
     schedule:

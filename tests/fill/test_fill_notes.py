@@ -448,9 +448,9 @@ def test_repin_and_the_report_refuse_a_draft_with_a_colliding_hash(kit, emit_mod
 
 
 def test_repin_and_the_report_refuse_a_table_cell_moved_to_another_row(kit, emit_mod):
-    cell = {"row": 0, "col": 0, "text": "Left", "provenance_refs": ["p1"]}
+    cell = {"row": 0, "col": 0, "text": "Left"}
     mod = module([(1, [item("p1-10", "10", "table-completion", "table")])])
-    payload, job = one_job_run(kit, emit_mod, mod, answers([drafted("p1-10", table_cells=[cell], segments=[])]))
+    payload, job = one_job_run(kit, emit_mod, mod, answers([drafted("p1-10", table_cells=[cell])]))
     moved = dict(job, cells=[dict(job["cells"][0], row=1)])
     assert emit_mod.expected_hash(moved) == emit_mod.expected_hash(job)
     assert emit_mod.job_digest("1", moved) != emit_mod.job_digest("1", job)
@@ -474,3 +474,14 @@ def test_repin_reports_nothing_to_do_and_checks_the_question_digest(run):
     kit.write("module.json", mod)
     r = repin(kit)
     assert r.returncode == 3 and "question digest" in r.stderr
+
+
+def test_older_notes_with_selector_events_are_accepted_and_not_copied(run):
+    kit, _, _, report = run
+    events = [{"selector": ".x", "item_type": "text", "outcome": "hit", "recorded_at": "2000-01-01T00:00:00Z"}]
+    result = report(notes={"approval_mode": "manual", "selector_events": events})
+    assert result.returncode == 0, result.stdout + result.stderr
+    made = kit.read("report.json")
+    assert "selector_events" not in made
+    res = validate.validate_doc({**made, "selector_events": events}, "fill-report")
+    assert not res.schema_errors

@@ -33,6 +33,7 @@ import ltcore  # noqa: E402
 
 ltcore.bootstrap([])  # standard library only
 from ltcore import boundaries, config, ltjs, store  # noqa: E402
+from ltcore.digest import normalise_text  # noqa: E402
 
 import argparse  # noqa: E402
 import json  # noqa: E402
@@ -118,7 +119,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"error: {e}", file=sys.stderr)
             return 3
     try:
-        module = json.loads(path.read_text(encoding="utf-8"))
+        module = json.loads(path.read_text(encoding="utf-8-sig"))
         mid = store.check_id(module["module_id"])
     except (OSError, ValueError, KeyError, TypeError) as e:
         print(f"error: {path}: {e}", file=sys.stderr)
@@ -138,7 +139,8 @@ def main(argv: list[str] | None = None) -> int:
     for idx in plan["media_pages"]:
         p = by_idx[idx]
         # A page without a url has no measured route, and check-url refuses every URL for it.
-        print(f"visit page_index {idx}: {p['url'] or 'no checked url'}  ({p['title']})")
+        print(f"visit page_index {idx}: {p['url'] or 'no checked url'}  "
+              f"({json.dumps(normalise_text(p['title']), ensure_ascii=False)})")
     return 0
 
 

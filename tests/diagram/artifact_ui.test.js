@@ -121,8 +121,8 @@ function parse(src, doc) {
   return root;
 }
 
-function boot() {
-  const html = pageHtml();
+function boot(edit) {
+  const html = edit ? edit(pageHtml()) : pageHtml();
   const doc = {activeElement: null, listeners: {}, fullscreenEnabled: false,
     addEventListener(t, f) { (this.listeners[t] = this.listeners[t] || []).push(f); },
     createElement: (t) => new El(t, doc), createElementNS: (ns, t) => new El(t, doc), createTextNode: (t) => new Text(t)};
@@ -133,7 +133,7 @@ function boot() {
   doc.getElementById = (id) => [...root.walk()].find((e) => e.getAttribute('id') === id) || null;
   doc.querySelectorAll = (s) => root.querySelectorAll(s);
   const store = {};
-  const win = {document: doc, innerWidth: 1280, FigLogic: undefined,
+  const win = {document: doc, listeners: {}, addEventListener: doc.addEventListener, innerWidth: 1280, FigLogic: undefined,
     matchMedia: () => ({matches: true}),            // reduced motion: no animation frames to wait for
     localStorage: {getItem: (k) => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); }},
     requestAnimationFrame: (f) => setTimeout(() => f(Date.now()), 0), cancelAnimationFrame: clearTimeout,
@@ -172,6 +172,9 @@ test('page boots in Read mode with the remembered size', () => {
     assert.ok(Object.values(f.nodes).every((g) => (g.getAttribute('data-v') || '') === ''));
     assert.equal(f.svg.querySelectorAll('g.qcard').length, Object.keys(f.nodes).length);
   });
+  assert.ok($('paper').classList.contains('fit'), 'a figure wider than its frame starts at fit width');
+  click(win.document, $('size-actual'));
+  assert.ok(!$('paper').classList.contains('fit'));
   click(win.document, $('size-fit'));
   assert.ok($('paper').classList.contains('fit'));
 });
@@ -213,6 +216,11 @@ test('present: steps, later stages, keys, zoom', async () => {
   assert.ok($('paper').classList.contains('zoom'));
   const vb = f.svg.getAttribute('viewBox').split(' ').map(Number);
   assert.ok(vb[2] < 2000, 'zoomed to the first stage: ' + vb);
+  win.listeners.beforeprint.forEach((g) => g());
+  const whole = JSON.parse($('fig-data').textContent).vb;
+  P.figs.forEach((g) => assert.deepEqual(g.svg.getAttribute('viewBox').split(' ').map(Number), whole, 'print shows the whole figure'));
+  win.listeners.afterprint.forEach((g) => g());
+  assert.deepEqual(f.svg.getAttribute('viewBox').split(' ').map(Number), vb, 'the zoom is back after printing');
   const ring = f.svg.querySelectorAll('rect.ring').filter((r) => r.getAttribute('display') !== 'none');
   assert.equal(ring.length, P.steps[0].stages.length, 'one ring per current stage');
   assert.ok($('pv-note').hidden === false || $('pv-note').textContent === '');
@@ -316,6 +324,22 @@ test('quiz: cover, reveal, next, all, reset, one stage', async () => {
   await tick();
 });
 
+test('on a touch screen Trace and Quiz open at full size, where a box is 44 px high', () => {
+  const {win, doc, $} = boot();
+  const fit = () => $('paper').classList.contains('fit');
+  assert.ok(fit());
+  for (const mode of ['trace', 'quiz']) {
+    click(doc, $('mode-' + mode));
+    assert.ok(!fit(), mode);
+    click(doc, $('mode-read'));
+    assert.ok(fit(), 'Read keeps the fit');
+  }
+  click(doc, $('size-fit'));
+  click(doc, $('mode-trace'));
+  assert.ok(fit(), 'a size the reader chose stays');
+  assert.equal(win.FigPage.state.mode, 'trace');
+});
+
 test('the Palette switch shows one figure outright and remembers it', () => {
   const {win, store, root, $} = boot();
   const shell = $('fig-shell');
@@ -333,4 +357,36 @@ test('the Palette switch shows one figure outright and remembers it', () => {
   assert.ok(shell.classList.contains('pal-' + first) && !shell.classList.contains('pal-' + second));
   click(win.document, $('pal-auto'));
   assert.ok(!shell.classList.contains('pal-' + first));
+});
+
+test('the mechanism as text lists every box once and every arrow', () => {
+  const {$} = boot();
+  const data = JSON.parse($('fig-data').textContent), body = $('fig-text');
+  assert.equal($('fig-alt').hidden, false);
+  const boxes = body.querySelectorAll('ol').flatMap((ol) => ol.children);
+  assert.equal(boxes.length, data.order.length);
+  assert.equal(body.querySelectorAll('ul').flatMap((ul) => ul.children).length, data.edges.length);
+  assert.equal(body.querySelector('h3').textContent, data.stages[0].title);
+  const flagged = data.order.filter((id) => data.nodes[id].f);
+  assert.ok(flagged.length > 0, 'the worked example has flagged boxes');
+  flagged.forEach((id) => {
+    const said = data.nodes[id].t + ' (' + data.nodes[id].f.join(', ') + ')';
+    assert.ok(boxes.some((li) => li.textContent.startsWith(said)), said);
+  });
+});
+
+test('the mechanism as text says what an arrow label says, and so does the trace panel', () => {
+  const edit = (html) => html.replace(/(id="fig-data">)([\s\S]*?)(<\/script>)/, (m, a, json, z) => {
+    const d = JSON.parse(json);
+    d.edges[0].label = 'lowers';
+    return a + JSON.stringify(d) + z;
+  });
+  const {win, $} = boot(edit), data = JSON.parse($('fig-data').textContent), e = data.edges[0];
+  const said = 'leads to (lowers): ' + data.nodes[e.b].t;
+  assert.equal($('fig-text').querySelectorAll('li').filter((li) => li.textContent === said).length, 1);
+  win.FigPage.setMode('trace');
+  win.FigPage.select(e.b, 'list');
+  assert.ok($('tp-body').textContent.includes('leads to (lowers): '));
+  win.FigPage.select(e.a, 'list');
+  assert.ok($('tp-body').textContent.includes('follows from (lowers): '));
 });

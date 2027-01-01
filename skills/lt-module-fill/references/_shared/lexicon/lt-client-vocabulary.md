@@ -38,4 +38,4 @@ Every read and write path in lt-suite goes through the page's own view model rat
 
 ## Answer keys
 
-`modelAnswer` and `correctAnswer` are shipped to the client by the labelling and categories plugins. `module.json` never carries them: the capture filters them out by name, and the `module-has-no-answer-key` rail rejects a capture that contains one. Reading Lt's model answer is a separate, explicit step governed by `model_answer.read` (on by default); its output goes to the run folder as `model-answer.json`, never into `module.json`.
+`modelAnswer` and `correctAnswer` are shipped to the client by the labelling and categories plugins. `module.json` never carries them: the capture filters them out by name, and the `module-has-no-answer-key` rail rejects a capture that contains one. Reading Lt's model answer is a separate, explicit step governed by `model_answer.read` (on by default); its output stays in the run's `logs/` folder and never enters `module.json`.

@@ -24,7 +24,7 @@ Requests are refused unless all of these hold:
     "lt-suite-sink|<nonce>|<Origin>". The page verifies it before sending content.
   * POSTs carry X-Lt-Suite-Auth: HMAC-SHA256(token, "<name>|<sha256(body)>")
     (401 otherwise). The token is never sent over HTTP. The token is 32 random bytes,
-    printed at start and written to --token-file (mode 0600).
+    printed at start and written to --token-file (mode 0600) above the port.
   * Bodies are at most --max-bytes (default 64 MB; 413 otherwise).
 
 Routes:
@@ -47,7 +47,8 @@ refused.
 SVG is refused: it is a script-bearing document and these files end up in the user's
 notes folder. fetch_media.js rasterises SVG in the page before sending.
 
-Exit codes: 0 stopped normally, 2 usage error, 3 config error or the port cannot be bound.
+Exit codes: 0 stopped normally, 2 usage error, 3 config error, the port cannot be bound, or
+--print-args found no running sink.
 """
 import sys
 
@@ -71,6 +72,7 @@ except ImportError:
 import argparse  # noqa: E402
 import hashlib  # noqa: E402
 import hmac  # noqa: E402
+import http.client  # noqa: E402
 import json  # noqa: E402
 import os  # noqa: E402
 import re  # noqa: E402
@@ -177,8 +179,13 @@ def publish_bytes(path: Path, data: bytes) -> None:
         except FileExistsError:
             raise
         except OSError:                  # no hard links on this file system
-            with open(path, "xb") as fh:
-                fh.write(data)
+            fh = open(path, "xb", opener=lambda p, flags: os.open(p, flags, 0o600))
+            try:
+                with fh:
+                    fh.write(data)
+            except BaseException:
+                path.unlink()            # a partial reference would block the real one
+                raise
     finally:
         try:
             os.unlink(tmp)
@@ -187,13 +194,13 @@ def publish_bytes(path: Path, data: bytes) -> None:
 
 
 def numbered_free(folder: Path, stem: str, ext: str) -> Path:
-    """<stem><ext> when free, else <stem>.<n><ext> with the smallest free n >= 1."""
-    p = folder / f"{stem}{ext}"
-    n = 0
-    while p.exists():
-        n += 1
-        p = folder / f"{stem}.{n}{ext}"
-    return p
+    """<stem><ext> when no copy exists, else <stem>.<n><ext> with n one above the highest.
+
+    stamp_capture.py takes the highest n as the newest copy, so a freed number is not reused.
+    """
+    copy = re.compile(rf"{re.escape(stem)}(?:\.(\d+))?{re.escape(ext)}")
+    taken = [int(m[1] or 0) for p in folder.glob("*") if (m := copy.fullmatch(p.name))]
+    return folder / (f"{stem}.{max(taken) + 1}{ext}" if taken else f"{stem}{ext}")
 
 
 class SinkState:
@@ -355,10 +362,8 @@ class Sink(BaseHTTPRequestHandler):
                 if (st.captures / name).exists() or (st.incoming / name).exists():
                     print(f"REFUSED {name}: exists; a reference is written once", flush=True)
                     return self._reply(409, (
-                        f"refused: {name} already exists and a reference file is written once. "
-                        f"This refusal does not affect the module upload. Capture again with "
-                        f"module_only, or move the existing reference away yourself when a new "
-                        f"one is really wanted."),
+                        f"refused: {name} exists and is written once; the module upload is "
+                        f"unaffected. Re-capture with module_only=true."),
                         origin=origin)
                 path = st.incoming / name
             else:
@@ -368,7 +373,7 @@ class Sink(BaseHTTPRequestHandler):
             except FileExistsError:
                 return self._reply(409, f"refused: {path.name} appeared while writing", origin=origin)
             st.received += 1
-        print(f"received {len(raw)} bytes -> {path}", flush=True)
+        print(f"received {path.name} ({len(raw)} bytes)", flush=True)
         self._json(200, {"ok": True, "file": path.name}, origin)
         if st.once:
             threading.Thread(target=self.server.shutdown, daemon=True).start()
@@ -404,7 +409,7 @@ class Sink(BaseHTTPRequestHandler):
             except FileExistsError:
                 return self._reply(409, f"refused: {name} appeared while writing", origin=origin)
             st.media_count += 1
-        print(f"media {len(raw)} bytes -> {path}", flush=True)
+        print(f"received {name} ({len(raw)} bytes)", flush=True)
         self._json(200, {"ok": True, "file": name}, origin)
 
     def log_message(self, *a):  # quiet: one line per write is printed above
@@ -434,16 +439,21 @@ def render_args(port: int, token: str, module_only: bool = False, extra: list[st
     return out + list(extra or [])
 
 
-def render_command(port: int, token: str, module_only: bool = False, extra: list[str] | None = None) -> str:
-    """The ltjs.py command that renders capture.js for this sink (form chosen per adapter)."""
-    return (f'python3 "{LTJS}" render capture --form <expression|function> '
-            + shlex.join(render_args(port, token, module_only, extra)))
+def sink_answers(port: int) -> bool:
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+    try:
+        conn.request("GET", "/health")
+        return conn.getresponse().read(3) == b"ok"
+    except (OSError, http.client.HTTPException):
+        return False
+    finally:
+        conn.close()
 
 
-def write_token(path: Path, token: str) -> None:
-    """Write the token to a new file readable by the user only. An existing file or link of
-    that name is removed first, so the token never lands in a file someone else can read or
-    through a link pointing elsewhere."""
+def write_token(path: Path, token: str, port: int) -> None:
+    """Write the token and the port to a new file readable by the user only. An existing file
+    or link of that name is removed first, so the token never lands in a file someone else can
+    read or through a link pointing elsewhere."""
     path.parent.mkdir(parents=True, exist_ok=True)
     try:
         path.unlink()
@@ -452,7 +462,7 @@ def write_token(path: Path, token: str) -> None:
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
     fd = os.open(path, flags, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
-        fh.write(token + "\n")
+        fh.write(f"{token}\n{port}\n")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -462,10 +472,11 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--config", help="config file (default: the normal lookup)")
     ap.add_argument("--data-dir", help="data folder (overrides LT_SUITE_DATA and the config)")
-    ap.add_argument("--port", type=int, help="loopback port (default: config browser.sink_port)")
+    ap.add_argument("--port", type=int, help="loopback port (default: config browser.sink_port); "
+                                             "--print-args uses the running sink's port instead")
     ap.add_argument("--allow-origin", action="append", default=[], metavar="URL",
                     help="another Lt origin to accept, besides lt.origin (repeatable)")
-    ap.add_argument("--token-file", help="where to write the session token "
+    ap.add_argument("--token-file", help="where to write the session token and port "
                                          "(default: <data>/state/sink-token)")
     ap.add_argument("--max-bytes", type=int, default=DEFAULT_MAX_BYTES, help="body size cap")
     ap.add_argument("--once", action="store_true", help="stop after the first JSON document (a probe)")
@@ -488,9 +499,13 @@ def main(argv: list[str] | None = None) -> int:
 
     if a.print_args:
         try:
-            token = token_file.read_text(encoding="utf-8").strip()
-        except OSError:
-            print(f"error: no token at {token_file}; start the sink first", file=sys.stderr)
+            token, recorded = token_file.read_text(encoding="utf-8").split()
+            port = int(recorded)
+        except (OSError, ValueError):
+            print(f"error: no token and port at {token_file}; start the sink first", file=sys.stderr)
+            return 3
+        if not sink_answers(port):
+            print(f"error: no sink answers on 127.0.0.1:{port}; start the sink again", file=sys.stderr)
             return 3
         print(shlex.join(render_args(port, token, a.module_only, config_args(cfg))))
         return 0
@@ -527,19 +542,14 @@ def main(argv: list[str] | None = None) -> int:
         print(f"error: cannot listen on 127.0.0.1:{port}: {e}", file=sys.stderr)
         return 3
     srv.daemon_threads = True
-    write_token(token_file, token)
+    write_token(token_file, token, port)
 
     def _stop(signum, frame):  # SIGTERM ends the server like Ctrl-C
         raise KeyboardInterrupt
     signal.signal(signal.SIGTERM, _stop)
 
-    print(f"sink up: listening on http://127.0.0.1:{port}, saving to {st.incoming_dir} [{st.data_source}]", flush=True)
-    print(f"allowed origins: {', '.join(sorted(origins))}", flush=True)
-    print(f"token file: {token_file}", flush=True)
-    print(f"token: {token}", flush=True)
-    extra = config_args(cfg)
-    print("render args: " + shlex.join(render_args(port, token, extra=extra)), flush=True)
-    print("render: " + render_command(port, token, extra=extra), flush=True)
+    print(f"sink up: listening on http://127.0.0.1:{port}; token file: {token_file}; "
+          f"render args: {shlex.join(render_args(port, token, extra=config_args(cfg)))}", flush=True)
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
@@ -547,7 +557,7 @@ def main(argv: list[str] | None = None) -> int:
     finally:
         srv.server_close()
         try:
-            if token_file.read_text(encoding="utf-8").strip() == token:
+            if token_file.read_text(encoding="utf-8").split()[:1] == [token]:
                 token_file.unlink()
         except OSError:
             pass

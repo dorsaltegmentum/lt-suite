@@ -8,13 +8,13 @@ Upload the required per-skill archive from the repository's [releases](https://g
 
 Use the Skills uploader in Claude settings. Each archive contains one enclosing skill folder with its `SKILL.md`, scripts, references and licence files.
 
-lt-suite keeps skill descriptions within 200 characters to accommodate the stricter documented upload limit. The documented individual file limit is 30 MB.
+lt-suite keeps skill descriptions within 180 characters, below the documented upload limit of 200. The documented individual file limit is 30 MB.
 
 ## Supported workflows
 
-The 0.2.0 hosted-chat workflow supports answer drafting from supplied material, export from an uploaded capture and diagram preparation.
+The hosted-chat workflow supports answer drafting from supplied material, export from an uploaded capture and diagram preparation.
 
-Capture and fill are unsupported on this surface in 0.2.0. The execution container cannot use the suite's local sink, local Downloads folder and lasting configuration together.
+Capture and fill are unsupported on this surface. The execution container cannot use the suite's local sink, local Downloads folder and lasting configuration together.
 
 A separate browser connector does not establish compatibility with this release's complete capture and fill workflow.
 

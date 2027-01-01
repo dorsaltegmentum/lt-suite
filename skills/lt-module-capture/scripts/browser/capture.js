@@ -8,7 +8,8 @@
  * body of an async function: the last line returns the receipt.
  *
  * __LT_ARGS__ (every key optional):
- *   transport           'sink' (POST to the loopback sink) or 'download' (browser download)
+ *   transport           'sink' (POST to the loopback sink), 'download' (browser download) or
+ *                       'return' ({receipt, files} to capture.py, see TRANSPORT)
  *   sink                loopback base URL printed by sink.py, e.g. http://127.0.0.1:8731
  *   token               session secret printed by sink.py; used locally for HMAC proofs
  *   module_only         true for a re-capture: post module-<id> only, never the reference
@@ -71,7 +72,8 @@ const ltCaptureOptions = (opts) => {
   }
   return {
     moduleOnly: bool(g.module_only),
-    transport: String(g.transport || LT_CAPTURE_DEFAULTS.transport) === 'download' ? 'download' : 'sink',
+    transport: g.transport === 'return' ? 'return'
+      : String(g.transport || LT_CAPTURE_DEFAULTS.transport) === 'download' ? 'download' : 'sink',
     sink: String(g.sink || LT_CAPTURE_DEFAULTS.sink).replace(/\/+$/, ''),
     token: String(g.token || ''),
     drop, badPatterns,
@@ -185,6 +187,11 @@ const captureLtRun = async (opts) => {
     .replace(/<\s*br\s*\/?>/gi, '\n')
     .replace(/<\s*li[^>]*>/gi, '\n- ')
     .replace(/<\s*\/\s*(p|div|li|ul|ol|h[1-6]|tr|table|blockquote)\s*>/gi, '\n')
+    // Marks for superscript, subscript and picture, the same in every copy of this cleaner. An empty one
+    // leaves nothing, and a space ends the mark where the next digit or letter would read as part of it.
+    .replace(/<img(?:[\s/][^>]*)?>/gi, '[picture]')
+    .replace(/<su([pb])(?:\s[^>]*)?>(?!(?:\s|&nbsp;|<[^>]*>)*<\/su\1\s*>)/gi, (_, m) => (/p/i.test(m) ? '^' : '_'))
+    .replace(/(?<=\d(?:<\/[^>]*>)*)<\/su[pb]\s*>(?=(?:<[^>]*>)*\d)|(?<=\p{L}(?:<\/[^>]*>)*)<\/su[pb]\s*>(?=(?:<[^>]*>)*\p{L})/giu, ' ')
     .replace(/<[^>]+>/g, '')
     .replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>')
     .replace(/&#39;|&rsquo;/g, "'").replace(/&quot;/g, '"').replace(/&#43;/g, '+')
@@ -203,10 +210,13 @@ const captureLtRun = async (opts) => {
       ['commit-route', /run\/complete/i]
     ].filter(([, pattern]) => pattern.test(text)).map(([reason]) => reason);
   };
+  const flagText = (record, text) => {
+    const flags = suspectText(text);
+    if (flags.length) record.suspect_text = flags;
+  };
   const decorate = (record, before) => {
     if (hiddenTextDropped > before) record.hidden_text_dropped = hiddenTextDropped - before;
-    const flags = suspectText(record);
-    if (flags.length) record.suspect_text = flags;
+    flagText(record, record);
   };
 
   /* A table row has one of two shapes, and nothing signals which. One shape uses `cells`;
@@ -214,10 +224,15 @@ const captureLtRun = async (opts) => {
    * Looking at `cells` only gives an empty grid, so a completed table would look blank.
    * Header rows and header columns come from the author and never count as answers. */
   const cellsOf = row => { const ra = A(row) || {}; const c = models(ra.cells); return c.length ? c : models(ra.columns); };
-  const cellText = cl => { const ca = A(cl) || {}; return S(U(ca.content ?? ca.text ?? '')); };
+  const cellHtml = cl => { const ca = A(cl) || {}; return String(U(ca.content ?? ca.text ?? '') ?? ''); };
+  // The occupancy rule of fill_lib.js and probe_panels.js: an answer that holds only media is an answer.
+  const hasMedia = h => /<(img|svg|math|table|video|audio|iframe|object|embed|canvas|input|hr)\b/i.test(String(h ?? ''));
   const grid = coll => models(coll).map(row => ({
     header: U((A(row) || {}).headerRow) === true,
-    cells: cellsOf(row).map(cl => ({ text: cellText(cl), header: U((A(cl) || {}).headerColumn) === true }))
+    cells: cellsOf(row).map(cl => {
+      const html = cellHtml(cl), text = S(html);
+      return { text, html, media: hasMedia(html), held: text.length > 0 || hasMedia(html), header: U((A(cl) || {}).headerColumn) === true };
+    })
   }));
   const gridBody = g => g.filter(r => !r.header);
   const gridText = g => gridBody(g).map(r => r.cells.map(c => c.text).join(' | '))
@@ -354,7 +369,8 @@ const captureLtRun = async (opts) => {
   const HANDLERS = {
     'text-question': (c, inp) => {
       const s = S(U(inp.answer));
-      return { type: 'text-response', prompt: S(U(c.question)), answered: s.length > 0, ref: { student_answer: s } };
+      return { type: 'text-response', prompt: S(U(c.question)), answered: s.length > 0 || hasMedia(U(inp.answer)),
+               ref: { student_answer: s } };
     },
 
     'select': (c, inp) => {
@@ -392,7 +408,7 @@ const captureLtRun = async (opts) => {
         if (ag.status !== 'read') return false;
         const a = ag.grid[ri].cells[ci];
         const x = g[ri].cells[ci];
-        return !x.header && a.text.length > 0 && a.text === x.text;
+        return !x.header && a.held && a.text === x.text && (!x.media || a.html === x.html);
       };
       const bodyIdx = g.map((r, ri) => (r.header ? -1 : ri)).filter(ri => ri >= 0);
 
@@ -414,7 +430,7 @@ const captureLtRun = async (opts) => {
        * unmarked body cell shows as '#', which leans `answered` towards true. Skipping a
        * table by mistake costs a TODO; calling it empty by mistake invites an overwrite. */
       const map = bodyIdx.map(ri => g[ri].cells.map((x, ci) =>
-        x.header ? 'h' : (authored(ri, ci) ? 'a' : (x.text.length ? '#' : '.'))).join(''));
+        x.header ? 'h' : (authored(ri, ci) ? 'a' : (x.held ? '#' : '.'))).join(''));
       const answered = map.some(s => s.includes('#'));
       const ev = { filled_map: map, author_grid: {
         status: ag.status, source: 'content.rows',
@@ -430,9 +446,9 @@ const captureLtRun = async (opts) => {
       const filledCols = [];
       for (let ci = 0; ci < nCols; ci++) {
         const col = body.map(r => r.cells[ci]).filter(Boolean);
-        if (col.length && col.every(x => !x.header && x.text.length)) filledCols.push(ci);
+        if (col.length && col.every(x => !x.header && x.held)) filledCols.push(ci);
       }
-      const anyOther = body.some(r => r.cells.some((x, ci) => !x.header && x.text.length && !filledCols.includes(ci)));
+      const anyOther = body.some(r => r.cells.some((x, ci) => !x.header && x.held && !filledCols.includes(ci)));
       if (heuristics && body.length > 1 && nCols > 1 && filledCols.length === 1 && !anyOther) {
         ev.answered_suspect = {
           basis: `text appears in body column ${filledCols[0]} alone, in each of the ${body.length} body rows; author row labels and a one-column answer both produce this`,
@@ -447,12 +463,12 @@ const captureLtRun = async (opts) => {
       if (heuristics && !ev.answered_suspect && body.length > 1 && nCols > 1) {
         const filled = [];
         body.forEach((r, ri) => r.cells.forEach((x, ci) => {
-          if (!x.header && x.text.length) filled.push([ri, ci]);
+          if (!x.header && x.held) filled.push([ri, ci]);
         }));
         const onlyL = filled.length > 0 && filled.every(([ri, ci]) => ri === 0 || ci === 0);
-        const topFull = body[0].cells.every((x, ci) => ci === 0 || x.header || x.text.length);
+        const topFull = body[0].cells.every((x, ci) => ci === 0 || x.header || x.held);
         // The corner of an L is EMPTY, so neither side requires text at [0][0].
-        const leftFull = body.every((r, ri) => ri === 0 || !r.cells[0] || r.cells[0].header || r.cells[0].text.length);
+        const leftFull = body.every((r, ri) => ri === 0 || !r.cells[0] || r.cells[0].header || r.cells[0].held);
         if (onlyL && topFull && leftFull) {
           ev.answered_suspect = {
             basis: `text sits only in body row 0 and body column 0; both are complete and neither carries Lt's header flag; interior ${body.length - 1}x${nCols - 1} holds no text, so the text looks like an author L shape`,
@@ -715,7 +731,8 @@ const captureLtRun = async (opts) => {
     const h = Object.prototype.hasOwnProperty.call(HANDLERS, pk) ? HANDLERS[pk] : null;
     const r = h ? h(c, inp) : null;
     const type = r ? r.type : 'unmapped';
-    const attempts = U(c.singleAttempt) === true ? 'single' : 'multi';
+    // Only a literal false says multi; an absent or odd flag is held like single-attempt.
+    const one = U(c.singleAttempt), attempts = one === false ? 'multi' : 'single';
     const at = String(U(c.assessmentType) || 'noAssessment');
 
     const item = {
@@ -742,6 +759,7 @@ const captureLtRun = async (opts) => {
       parent_item_id: parentId || null
     };
     if (r) {
+      if (one !== true && one !== false) item.capture_note = `content.singleAttempt is ${typeof one}, not a boolean, so the item is held as single-attempt`;
       if (r.input_mode) item.input_mode = r.input_mode;
       if (r.media) item.media = r.media;
       if (r.options) item.options = r.options;
@@ -871,6 +889,7 @@ const captureLtRun = async (opts) => {
       title: S(U(pg.title)), is_report_page: isReport, is_checkpoint: isCheckpoint,
       content: out.content, items: out.items   // the report page repeats earlier panels, so its items stay empty
     };
+    flagText(page, page.title);
     if (isCheckpoint) {
       page.checkpoint = { index: U(pg.index) ?? null, committed: U(pg.committed) === true };
     }
@@ -957,7 +976,7 @@ const captureLtRun = async (opts) => {
     for (const pg of ps) {
       for (const it of pg.items) {
         // Without prompt text any two panels would look alike, so such panels are skipped.
-        if (!MIRRORABLE.has(it.type) || !it.prompt_text) continue;
+        if (!MIRRORABLE.has(it.type) || !it.prompt_text.replaceAll('[picture]', '').trim()) continue;
         const k = J([it.type, it.prompt_text, it.constraints]);
         const src = firstSeen.get(k);
         if (!src) { firstSeen.set(k, { page: pg, item: it }); continue; }
@@ -1018,6 +1037,7 @@ const captureLtRun = async (opts) => {
     },
     pages: modPages
   };
+  flagText(module.lesson, [module.lesson.title, module.lesson.course_title]);
 
   // Format controls can also arrive in plain labels or metadata outside HTML readers.
   const stripFormats = value => {
@@ -1057,7 +1077,11 @@ const captureLtRun = async (opts) => {
    *
    * A refusal from the sink is a real reply, so it does not trigger the download route. For
    * a reference, 409 says the single permitted copy is on disk already; downloading anyway
-   * would sneak a second copy past that rule. */
+   * would sneak a second copy past that rule.
+   *
+   * Route 3, `return`, is for capture.py only: it drives the browser itself, so the files go
+   * from the page to that process and never to the agent. `ltjs.py render` refuses the value. */
+  const files = [];
   const saveViaDownload = (name, body) => {
     const file = `${name}.json`;
     const url = URL.createObjectURL(new Blob([body], { type: 'application/json' }));
@@ -1065,12 +1089,14 @@ const captureLtRun = async (opts) => {
     a.href = url; a.download = file;
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 15000);
-    return { name, route: 'download', ok: true, handed_off: true, file, bytes: new Blob([body]).size };
+    return { name, route: 'download', ok: true, handed_off: true, file };
   };
 
   const post = async (name, doc) => {
-    const body = JSON.stringify(doc);
+    // Half of a surrogate pair cannot be encoded as UTF-8; the sink would refuse the document.
+    const body = JSON.stringify(doc, (k, v) => typeof v === 'string' ? v.replace(/\p{Cs}/gu, '\uFFFD') : v);
     if (o.transport === 'download') return saveViaDownload(name, body);
+    if (o.transport === 'return') { files.push({ name, body }); return { name, route: 'return', ok: true }; }
     const ac = new AbortController();
     const timer = setTimeout(() => ac.abort(), o.postMs);
     try {
@@ -1080,7 +1106,7 @@ const captureLtRun = async (opts) => {
         body
       });
       const ok = res.ok === undefined ? (res.status >= 200 && res.status < 300) : !!res.ok;
-      const r = { name, route: 'sink', status: res.status, ok, bytes: new Blob([body]).size };
+      const r = { name, route: 'sink', status: res.status, ok };
       if (ok) {
         // The sink replies with the name it saved under (module-<id>.json or a numbered copy).
         try {
@@ -1106,8 +1132,7 @@ const captureLtRun = async (opts) => {
    * cannot cost the module file. */
   const transport = [await post(`module-${module.module_id}`, module)];
   transport.push(moduleOnly
-    ? { name: `reference-${module.module_id}`, route: 'skipped', ok: true,
-        note: 'module_only: no reference sent. The reference from the first capture stays the only one.' }
+    ? { name: `reference-${module.module_id}`, route: 'skipped', ok: true }
     : await post(`reference-${module.module_id}`, reference));
 
   const tables = modPages.flatMap(p => p.items).filter(i => i.type === 'table-completion');
@@ -1117,17 +1142,18 @@ const captureLtRun = async (opts) => {
     gridStatus[s] = (gridStatus[s] || 0) + 1;
   });
 
-  return {
+  const receipt = {
     ok: !!transport[0].ok,               // the module document reached the sink or the browser
     reference_ok: !!transport[1].ok,
     transport,
     module_only: moduleOnly,
-    bad_drop_patterns: o.badPatterns,
+    ...(o.badPatterns.length ? { bad_drop_patterns: o.badPatterns } : {}),
     untrusted_flags: (() => {
-      const ids = modPages.flatMap(p => [
+      const ids = (module.lesson.suspect_text ? ['lesson title'] : []).concat(modPages.flatMap(p => [
+        ...(p.suspect_text ? [`page ${p.page_index} title`] : []),
         ...p.items.filter(i => i.suspect_text?.length).map(i => i.item_id),
         ...p.content.filter(c => c.suspect_text?.length).map(c => `p${p.page_index}-${c.panel_key}`)
-      ]);
+      ]));
       return {count: ids.length, item_ids: ids};
     })(),
     summary: {
@@ -1150,11 +1176,12 @@ const captureLtRun = async (opts) => {
        * (lt-module-fill references/failure-modes.md). Readers accept the old name
        * table_author_grids in receipts from 0.2.3 and earlier. */
       table_given_grids: gridStatus,
-      rat_candidate_page: (modPages.find(p => p.rat_candidate) || {}).page_no ?? null,
+      rat_candidate_page: (modPages.find(p => p.rat_candidate) || {}).page_index ?? null,
       // offset 1 after a Background page; unverified pages have no url and check-url refuses them.
       routes: routes.summary
     }
   };
+  return o.transport === 'return' ? { ok: receipt.ok, receipt, files } : receipt;
 };
 
 /* `const` inside eval or Function code is scoped to that code, so the entry point is also

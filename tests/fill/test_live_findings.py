@@ -299,7 +299,6 @@ assert doc['save_waits'][0]['save_diag'] == __import__('json').loads(sys.argv[3]
     for skill, command, expected in [
         ('lt-module-answer', ['reconcile.py', 'prepare', '--module', 'module.json',
                              '--answers', 'answers.json', '--fill-report', run + '/fill-report.json'], 2),
-        ('lt-suite-setup', ['build_ledger.py', '--fill-report', run + '/fill-report.json', '--dry-run'], 0),
     ]:
         result = subprocess.run([sys.executable, str(REPO / 'skills' / skill / 'scripts' / command[0]),
                                  *command[1:]], cwd=kit.tmp, env=kit.env, capture_output=True, text=True, encoding='utf-8')

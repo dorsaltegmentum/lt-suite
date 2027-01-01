@@ -3,8 +3,7 @@
 
 # PDF export
 
-`module_pdf.py` typesets a module page to A4 PDFs, `module_pdf_qc.py` checks them, and
-`pdf_base.py` holds the page frame, fonts, themes and styles.
+`--out` is refused inside `notes.graph_path` and `curriculum.root`.
 
 ## Palettes and fonts
 
@@ -19,8 +18,8 @@ toward the text colour until it does, and the PDF step prints a note. Without th
 module the built-in light (print) and dark (screen) themes are used, with a note.
 This check also covers warning glyphs and coloured group headings.
 
-Fonts come from `ltcore.fonts` (`fonts.pdf.sans`, `fonts.pdf.mono`, or the explicit
-`fonts.pdf.sans_path` and `fonts.pdf.mono_path`). ReportLab reads TrueType outlines only. Faces:
+Fonts come from `ltcore.fonts` (`fonts.pdf.sans` and `fonts.pdf.mono`, each a family name or a
+file path). ReportLab reads TrueType outlines only. Faces:
 regular, bold, italic, bold italic and semibold of the sans font, and regular, bold and
 italic of the mono font. A face the family lacks falls back to its upright or bold file,
 with a note.
@@ -35,8 +34,6 @@ list. Each substitution prints a note and is recorded in `.build.json`, so QC co
 the text a PDF actually carries.
 
 ## Page layout rules
-
-The template is a plain list of nodes. `module_pdf.py` changes four behaviours:
 
 1. A paragraph never breaks across a page unless it is taller than 90 percent of one.
 2. A heading never ends a page alone; it stays with the first thing under it.
@@ -53,15 +50,15 @@ otherwise it is rasterised to a PNG at twice its size and a note says so.
 
 ## QC gates
 
-`module_pdf_qc.py` reads every content line of the page from the source file, never
-through the renderer's tree, and fails a PDF on any of:
+QC compares each PDF with the source page and fails on any of:
 
 - a content line missing from the PDF (compared as text, whitespace ignored);
 - a heading or meta line that ends a page;
-- an empty bullet, or literal Markdown (`**`, `[[`, backticks, a raw link);
+- an empty bullet, or literal Markdown (`**`, `[[`, backticks, a raw link) beyond what the page's own text holds;
 - a "continued" label that is not the first line of its page, or a missing or stray label;
 - a paragraph broken across a page;
-- a thin page (under 700 characters and under 15 percent of the frame in images), except the last;
+- a thin page (under 40 percent of the frame filled, although the next page's content would fit);
+  when that content does not fit, QC prints a note and passes;
 - an image count that differs from the page, a wrong footer, or page properties missing
   from the PDF's Subject;
 - palettes that carry different text.
@@ -73,8 +70,8 @@ QC runs on the drafts, which still carry their metadata. The final pass then rem
 1. Each `[[text_cleaners]]` entry with `stage = "pdf"` runs on every PDF, in config order.
    The command is an argument list with `{pdf}`, never a shell string.
 2. When `pdf.strip_metadata` is on, the built-in strip removes document info and XMP
-   (exiftool, then a qpdf or pikepdf rewrite). The strip needs one of those tools; with
-   none installed the pass fails instead of shipping unstripped PDFs.
+   (exiftool, then a qpdf or pikepdf rewrite; Python alone when neither is installed).
+   The pass fails when any metadata is left, a JPEG's included.
 3. Final verification compares page counts, image dimensions and RGB pixels against
    the draft rendered at scale 0.3. Any difference fails the export.
 
@@ -86,7 +83,7 @@ QC runs on the drafts, which still carry their metadata. The final pass then rem
 | Package or tool | Used for | Without it |
 |---|---|---|
 | PyMuPDF | vector SVG figures | SVG figures become PNG |
-| qpdf, exiftool, pikepdf | metadata strip | the final pass fails when the strip is on |
+| qpdf, exiftool, pikepdf | metadata strip | Python strips the PDF |
 | rsvg-convert | SVG to PDF or PNG | SVG figures cannot be drawn |
 
 Page PDF body and symbol fonts must permit editable or installable embedding.

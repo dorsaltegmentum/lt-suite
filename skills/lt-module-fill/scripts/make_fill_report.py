@@ -80,7 +80,7 @@ template) carry what only the operator saw:
     never_navigated          optional extra routes, after plan_fill.py's own
     items                    {item_id: note}, below
     user_decisions           copied as given; the validator checks each approval_id
-    selector_events, connection_events    copied as given; connection_events kinds:
+    connection_events        copied as given; kinds:
                              worker-idle, modal-block, navigation-timeout,
                              screenshot-timeout, content-filter-block
     run_notes                free-text strings, copied into the report
@@ -109,8 +109,8 @@ if sys.version_info < (3, 11):
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent / "_shared"))
 import ltcore  # noqa: E402
-ltcore.bootstrap(["jsonschema"])
-from ltcore import config, store  # noqa: E402
+ltcore.bootstrap([])
+from ltcore import config, schema as js, store  # noqa: E402
 
 from ltcore import page_kinds, rat
 
@@ -119,6 +119,7 @@ import datetime as dt  # noqa: E402
 import hashlib  # noqa: E402
 import json  # noqa: E402
 import os  # noqa: E402
+import shlex  # noqa: E402
 import subprocess  # noqa: E402
 import tempfile  # noqa: E402
 
@@ -134,7 +135,8 @@ WRITTEN = {"filled", "filled-unverified", "failed"}
 WRITE_METHODS = {"url", "selector", "view-model"}
 APPROVAL_MODES = {"manual", "auto", "skip-all"}
 TOP_KEYS = {"started_at", "ended_at", "times_reason", "approval_mode", "boundary_reached",
-            "pages_filled", "never_navigated", "items", "user_decisions", "selector_events",
+            "pages_filled", "never_navigated", "items", "user_decisions",
+            "selector_events",  # retired: accepted in older notes and ignored
             "connection_events", "run_notes"}
 # Written through a file input. Every other type is written through its view model.
 SELECTOR_TYPES = {"upload-and-annotate", "image-annotation"}
@@ -152,9 +154,11 @@ WEAK_SIGNALS = {"fallback": "Saved under the fallback wait (no calibrated save s
 
 
 class Refused(Exception):
-    """Input refused; `problems` lists every reason found, one string each."""
+    """Input refused; `problems` lists every reason found, one string each. `missing` holds the
+    planned items with neither receipt nor note, which one of the problems also names."""
 
-    def __init__(self, problems):
+    def __init__(self, problems, missing=()):
+        self.missing = list(missing)
         self.problems = [problems] if isinstance(problems, str) else list(problems)
         super().__init__("; ".join(self.problems))
 
@@ -268,9 +272,7 @@ def notes_problems(notes) -> list[str]:
                    "manual, auto or skip-all")
     schema = notes_schema()
     if schema is not None:
-        from jsonschema import Draft202012Validator  # noqa: PLC0415
-        for e in sorted(Draft202012Validator(schema).iter_errors(notes),
-                        key=lambda e: [str(x) for x in e.absolute_path]):
+        for e in js.iter_errors(schema, notes):
             path = [str(x) for x in e.absolute_path]
             # The three rules above say these in the operator's terms.
             if (path[:1] == ["approval_mode"] or e.validator == "additionalProperties" and not path
@@ -549,7 +551,7 @@ def build(mod, ans, raw_receipts, notes, answers_path, receipts_path, *, save_wa
                 reason = ("answers.json changed since the payload was built "
                           f"(payload {str(pinned_answers)[:16]}, current {answers_digest[:16]}). "
                           f"If no written draft changed, run emit_fill.py repin --module <module.json> "
-                          f"--answers <answers.json>; it checks every job and never writes answers.json")
+                          f"--answers <answers.json> --payload {shlex.quote(str(ppath))}; it checks every job and never writes answers.json")
                 if pinned_answers != answers_digest:
                     repin = emit_fill.repin_record(ppath, digest, pinned_answers, answers_digest)
                     if repin is None:
@@ -567,7 +569,8 @@ def build(mod, ans, raw_receipts, notes, answers_path, receipts_path, *, save_wa
                             changed = emit_fill.repin_changed(
                                 mod, ans, payload, module_path=module_path, answers_path=answers_path,
                                 cfg=cfg, data_dir=data_dir, anchors=repin.get("anchors"),
-                                approvals=repin.get("approvals"))
+                                approvals=repin.get("approvals"),
+                                only=emit_fill.confirmed_by([r for rows in receipts.values() for r in rows], digest))
                         except emit_fill.Refusal as e:
                             reason = f"answers-repin.json for {ppath} cannot be checked: {e}"
                             raise ValueError from None
@@ -626,7 +629,7 @@ def build(mod, ans, raw_receipts, notes, answers_path, receipts_path, *, save_wa
         if not isinstance(note, dict):
             continue   # notes_problems() reported it
         rs = receipts.get(iid)
-        base = {"item_id": iid, "item_type": m["type"], "attempts": m.get("attempts") or "multi"}
+        base = {"item_id": iid, "item_type": m["type"], "attempts": "multi" if m.get("attempts") == "multi" else "single"}
         type_method = "selector" if m["type"] in SELECTOR_TYPES else "view-model"
         sheet_page = sheet_status.get(pg)
         sheet = (sheet_page or {}).get("sheet")
@@ -668,7 +671,7 @@ def build(mod, ans, raw_receipts, notes, answers_path, receipts_path, *, save_wa
                                               binding_fields.get((iid, rs[-1]["observed_at"]))),
                         receipt=receipt)
             ap = a.get("single_attempt_approval") or {}
-            if m.get("attempts") == "single" and ap.get("approval_id"):
+            if base["attempts"] == "single" and ap.get("approval_id"):
                 base["approval_id"] = ap["approval_id"]
         elif "result" in note:
             extra = sorted(set(note) - UNRECEIPTED_KEYS)
@@ -698,7 +701,7 @@ def build(mod, ans, raw_receipts, notes, answers_path, receipts_path, *, save_wa
                     continue
                 base["todo"] = todo
             ap = a.get("single_attempt_approval") or {}
-            if attempted and m.get("attempts") == "single" and ap.get("approval_id"):
+            if attempted and base["attempts"] == "single" and ap.get("approval_id"):
                 base["approval_id"] = ap["approval_id"]
         elif sheet_item and str(number) in sheet.get("todo_questions", {}):
             state = sheet["todo_questions"][str(number)]
@@ -710,6 +713,9 @@ def build(mod, ans, raw_receipts, notes, answers_path, receipts_path, *, save_wa
         elif sheet_item and iid in fillable:
             missing.append(iid)
             continue
+        elif sheet_item and ((held.get(iid) or {}).get("skip") or {}).get("class") == "single-attempt-unapproved":
+            base.update(attempted=False, method="not-attempted", result="skipped", verified=False,
+                        stopped_reason=joined(note.get("stopped_reason"), f"Not written: {plan_fill.SHEET_SINGLE}."))
         elif pg in page_skips:
             base.update(attempted=False, method="not-attempted", result="skipped", verified=False,
                         stopped_reason=joined(page_skips[pg]["reason"], page_skips[pg].get("detail")))
@@ -760,7 +766,7 @@ def build(mod, ans, raw_receipts, notes, answers_path, receipts_path, *, save_wa
                         f"written (emit_fill.py record), or a note with its result and reason for "
                         f"each one not written or not verified")
     if problems:
-        raise Refused(problems)
+        raise Refused(problems, missing)
 
     page_of = {iid: pg for iid, (pg, _) in mod_items.items()}
     pages_filled = notes.get("pages_filled")
@@ -791,7 +797,7 @@ def build(mod, ans, raw_receipts, notes, answers_path, receipts_path, *, save_wa
     if receipts_path is not None and receipts_path.is_file():
         rep["source_receipts"] = {"path": str(receipts_path.resolve()),
                                   "sha256": hashlib.sha256(receipts_path.read_bytes()).hexdigest()}
-    for k in ("user_decisions", "selector_events", "connection_events"):
+    for k in ("user_decisions", "connection_events"):
         if notes.get(k):
             rep[k] = notes[k]
     if run_notes and (not schema_props or "run_notes" in schema_props):
@@ -847,7 +853,7 @@ def _read(path: Path, what: str, default=None):
             return default
         raise Refused(f"{what}: {path} not found")
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
+        return json.loads(path.read_text(encoding="utf-8-sig"))
     except (OSError, json.JSONDecodeError) as e:
         raise Refused(f"{what}: {e}")
 
@@ -858,12 +864,11 @@ def refusal_text(e: Refused) -> str:
     return f"REFUSED: {len(e.problems)} problems\n" + "\n".join(f"  - {p}" for p in e.problems)
 
 
-def main(argv=None) -> int:
-    from ltcore.streams import configure_utf8
-    configure_utf8()
-
-    ap = argparse.ArgumentParser(description=__doc__,
-                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+def parser() -> argparse.ArgumentParser:
+    ap = argparse.ArgumentParser(
+        description="Write fill-report.json from the run's receipts and notes, then validate it. "
+                    "<run> is <data>/runs/<module_id>. Notes keys: references/fill-notes.md.",
+        epilog="Exit: 0 written and valid (--check-notes: would build), 1 rejected or not validated, 3 input refused.")
     ap.add_argument("--module", required=True, type=Path)
     ap.add_argument("--answers", required=True, type=Path)
     ap.add_argument("--receipts", type=Path, help="default <run>/receipts.json")
@@ -872,36 +877,46 @@ def main(argv=None) -> int:
     ap.add_argument("--approvals", type=Path, help="default <run>/approvals.json when it exists")
     ap.add_argument("--out", type=Path, help="default <run>/fill-report.json")
     ap.add_argument("--validator", type=Path, help="validate.py to run (default the shared copy)")
-    ap.add_argument("--page-kinds", type=Path)
+    ap.add_argument("--page-kinds", type=Path, help="default <run>/page-kinds.json")
     ap.add_argument("--check-notes", action="store_true",
                     help="run every check, print each problem, write nothing")
     ap.add_argument("--config")
     ap.add_argument("--data-dir")
-    args = ap.parse_args(argv)
+    return ap
+
+
+def main(argv=None) -> int:
+    from ltcore.streams import configure_utf8
+    configure_utf8()
+    args = parser().parse_args(argv)
     try:
-        cfg = config.load(args.config)
-        mod = _read(args.module, "module")
-        ans = _read(args.answers, "answers")
-        st = store.Store(cfg, data_dir=args.data_dir)
-        mid = store.check_id(str(mod.get("module_id")))
-        run = st.run_dir(mid)
-        rpath = args.receipts or run / "receipts.json"
-        npath = args.notes or run / "fill-notes.json"
-        wpath = args.save_waits or run / "save-waits.json"
-        receipts = _read(rpath, "receipts", default={"receipts": []})
-        notes = _read(npath, "notes")
-        waits = _read(wpath, "save waits", default={"save_waits": []})
-        rep, weak = build(mod, ans, receipts, notes, args.answers, rpath, save_waits=waits,
-                          cfg=cfg, schema_props=schema_properties(), page_kinds_path=args.page_kinds, data_dir=args.data_dir,
-                          check_ledger=_read(run/'check-answer.json','check ledger',default={}),
-                          check_plan=_read(run/'fill-js/check-plan.json','check plan',default={}),
-                          module_path=args.module)
+        return make(args)
     except Refused as e:
         print(refusal_text(e), file=sys.stderr)
-        return 3
     except (config.ConfigError, ValueError) as e:
         print(f"REFUSED: {e}", file=sys.stderr)
-        return 3
+    return 3
+
+
+def make(args) -> int:
+    """Build, validate and write the report; the exit code, or Refused with every problem."""
+    cfg = config.load(args.config)
+    mod = _read(args.module, "module")
+    ans = _read(args.answers, "answers")
+    st = store.Store(cfg, data_dir=args.data_dir)
+    mid = store.check_id(str(mod.get("module_id")))
+    run = st.run_dir(mid)
+    rpath = args.receipts or run / "receipts.json"
+    npath = args.notes or run / "fill-notes.json"
+    wpath = args.save_waits or run / "save-waits.json"
+    receipts = _read(rpath, "receipts", default={"receipts": []})
+    notes = _read(npath, "notes")
+    waits = _read(wpath, "save waits", default={"save_waits": []})
+    rep, weak = build(mod, ans, receipts, notes, args.answers, rpath, save_waits=waits,
+                      cfg=cfg, schema_props=schema_properties(), page_kinds_path=args.page_kinds, data_dir=args.data_dir,
+                      check_ledger=_read(run/'check-answer.json','check ledger',default={}),
+                      check_plan=_read(run/'fill-js/check-plan.json','check plan',default={}),
+                      module_path=args.module)
     n = {r: sum(i["result"] == r for i in rep["items"])
          for r in ("filled", "failed", "filled-unverified", "todo", "skipped")}
     counts = ", ".join(f"{v} {k}" for k, v in n.items())
@@ -935,15 +950,19 @@ def main(argv=None) -> int:
     vpath = args.validator or validator_path()
     if vpath is None or not vpath.is_file():
         return reject(f"NOT VALIDATED: {vpath or 'ltcore/validate.py'} not found")
-    cmd = [sys.executable, str(vpath), tmp, "--schema", "fill-report", "--module", str(args.module)]
+    cmd = [tmp, "--schema", "fill-report", "--module", str(args.module)]
     if args.config:
         cmd += ["--config", args.config]
     apath = args.approvals or run / "approvals.json"
     if apath.is_file():
         cmd += ["--approvals", str(apath)]
-    r = subprocess.run(cmd)
-    if r.returncode != 0:
-        return reject(f"NOT WRITTEN: the validator exited {r.returncode}")
+    if args.validator:
+        code = subprocess.run([sys.executable, str(vpath), *cmd]).returncode
+    else:
+        from ltcore import validate  # noqa: PLC0415
+        code = validate.main(cmd)
+    if code != 0:
+        return reject(f"NOT WRITTEN: the validator exited {code}")
     os.replace(tmp, out)
     print(f"wrote {out} | {counts}", flush=True)
     return 0

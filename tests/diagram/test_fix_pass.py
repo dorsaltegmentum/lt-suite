@@ -52,10 +52,8 @@ def test_build_cwd_refusal_has_exit_three(tmp_path, engine_env):
     assert r.returncode == 3
 
 
-def test_external_trusted_build_reuses_loaded_case(tmp_path, engine_env):
-    case = copy_case(tmp_path / "case")
-    r = run_engine("build.py", case, "--trust-case", cwd=ENGINE, env=engine_env)
-    assert r.returncode == 0, r.stdout[-1800:] + r.stderr[-1800:]
+def test_external_trusted_build_reuses_loaded_case(toy_copy):
+    case = toy_copy          # toy_build made it with --trust-case, outside the trusted folders
     # Consistency must use the loaded object, even if trust is subsequently revoked.
     import consistency
     loaded = C.Case(case, trust=True)

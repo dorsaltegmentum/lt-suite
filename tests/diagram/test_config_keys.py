@@ -16,14 +16,17 @@ from diagram_testkit import ENGINE, TOY, copy_case, run_engine
 @pytest.fixture
 def configured(tmp_path):
     import style
+    import themes
 
     def use(text):
+        themes.THEMES.clear()   # an earlier test may have built them with other fonts
         cfg = tmp_path / "lt-suite.toml"
         cfg.write_text(text, encoding="utf-8", newline="\n")
         style.configure(str(cfg))
         return cfg
     yield use
     style.configure(None)
+    themes.THEMES.clear()
 
 
 def test_illustration_credit_from_the_config(tmp_path, configured, monkeypatch):

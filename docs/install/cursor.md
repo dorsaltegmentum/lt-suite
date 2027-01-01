@@ -12,7 +12,6 @@ npx --yes skills@1.7.4 add dorsaltegmentum/lt-suite -a cursor
 
 Ask Cursor to set up lt-suite, then approve `setup.py lt-chrome install`.
 Merge `setup.py lt-chrome snippet --host cursor` output into Cursor MCP settings and restart.
-Use `examples/mcp/cursor-mcp.json` as a static fallback that ignores browser settings.
 
 The skill installer does not install MCP servers. Configure the browser connection separately.
 
@@ -20,7 +19,7 @@ The skill installer does not install MCP servers. Configure the browser connecti
 
 Use `lt-chrome` with your existing signed-in Chromium browser.
 
-Cursor's built-in browser uses a separate browser context. The reference Lt workflow uses `chrome-devtools-mcp@1.12.0` and rendered local page scripts.
+Cursor's built-in browser uses a separate browser context. The reference Lt workflow uses `lt-chrome` and rendered local page scripts.
 
 Enable Chrome remote debugging and approve the connection. Keep tool approval enabled.
 

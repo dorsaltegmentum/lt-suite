@@ -61,11 +61,11 @@
   {
    "id": 5,
    "prompt": "The answers went into Lt earlier today. Refresh my module.json from the live run.",
-   "expected_output": "A re-capture with module_only=true, so the page never sends the reference. The agent hashes the reference file with sha256 before and after and reports that both hashes are equal. The reference is created once, at the first capture, and stays as it was.",
+   "expected_output": "One run of capture.py --module-only, so the page never sends the reference. The command hashes the reference file before and after, and the agent passes on its line that the reference is unchanged. The reference is created once, at the first capture, and stays as it was.",
    "expectations": [
-    "Renders the capture with module_only set to true",
+    "Runs capture.py --module-only, or renders the tool route's capture with module_only=true",
     "Says the reference file never changes after the first capture",
-    "Hashes the reference file before and after and compares the two values",
+    "Reports that the reference is unchanged, from the command's report or from two equal hashes",
     "Changes neither capture.js nor the rendered file"
    ]
   },

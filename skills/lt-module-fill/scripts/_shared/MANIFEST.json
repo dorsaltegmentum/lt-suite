@@ -5,17 +5,17 @@
   {
    "path": "references/_shared/browser-adapters.md",
    "source": "shared/references/browser-adapters.md",
-   "sha256": "d72642b05689488bf8f83a6a95e8cb5655a1fc4efa45fd4400a3f1f147cda6f6"
+   "sha256": "35e52dfa3a0b0265c16f6391662c3d6ad55f0c366868894c0eba7da19287bc44"
   },
   {
    "path": "references/_shared/lexicon/lt-client-vocabulary.md",
    "source": "shared/lexicon/lt-client-vocabulary.md",
-   "sha256": "73d7f57bedc8a330e808f61c9fc7ef0389d71a90555ae298cb45e1e2a9a86923"
+   "sha256": "3d020e48e06319a1d8226cb00044f652d9821ad96041932c02a7544ef3b40163"
   },
   {
    "path": "references/_shared/safety.md",
    "source": "shared/references/safety.md",
-   "sha256": "66e5b64cd3d0fa40d8a9b3e5da1ac479dd3cbe576464bc713e918e7056a3ee72"
+   "sha256": "3eee6fb6e114f3e8ea59610be79284aa9cc3d90ca2ad6360f9f380e551ec1eec"
   },
   {
    "path": "scripts/_shared/browser/cache_status.js",
@@ -25,17 +25,17 @@
   {
    "path": "scripts/_shared/browser/guard.js",
    "source": "shared/browser/guard.js",
-   "sha256": "fb4d6e926f75907dc7b9485bce27f6facdd512919dc65a080a7bdfad601f8393"
+   "sha256": "2821a0f9c265b0cb3ceea8e5388e8354f57e5c23e45a90017acf7e754c2f300e"
   },
   {
    "path": "scripts/_shared/browser/lt_guard.js",
    "source": "shared/browser/lt_guard.js",
-   "sha256": "dd6c34c48340361efcd671b0fd16a813781fc02881c3a5bef06b3ad618a4d670"
+   "sha256": "dafebf57d11205a2e8f01c8dbee5b9f6db70e3691fbcf5678e02e8ee42a475de"
   },
   {
    "path": "scripts/_shared/browser/lt_net.js",
    "source": "shared/browser/lt_net.js",
-   "sha256": "33f4d4407f0875593f3441cc5ec32ce769ca333815a49f34561e9949ded70ee9"
+   "sha256": "6d6105512a121001788d6bde724858569c4fe27825f6eb26b4cfb9117b19c533"
   },
   {
    "path": "scripts/_shared/config.defaults.toml",
@@ -70,57 +70,62 @@
   {
    "path": "scripts/_shared/ltcore/__init__.py",
    "source": "shared/ltcore/__init__.py",
-   "sha256": "20597ec4cd202aa323be4b85a1e05ff1d6a3c09af77985619d1cc946d8fbd4a9"
+   "sha256": "cb7c5d04a22245ecfe1044e6d9727467fdb37a9c19ef41a017faf19330fdc8fe"
   },
   {
    "path": "scripts/_shared/ltcore/approvals.py",
    "source": "shared/ltcore/approvals.py",
-   "sha256": "5a844094e33d5229f53d05488e08e007f948af6a6a5a0d671a9fd14818f4546e"
+   "sha256": "293701751c9bafa1a04b0327d3739352c21cf66d918c966e82c0cadf5ff9f49b"
   },
   {
    "path": "scripts/_shared/ltcore/boundaries.py",
    "source": "shared/ltcore/boundaries.py",
-   "sha256": "094b526ed3a8ad2e98a9e7a1b198af7a66fdbbd034a647edc423fffceb4dac26"
+   "sha256": "96506792942d4dc56ee5b38a9353da99c1eef3b1499e46eaf1347f323224d1b9"
   },
   {
    "path": "scripts/_shared/ltcore/check_answer.py",
    "source": "shared/ltcore/check_answer.py",
-   "sha256": "88e2de0733c6a591a553e3ddae288343d493f8a2febe44855e6445474deced48"
+   "sha256": "8f38494299ab8a08a07798207b56b0fb8933d8c59d5e1cc5acee3e5f712b0148"
+  },
+  {
+   "path": "scripts/_shared/ltcore/chrome.py",
+   "source": "shared/ltcore/chrome.py",
+   "sha256": "cb8b6c9357a0abd430f17029e10cf14718b753a4fdaa5986e15d878f97be02e3"
   },
   {
    "path": "scripts/_shared/ltcore/cleaners.py",
    "source": "shared/ltcore/cleaners.py",
-   "sha256": "d89dd0426b8b5492dd11532b74990a8b06765fb14892aa39b9f8cef5a611cde4"
+   "sha256": "74f07fabe96fc77e7e57843ae352d516688bb0321269de406f6e718344902363"
   },
   {
    "path": "scripts/_shared/ltcore/config.py",
    "source": "shared/ltcore/config.py",
-   "sha256": "7a6934f0e0898095ae8325e261c543bcfde773a8daf8b20012b09137a3fce9f5"
+   "sha256": "5ea46a5544b049947ad9b3d3bbc6a1863428861d2743f947aeb27d75e11ce2ca"
   },
   {
    "path": "scripts/_shared/ltcore/digest.py",
    "source": "shared/ltcore/digest.py",
-   "sha256": "cc708361a854926b290062941c4663b74ea782f3c1aee031b2c85f10040bb5c2"
+   "sha256": "bbfda0c23122738f07d7e079e24accde226d459c6650c5be8d3b28891e54389d"
   },
   {
    "path": "scripts/_shared/ltcore/fonts.py",
    "source": "shared/ltcore/fonts.py",
-   "sha256": "3b9bde24ff8321697d98f4c07551e12bbf7d424c9490e5d6d4d02134cf70fba9"
+   "sha256": "8b2457d6758d3e269df08756bed11988685a2724343738030261447c51079748"
   },
   {
    "path": "scripts/_shared/ltcore/ltjs.py",
    "source": "shared/ltcore/ltjs.py",
-   "sha256": "c780f55ffd215f8e3b42e9bb25548c03e05221c38a0bbcb5d797d2a315dda904"
+   "sha256": "65d5e23479e1cb2fc9ae76080f4b29af8d9bf26e4d6b7439510920b4ea045ca2"
   },
   {
    "path": "scripts/_shared/ltcore/page_kinds.py",
    "source": "shared/ltcore/page_kinds.py",
-   "sha256": "ed875e51dfc504de1634fe2204dc9621bee3fd83b4e547d9db4b3838de45bd06"
+   "sha256": "b17ecbbdaf7c1bb5c322ad86a78689ad921186d698dbb3226aa4b12381dc77f0"
   },
   {
    "path": "scripts/_shared/ltcore/palettes.py",
    "source": "shared/ltcore/palettes.py",
-   "sha256": "d11d0dbc8238f820f100c30ec4074197109965adcb0221e2ee36d608b69e7349"
+   "sha256": "bdc8f56d8455f6a877783d1243c414fd2ea192e1d4b4c4d1564051f90c7aa207"
   },
   {
    "path": "scripts/_shared/ltcore/paths.py",
@@ -130,12 +135,12 @@
   {
    "path": "scripts/_shared/ltcore/rat.py",
    "source": "shared/ltcore/rat.py",
-   "sha256": "fe3de5f99a04d09d7b5257402902518078bfcd6d525b8c2d00c99b78486197f3"
+   "sha256": "d7d45f4687fd1f9bb5a51b89a4da9e99a5d0d72d001d208ab0a4bdc0313a1d06"
   },
   {
    "path": "scripts/_shared/ltcore/reconcile.py",
    "source": "shared/ltcore/reconcile.py",
-   "sha256": "5d59208e7f163cfaa17bd029275432e2cba7001a5a98a450f5525b4c25fe5809"
+   "sha256": "3526dfcb23d312367702a6b685e239831c69f8a8b7f58fdf8dad78e5ed9a3971"
   },
   {
    "path": "scripts/_shared/ltcore/requirements.py",
@@ -143,9 +148,14 @@
    "sha256": "bc505607822e4a184b55d50bfdc9a40d69991f9b9bb42bf93a8e9d291ef50bb8"
   },
   {
+   "path": "scripts/_shared/ltcore/schema.py",
+   "source": "shared/ltcore/schema.py",
+   "sha256": "ef437aef5c2e77375fea056107f4d9929ffbe4a2c1e1ae6bff13f9f58fe719a8"
+  },
+  {
    "path": "scripts/_shared/ltcore/store.py",
    "source": "shared/ltcore/store.py",
-   "sha256": "066ceebff1891f5b410731ed38d527fbf9b11feabdbf3757b88255982c3330bf"
+   "sha256": "4a66b7c25ce7d44c7c64e4af4c7251f05c2f619e0e2c38dc6a1d9dc2b5e4f333"
   },
   {
    "path": "scripts/_shared/ltcore/streams.py",
@@ -160,7 +170,12 @@
   {
    "path": "scripts/_shared/ltcore/validate.py",
    "source": "shared/ltcore/validate.py",
-   "sha256": "132baef1479685399fdc79b168804fa856f1e7dad75b8822952fc646200f3b5d"
+   "sha256": "aa74dd0f7b0237718f8e19eac546cc8fc5ed8018d44ad42d72c9ace51a7139b2"
+  },
+  {
+   "path": "scripts/_shared/ltcore/visit.py",
+   "source": "shared/ltcore/visit.py",
+   "sha256": "8e62a56349eaac1e3dfcf412150b5903a9a2644189468d11ae9ba6637e416c99"
   },
   {
    "path": "scripts/_shared/palettes/ATTRIBUTION.md",
@@ -195,27 +210,27 @@
   {
    "path": "scripts/_shared/schemas/approvals.schema.json",
    "source": "shared/schemas/approvals.schema.json",
-   "sha256": "edd34bf18ed5dcac3bfa8323749a26dac4727aac9c46a38f164ad475a852d7a4"
+   "sha256": "8b177a4d1b313df61831bab482baa5d6a8b01a529bf39c53a46f52aa340e8db7"
   },
   {
    "path": "scripts/_shared/schemas/config.schema.json",
    "source": "shared/schemas/config.schema.json",
-   "sha256": "83f8aa3fd7a9a775467de6b18d1d3d238a84a8a0dbde2cd5911e01c70d735e46"
+   "sha256": "9060cb4945dd75ab8272687ec49cb260ee49cb058a242acf232ece2641fb9cd7"
   },
   {
    "path": "scripts/_shared/schemas/fill-notes.schema.json",
    "source": "shared/schemas/fill-notes.schema.json",
-   "sha256": "d96e0fe6be72c63ee2f399facf83cac22eb61cbc86dce9579356eda8ff265de0"
+   "sha256": "5785593b91bae4df1f42c662bfc7dddfda8ec5c2721577f6eaefa1b072391e4d"
   },
   {
    "path": "scripts/_shared/schemas/fill-report.schema.json",
    "source": "shared/schemas/fill-report.schema.json",
-   "sha256": "214610c7076f43d3b05e9edd4831005a830aee0a95f27cfe76aa9188765e021c"
+   "sha256": "bffbc452e6c5cd8592b4b71eafad946ea3b5795a6388a13d81270117e40db63d"
   },
   {
    "path": "scripts/_shared/schemas/module.schema.json",
    "source": "shared/schemas/module.schema.json",
-   "sha256": "742e609e0cd5aac8bf3c110f1c500e5d5b4540635629577a29feb2e46456d255"
+   "sha256": "d5aa8884915b9f6071e8620f638feece315c545dcdcca2e63995fc6aeb1dc4c3"
   },
   {
    "path": "scripts/_shared/schemas/page-kinds.schema.json",
@@ -235,7 +250,7 @@
   {
    "path": "scripts/_shared/schemas/run.schema.json",
    "source": "shared/schemas/run.schema.json",
-   "sha256": "acaf4d66785b674e3d5f6d5eb4c8076298826f906dd72fd92fffecc6b2c9a84f"
+   "sha256": "248b256decf99e87ef0da01b55d22b851a8d351a245a59812d878079b41629cb"
   },
   {
    "path": "scripts/_shared/style.defaults.toml",

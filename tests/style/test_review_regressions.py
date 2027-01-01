@@ -8,6 +8,7 @@ import io
 import os
 from pathlib import Path
 import subprocess
+import tempfile
 
 import pytest
 
@@ -70,7 +71,7 @@ def test_qpdf_validation_sees_page_xmp_and_custom_info(tmp_path, monkeypatch, lo
 
 @pytest.mark.requires_bin('rsvg-convert')
 @pytest.mark.parametrize('href', ['href', 'xlink:href'])
-def test_prepared_svg_preserves_relative_linked_png(tmp_path, href):
+def test_prepared_svg_preserves_relative_linked_png(tmp_path, href, font_cache):
     Image = pytest.importorskip('PIL.Image')
     pytest.importorskip('fontTools')
     Image.new('RGB', (20, 20), 'red').save(tmp_path / 'tile.png')
@@ -79,7 +80,7 @@ def test_prepared_svg_preserves_relative_linked_png(tmp_path, href):
             f'width="20" height="20"><image {href}="tile.png" width="20" height="20"/>'
             '<text x="0" y="19" font-family="Noto Sans">.</text></svg>')
     src.write_text(text, encoding="utf-8", newline="\n")
-    out, _ = R.convert(src, tmp_path / 'out.png', cache_dir=tmp_path / 'cache')
+    out, _ = R.convert(src, tmp_path / 'out.png', cache_dir=font_cache)
     with Image.open(out) as im:
         assert im.convert('RGB').getpixel((5, 5)) == (255, 0, 0)
     assert src.read_text(encoding="utf-8") == text
@@ -160,7 +161,7 @@ def test_font_download_has_bounded_reads_and_private_staging(tmp_path, monkeypat
         {'url': 'https://example.org/font.ttf', 'sha256': hashlib.sha256(data).hexdigest(), 'file': 'font.ttf'}]}}
     monkeypatch.setattr(F, 'catalog', lambda: {'test-font': entry})
     sizes, staged = [], []
-    mkstemp = F.tempfile.mkstemp
+    mkstemp = tempfile.mkstemp
     def private_file(*args, **kwargs):
         fd, name = mkstemp(*args, **kwargs)
         path = Path(name)
@@ -168,7 +169,7 @@ def test_font_download_has_bounded_reads_and_private_staging(tmp_path, monkeypat
         assert path.parent.stat().st_mode & 0o777 == 0o700
         staged.append(path)
         return fd, name
-    monkeypatch.setattr(F.tempfile, 'mkstemp', private_file)
+    monkeypatch.setattr(tempfile, 'mkstemp', private_file)
     class Response(io.BytesIO):
         def read(self, size=-1):
             sizes.append(size)
@@ -412,7 +413,7 @@ def test_qpdf_without_json_v2_fails_closed(tmp_path, monkeypatch):
 
 
 @pytest.mark.requires_bin('rsvg-convert')
-def test_read_only_svg_folder_renders_with_a_warning(tmp_path):
+def test_read_only_svg_folder_renders_with_a_warning(tmp_path, font_cache):
     pytest.importorskip('fontTools')
     folder = tmp_path / 'ro'
     folder.mkdir()
@@ -423,7 +424,7 @@ def test_read_only_svg_folder_renders_with_a_warning(tmp_path):
     try:
         if os.access(folder, os.W_OK):
             pytest.skip('this user can write to a 0555 folder')
-        out, warnings = R.convert(src, tmp_path / 'out.png', cache_dir=tmp_path / 'cache')
+        out, warnings = R.convert(src, tmp_path / 'out.png', cache_dir=font_cache)
     finally:
         folder.chmod(0o755)
     assert out.read_bytes().startswith(b'\x89PNG')
@@ -437,17 +438,87 @@ def test_bundled_italic_request_names_the_missing_face():
     assert font.source.startswith('bundled') and 'italic face missing' in font.source
 
 
-def test_pdf_strip_fails_without_metadata_validation_tools(tmp_path, monkeypatch):
+@pytest.mark.parametrize('case', ['object-stream', 'two-revisions', 'encrypted', 'xmp', 'bad-length'])
+def test_pdf_strip_without_tools_refuses_what_it_cannot_read(tmp_path, monkeypatch, case):
     from tests.style.test_cleaners import _minimal_pdf
-    path = tmp_path / 'document.pdf'
     original = _minimal_pdf()
+    change = {'object-stream': (b'/Length 0', b'/Type /ObjStm /Length 0'),
+              'two-revisions': (b'%%EOF\n', b'%%EOF\n6 0 obj\n<< /Author (Old) >>\nendobj\n'),
+              'encrypted': (b'/Root 1 0 R', b'/Root 1 0 R /Encrypt 5 0 R'),
+              'xmp': (b'/Type /Page ', b'/Type /Page /Meta#64ata 4 0 R '),
+              'bad-length': (b'/Length 0', b'/Length 9')}[case]
+    original = original.replace(*change)
+    path = tmp_path / 'document.pdf'
     path.write_bytes(original)
     monkeypatch.setattr(C, '_optional', lambda name: None)
     monkeypatch.setattr(C.shutil, 'which', lambda name: None)
     result = C.strip_pdf_metadata(path)
     assert result.status == 'failed', result.detail
-    assert 'validation' in result.detail
+    assert ('XMP' if case == 'xmp' else 'validation') in result.detail
     assert path.read_bytes() == original
+
+
+def test_pdf_strip_without_tools_rewrites_a_plain_pdf(tmp_path, monkeypatch):
+    from tests.style.test_cleaners import _minimal_pdf
+    path = tmp_path / 'document.pdf'
+    # A string may hold PDF keywords, brackets and percent signs.
+    path.write_bytes(_minimal_pdf().replace(b'(Somebody)', b'(a \\) endobj % (stream\n) /Info)'))
+    monkeypatch.setattr(C, '_optional', lambda name: None)
+    monkeypatch.setattr(C.shutil, 'which', lambda name: None)
+    first = C.strip_pdf_metadata(path)
+    assert first.status == 'cleaned', first.detail
+    cleaned = path.read_bytes()
+    assert b'/Author' not in cleaned and b'/Info' not in cleaned
+    for number in range(1, 5):
+        offset = int(cleaned.split(b'xref\n')[1].splitlines()[number + 1][:10])
+        assert cleaned[offset:].startswith(b'%d 0 obj' % number)
+    assert C.strip_pdf_metadata(path).status == 'unchanged'
+    assert path.read_bytes() == cleaned
+
+
+@pytest.mark.parametrize('tool', [pytest.param('qpdf', marks=pytest.mark.requires_bin('qpdf')), 'none'])
+@pytest.mark.parametrize('ascii85', [False, True])
+def test_pdf_strip_fails_when_a_jpeg_keeps_metadata(tmp_path, monkeypatch, tool, ascii85):
+    import base64
+    image = pytest.importorskip('PIL.Image')
+    real_which, real_optional = C.shutil.which, C._optional
+    monkeypatch.setattr(C, '_optional', lambda name: None if name == 'pikepdf' else real_optional(name))
+    monkeypatch.setattr(C.shutil, 'which', lambda name: real_which(name) if tool == name else None)
+    exif = image.Exif()
+    exif[0x013B] = 'MARKER'
+    path = tmp_path / 'document.pdf'
+    for kwargs, status in (({'exif': exif}, 'failed'), ({}, 'cleaned')):
+        raw = io.BytesIO()
+        image.new('RGB', (8, 8), 'red').save(raw, 'JPEG', **kwargs)
+        data = base64.a85encode(raw.getvalue()) + b'~>' if ascii85 else raw.getvalue()
+        filters = b'[/ASCII85Decode /DCTDecode]' if ascii85 else b'/DCTDecode'
+        original = _hand_built_pdf(
+            [b'<< /Type /Catalog /Pages 2 0 R >>',
+             b'<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+             b'<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10]'
+             b' /Resources << /XObject << /I 4 0 R >> >> >>',
+             b'<< /Type /XObject /Subtype /Image /Width 8 /Height 8 /ColorSpace /DeviceRGB'
+             b' /BitsPerComponent 8 /Filter %s /Length %d >>\nstream\n%s\nendstream'
+             % (filters, len(data), data)], '/Root 1 0 R')
+        path.write_bytes(original)
+        result = C.strip_pdf_metadata(path)
+        assert result.status == status, result.detail
+        if status == 'failed':
+            assert 'JPEG metadata' in result.detail
+            assert path.read_bytes() == original
+
+
+def test_jpeg_strip_drops_segments_between_scans_and_after_the_end():
+    image = pytest.importorskip('PIL.Image')
+    raw = io.BytesIO()
+    image.effect_noise((64, 64), 60).save(raw, 'JPEG', progressive=True)
+    clean = raw.getvalue()
+    assert C.jpeg_without_metadata(clean) == clean
+    second_scan = clean.index(b'\xff\xda', clean.index(b'\xff\xda') + 2)
+    dirty = clean[:second_scan] + b'\xff\xfe\x00\x08MARKER' + clean[second_scan:] + b'MARKER'
+    assert C.jpeg_without_metadata(dirty) == clean
+    assert C.jpeg_without_metadata(clean[:-2]) == clean
+    assert C.jpeg_without_metadata(b'GIF89a') is None
 
 
 def test_fill_greyscale_gate_rejects_distinct_chromatic_fills():

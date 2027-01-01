@@ -19,7 +19,8 @@ validator also uses:
                                        run's approvals.json, never submitted; later pages
                                        are still planned, because moving between pages
                                        submits nothing. A draft with no
-                                       single_attempt_approval is held (skip class
+                                       single_attempt_approval, or any single on a page
+                                       filled from a RAT sheet, is held (skip class
                                        single-attempt-unapproved): the payload refuses it
                                        and the report lists it skipped, yours to submit
   per-item        unmapped             the item becomes a TODO and is never written to
@@ -116,6 +117,10 @@ def _first_stop(module: dict) -> dict | None:
             "detail": "first stop-severity door"}
 
 
+SHEET_SINGLE = ("single-attempt on a RAT page filled from the user's sheet; a sheet is no draft to "
+                "approve, so it is never written. The user enters it from the sheet and submits it")
+
+
 def rat_policy(cfg) -> dict:
     return rat_mod.policy_from_config(cfg)
 
@@ -195,8 +200,15 @@ def _skip_entries(it: dict, p: dict, idx: int, entry: dict, state: str, lock: di
         entry["occupancy"] = "not-applicable"
 
 
+class InventoryRefusal(ValueError):
+    """The capture did not measure the checkpoint list, so no write can be planned."""
+
+
 def plan(mod: dict, answers: dict | None, include_rat: bool, cfg=None, *, record=None, data_dir=None, page_kinds_path=None, answers_sha256=None) -> dict:
     bm = boundaries.boundary_map(mod)
+    if not bm["checkpoints_inventory_measured"]:
+        raise InventoryRefusal("the capture did not measure the checkpoint list "
+                               "(checkpoints_container_present is not true); capture the module again")
     refusal = ltjs.route_refusal(mod)
 
     def route(p: dict) -> dict:
@@ -328,14 +340,15 @@ def plan(mod: dict, answers: dict | None, include_rat: bool, cfg=None, *, record
             if from_sheet:
                 entry["answer_source"] = "rat-sheet"
             _skip_entries(it, p, idx, entry, state, lock)
-            if (it.get("attempts") == "single" and state in ("drafted", "rat-sheet")
-                    and entry["fillable"] and not approved):
+            if (it.get("attempts") != "multi" and state in ("drafted", "rat-sheet")
+                    and entry["fillable"] and (from_sheet or not approved)):
                 # emit_fill.py refuses this write, so the plan holds it too, and the report
                 # lists it skipped instead of asking for a note per item.
                 entry["fillable"] = False
                 entry["skip"] = {"class": "single-attempt-unapproved", "severity": "per-item",
-                                 "skip_reason": "needs-approval",
-                                 "detail": "single-attempt and answers.json carries no "
+                                 "skip_reason": "rat-sheet" if from_sheet else "needs-approval",
+                                 "detail": SHEET_SINGLE if from_sheet else
+                                           "single-attempt and answers.json carries no "
                                            "single_attempt_approval. Record the user's approval "
                                            "with emit_fill.py approve, or leave the item to the "
                                            "user to check and submit."}
@@ -435,7 +448,7 @@ def manual_mode_pages(mod: dict, pl: dict) -> list[dict]:
                              "detail": f"at or after page {idx}, which holds the submitted "
                                        f"single-attempt item {it['item_id']}"})
     singles = {p.get("page_index") for p in mod.get("pages", [])
-               if any(i.get("attempts") == "single" for i in p.get("items", []))}
+               if any(i.get("attempts") != "multi" for i in p.get("items", []))}
     for row in (pl.get("check_answer") or {}).get("items", []):
         if row["page"] in singles:
             out.append({"page_index": row["page"], "rule": "check-answer-single", "item_id": None,
@@ -503,9 +516,6 @@ def render(pl: dict) -> None:
             print(f"  {'':<20} For page {s['page_index']} and subsequent pages, require manual "
                   f"approval, fresh read_only evidence, and a not-attempted entry. "
                   f"Keep the submitted panel untouched.")
-    if not passed and not pl["boundary_map"].get("checkpoints_inventory_measured"):
-        print("\ncheckpoint inventory NOT measured in this capture: an empty door list is not")
-        print("  evidence of absence here; capture again with the current capture skill")
 
     manual = pl.get("manual_mode_pages") or []
     if not manual:
@@ -546,7 +556,7 @@ def render(pl: dict) -> None:
             mark = "  " if it["fillable"] else "! "
             print(f"  {mark}{it['item_id']:<12} {it['type']:<22} {it['method']:<12} "
                   f"{it['occupancy']:<18} {it['draft_state']}")
-            if it.get("attempts") == "single":
+            if it.get("attempts") != "multi":
                 print(f"      single-attempt: {single_state(it)}")
             src = it.get("placements_source")
             if src == "label_placements":
@@ -583,7 +593,7 @@ def render(pl: dict) -> None:
 
 
 def load_json(path: str) -> dict:
-    return json.loads(Path(path).read_text(encoding="utf-8"))
+    return json.loads(Path(path).read_text(encoding="utf-8-sig"))
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -624,7 +634,10 @@ def main(argv: list[str] | None = None) -> int:
             return fatal(f"answers.json is for module {answers.get('module_id')!r}, "
                          f"module.json is {mod.get('module_id')!r}")
 
-    pl = plan(mod, answers, args.include_rat, cfg, data_dir=args.data_dir, page_kinds_path=args.page_kinds, answers_sha256=hashlib.sha256(Path(args.answers).read_bytes()).hexdigest() if args.answers else None)
+    try:
+        pl = plan(mod, answers, args.include_rat, cfg, data_dir=args.data_dir, page_kinds_path=args.page_kinds, answers_sha256=hashlib.sha256(Path(args.answers).read_bytes()).hexdigest() if args.answers else None)
+    except InventoryRefusal as e:
+        return fatal(str(e))
     if args.out:
         out = Path(args.out)
         out.parent.mkdir(parents=True, exist_ok=True)

@@ -102,15 +102,6 @@ def variants(folder: Path, pattern: re.Pattern) -> dict[str, list[Path]]:
     return out
 
 
-def numbered_free(folder: Path, stem: str, ext: str) -> Path:
-    p = folder / f"{stem}{ext}"
-    n = 0
-    while p.exists():
-        n += 1
-        p = folder / f"{stem}.{n}{ext}"
-    return p
-
-
 def private_dir(path: Path, follow_link: bool = False) -> None:
     """Make ``path`` a folder with mode 0700, whatever the umask.
 
@@ -147,7 +138,6 @@ def transfer(src: Path, dst: Path, mode: str, dry: bool) -> None:
     private_dir(dst.parent)
     fd, tmp = tempfile.mkstemp(prefix=".collect-", dir=dst.parent)
     try:
-        os.fchmod(fd, 0o600)
         with os.fdopen(fd, "wb") as fout, open(src, "rb") as fin:
             shutil.copyfileobj(fin, fout)
         try:
@@ -157,9 +147,13 @@ def transfer(src: Path, dst: Path, mode: str, dry: bool) -> None:
         except OSError:
             flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
             out = os.open(dst, flags, 0o600)
-            with os.fdopen(out, "wb") as fout, open(tmp, "rb") as fin:
-                os.fchmod(fout.fileno(), 0o600)
-                shutil.copyfileobj(fin, fout)
+            try:
+                with os.fdopen(out, "wb") as fout, open(tmp, "rb") as fin:
+                    shutil.copyfileobj(fin, fout)
+                os.chmod(dst, 0o600)
+            except BaseException:
+                dst.unlink()             # a partial reference would block the real one
+                raise
     finally:
         os.unlink(tmp)
     if mode == "move":
@@ -169,7 +163,7 @@ def transfer(src: Path, dst: Path, mode: str, dry: bool) -> None:
 def doc_ok(path: Path, module_id: str) -> str | None:
     """None when the file is a JSON object naming ``module_id``, else the reason."""
     try:
-        doc = json.loads(path.read_text(encoding="utf-8"))
+        doc = json.loads(path.read_text(encoding="utf-8-sig"))
     except (OSError, UnicodeDecodeError, json.JSONDecodeError, RecursionError) as e:
         return f"not JSON ({e.__class__.__name__})"
     if not isinstance(doc, dict) or doc.get("module_id") != module_id:
@@ -199,6 +193,7 @@ def collect(module_id: str, downloads: Path, st: "store.Store", mode: str, since
         if why:
             log.append(f"REFUSED {src.name}: {why}")
         else:
+            from sink import numbered_free
             dst = numbered_free(st.incoming_dir, f"module-{module_id}", ".json")
             transfer(src, dst, mode, dry)
             log.append(f"{'would ' if dry else ''}{mode} {src} -> {dst}")
@@ -251,7 +246,7 @@ def collect(module_id: str, downloads: Path, st: "store.Store", mode: str, since
     captures = incoming_copies(st.incoming_dir, module_id)
     capture = cands[0] if dry and cands and got_module else captures[-1] if captures else st.capture_path(module_id)
     if capture.is_file() and doc_ok(capture, module_id) is None:
-        doc = json.loads(capture.read_text(encoding="utf-8"))
+        doc = json.loads(capture.read_text(encoding="utf-8-sig"))
         missing = []
         def exists(path):
             return path.is_file() or (st.incoming_dir / "media" / path.name).is_file() or (

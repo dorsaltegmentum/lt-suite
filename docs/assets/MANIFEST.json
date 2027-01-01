@@ -29,18 +29,18 @@
   }
  },
  "tool_versions": {
-  "pdftoppm": "pdftoppm version 26.10.0",
-  "rsvg-convert": "rsvg-convert version 2.63.3",
-  "python": "3.14.8",
+  "pdftoppm": "pdftoppm version 24.02.0",
+  "rsvg-convert": "rsvg-convert version 2.58.0",
+  "python": "3.11.18",
   "pillow": "13.0.0",
-  "reportlab": "5.0.1"
+  "reportlab": "5.1.0"
  },
  "assets": [
   {
    "file": "toy-diagram-light.png",
    "kind": "png",
-   "bytes": 184830,
-   "sha256": "8203a1f9e288ef4cea2b41ba4ffd407af118d3189a827bd55f866da43128b99c",
+   "bytes": 186393,
+   "sha256": "5e130436bdb59c3252a4fc972b7244ec597df4c2c03208da9ceff0d24a9be37d",
    "alt": "Mechanism diagram of an invented enzyme deficiency: 11 boxes in 4 stages, joined by 4 arrow styles. Light palette.",
    "caption": "Synthetic example. A mechanism diagram built from the toy case in `skills/mechanistic-diagram/examples/toy-case`, an invented enzyme deficiency. Palette: Paul Tol Bright (dark mode shows Petroff 2021 10-colour cycle on GitHub Primer Dark High Contrast). [One-page PDF](docs/assets/toy-diagram-print.pdf), [build checks](docs/assets/diagram-build.txt).",
    "width": 1600,
@@ -56,8 +56,8 @@
   {
    "file": "toy-diagram-dark.png",
    "kind": "png",
-   "bytes": 188834,
-   "sha256": "5ec0361667c30a3f34fad2fc72e1b02d032334e415a732dcd8b481ff8c464246",
+   "bytes": 190291,
+   "sha256": "bfc7a50078541c86dea04463a38c12586d64cb1390e0230ceb044e910fed20c6",
    "alt": "Mechanism diagram of an invented enzyme deficiency: 11 boxes in 4 stages, joined by 4 arrow styles. Dark palette.",
    "caption": "",
    "width": 1600,
@@ -73,8 +73,8 @@
   {
    "file": "toy-diagram-print.pdf",
    "kind": "pdf",
-   "bytes": 44696,
-   "sha256": "f1a515801a85c1318877203e6dff18c57e1986b1670cff159dd232e3b09cdaeb",
+   "bytes": 44273,
+   "sha256": "860f5a99c8da9eff368e38c534210fa5e96d562c850bc2d1b1ee885cf2b2cad8",
    "alt": "One-page PDF of the synthetic mechanism diagram, light palette.",
    "caption": "",
    "pages": 1,
@@ -89,8 +89,8 @@
   {
    "file": "diagram-build.txt",
    "kind": "txt",
-   "bytes": 6938,
-   "sha256": "b36a56fd12eb7b45e3f4f8782e642e9f0d86432c89513105fac1b6f37e4b13e5",
+   "bytes": 3476,
+   "sha256": "270ff1036efb9cf4b3fcb20ab132651bdf8cc2944ba32a161bae94eb2a1f4878",
    "alt": "Text log of the diagram build checks on the synthetic toy case.",
    "caption": "",
    "command": [
@@ -103,8 +103,8 @@
   {
    "file": "toy-diagram-cvd.png",
    "kind": "png",
-   "bytes": 375949,
-   "sha256": "12cf1cb972be9fba197abd772cf6573466e96c15044955f43980afa1de388727",
+   "bytes": 377629,
+   "sha256": "abedd764f415dd52240426cac1ed44ad1caa3cf6c612c6b45cf2ee65377ca5b7",
    "alt": "The toy diagram under protanopia, deuteranopia, tritanopia and greyscale. Boxes keep their labels, arrows their styles.",
    "caption": "Synthetic example. The toy diagram as seen with three kinds of colour-vision deficiency and in greyscale. Every box keeps its text label and every arrow keeps its dash or head.",
    "width": 1672,

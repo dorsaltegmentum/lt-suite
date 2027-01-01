@@ -5,6 +5,7 @@
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import stat
@@ -487,3 +488,15 @@ def include_runtime_font_pins(source):
     runtime = json.loads((REPO/'shared/fonts/catalog.json').read_text(encoding='utf-8'))
     catalog['fonts'].extend(entry for entry in runtime['fonts'] if entry.get('bundled'))
     path.write_text(json.dumps(catalog), encoding='utf-8', newline="\n")
+
+
+def test_shipped_skill_text_says_where_an_unshipped_tool_comes_from():
+    # The archive holds no tools/ folder, so a bare command there cannot run.
+    names = set(json.loads((REPO / 'packaging/runtime-files.json').read_text(encoding='utf-8')))
+    found = []
+    for name in sorted(n for n in names if n.startswith('skills/') and n.endswith('.md')):
+        for line in (REPO / name).read_text(encoding='utf-8').splitlines():
+            if any(tool not in names for tool in re.findall(r'python3 (tools/[\w/]+\.py)', line)):
+                found.append(name)
+                assert 'repository clone' in line, (name, line)
+    assert found

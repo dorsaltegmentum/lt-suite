@@ -1448,11 +1448,9 @@ class Real:
         si, sj = E.segs(list(pi)), E.segs(list(pj))
         for s in si:
             for t in sj:
-                if not related and E._overlap(s, t):
-                    c += 10
-                elif related and E._overlap(s, t):
-                    # arrows into one box share their last stretch: the heads merge (a tee and an arrow worst)
-                    c += (10 if A["kind"] != B["kind"] else 4) if fan_in else 0.3
+                if E._overlap(s, t):
+                    # arrows into one box share their last stretch: the heads merge
+                    c += 10 if not related or A["kind"] != B["kind"] else 4 if fan_in else 0.3
                 if E._inter(s, t):
                     c += 10
         if not related:
@@ -1710,6 +1708,27 @@ def score(v):
 def page_size(R):
     xs = [r[0] for r in R.allrects.values()] + [r[2] for r in R.allrects.values()]
     return max(xs) + min(xs), max(r[3] for r in R.allrects.values()) + 40
+
+
+def fit_key(base, data):
+    """Open the column gaps, then the row gaps, until the measured key fits its panel: in a small case the
+    panel spans rows and columns with few or no boxes, which are smaller than Metrics' estimate. The data comes
+    back unchanged when no gap makes the key fit on a page within PAGE_W_MAX."""
+    opened, (c0, c1, _, _) = data, data["KEY_SPAN"]
+    # a column gap widens only a panel that spans it
+    for name, top in (("GAP_X", 120 if c1 > c0 else D["GAP_X"]), ("ROW_GAP", 90)):
+        for gap in range(D[name], top + 1, 4):
+            trial = dict(opened, **{name: gap}) if gap > D[name] else opened
+            R = Real(base, trial)
+            x0, y0, x1, y1 = R.allrects["key"]
+            if "GAP_X" in trial and page_size(R)[0] > PAGE_W_MAX:
+                return data
+            if key_fits(base, x1 - x0, 2000 if name == "GAP_X" else y1 - y0):
+                break
+        else:
+            return data
+        opened = trial
+    return opened
 
 
 def fit_width(base, data, quiet=True, min_aspect=2.0):
@@ -2011,6 +2030,7 @@ def write_draft(path, case_dir, A, data, verdict, plan, variant, seed, effort, e
     lines.append(f"KEY_SPAN = {tuple(data['KEY_SPAN'])!r}")
     if data.get("INSET_SPAN"):
         lines.append(f"INSET_SPAN = {tuple(data['INSET_SPAN'])!r}   # the illustration panel (case.json \"inset\")")
+    lines += [f"{k} = {data[k]!r}   # opened so that the key fits its panel" for k in ("ROW_GAP", "GAP_X") if k in data]
     lines.append(f"GROUPS = {data['GROUPS']!r}")
     lines.append(f"GROUPS_ABOVE_ROW = {data['GROUPS_ABOVE_ROW']!r}")
     lines.append("")
@@ -2147,6 +2167,7 @@ def _autoplace(case, base, case_dir, variant, out, seed, effort, workers, quiet,
                 data = fit_width(base, data)
                 if page_size(Real(base, data))[0] > PAGE_W_MAX:
                     data = fit_width(base, data, min_aspect=1.9)
+                data = fit_key(base, data)
                 R = Real(base, data)
             except (LE.LayoutError, IndexError, KeyError) as ex:
                 log(f"candidate {rank + 1}: grid error {ex!r}", quiet=quiet)

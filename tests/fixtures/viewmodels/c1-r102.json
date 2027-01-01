@@ -306,7 +306,9 @@
      "panelKey": "23",
      "panelState": {
       "content": {
-       "question": "Rate your confidence from 1 to 5."
+       "question": "Rate your confidence from 1 to 5.",
+       "singleAttempt": false,
+       "assessmentType": "noAssessment"
       },
       "input": {
        "value": null

@@ -3,8 +3,8 @@
 """Toy case "Fictional enzyme X deficiency": where every box and stage sits. Data only; the engine does the work.
 
 Drafted by autoplace.py (seed 2), then set by hand: the two cause boxes moved to columns 2 and 3 so the
-inset panel below them is wide enough for its labels, and the two routes into m_low run down the gutter
-between the cause and treatment stages. layout_engine.py reports 0 problems, 0 crossings, 0 unrouted.
+inset panel below them is wide enough for its labels, the two routes into m_low run down the gutter
+between the cause and treatment stages 12 px apart, and so do the two channels above the findings. layout_engine.py reports 0 problems, 0 crossings, 0 unrouted.
 """
 
 # Stage containers on one grid: (first column, last column, first row, last row).
@@ -33,9 +33,10 @@ POS = {
 W_MAX = {}
 
 HINT = {
-    ('rf_gene', 'm_low'): dict(shape='ZH', sx=0.5, tx=0.3, ch=('gutter', 'cause', 'care')),
-    ('an_clear', 'm_low'): dict(shape='ZH', sx=0.5, tx=0.7, ch=('mid', 'an_clear', 'tx_diet')),
-    ('m_build', 's_tired'): dict(shape='ZV', sx=0.85, tx=0.3, ch='trunk'),
-    ('m_build', 'i_level'): dict(shape='ZV', sx=0.7, tx=0.3),
+    ('rf_gene', 'm_low'): dict(shape='ZH', sx=0.5, tx=0.3, ch=512),
+    ('an_clear', 'm_low'): dict(shape='ZH', sx=0.5, tx=0.7, ch=500),
+    ('m_build', 's_tired'): dict(shape='ZV', sx=0.7, tx=0.3, ch=598),
+    ('m_build', 'i_level'): dict(shape='ZV', sx=0.7, tx=0.3, ch=598),
+    ('m_low', 'i_assay'): dict(shape='ZV', sx=0.5, tx=0.5, ch=610),
     ('tx_enz', 'm_build'): dict(shape='V', x='sx0.7'),
 }

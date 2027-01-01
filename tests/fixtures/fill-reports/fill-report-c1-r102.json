@@ -7,7 +7,7 @@
  "approval_mode": "manual",
  "source_answers": {
   "path": "../answers/answers-c1-r102.json",
-  "sha256": "cb0cd19da7b1b2eb2eb4d9b5bac94080f7231abde71fdcd4a416da7bd130ffb1"
+  "sha256": "bde2be2601cc7b8ec423e0bc589b0bf9b4d1134c32146314f2f138f2a14a2392"
  },
  "source_receipts": {
   "path": "../runs/c1-r102/receipts.json",

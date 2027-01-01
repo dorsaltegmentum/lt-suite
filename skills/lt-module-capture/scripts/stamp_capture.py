@@ -15,7 +15,8 @@ Steps, in order; nothing moves unless the module validates:
      incoming/ and the validator's exit code is returned.
   4. Fill `media[].local_path` from captures/media/lt-<id>-<key>.<ext> (student uploads:
      lt-<id>-u<key>.<ext>), counting the images waiting in incoming/media/ as present, and
-     validate again. Paths are relative to the capture file. `--media-dir DIR` resolves the
+     validate again. Before that, a capture without an item id or a page address that
+     captures/module-<id>.json has is refused (exit 1); both files stay. Paths are relative to the capture file. `--media-dir DIR` resolves the
      paths against DIR instead and leaves incoming/media alone; the module is still stamped.
   5. Validate any incoming reference (JSON object, same module_id, reference schema) before
      any file moves; on failure every incoming file stays. Then move
@@ -30,7 +31,8 @@ Steps, in order; nothing moves unless the module validates:
      file holds what Lt returned, and a hash saved next to that data would go stale after
      any edit.
 
-Exit codes: 0 when the capture is stamped and valid; 1 when a rail fails; 2 when the schema
+Exit codes: 0 when the capture is stamped and valid; 1 when a rail fails or the saved module
+holds questions or page addresses that the new one lacks; 2 when the schema
 fails; 3 for a usage, file or config error, or a missing Python package.
 """
 import sys
@@ -196,8 +198,13 @@ def publish(src: Path, dst: Path, move: bool) -> None:
     except FileExistsError:
         raise
     except OSError:                      # another file system, or no hard links
-        with open(src, "rb") as fin, open(dst, "xb") as fout:
-            shutil.copyfileobj(fin, fout)
+        fout = open(dst, "xb")
+        try:
+            with fout, open(src, "rb") as fin:
+                shutil.copyfileobj(fin, fout)
+        except BaseException:
+            dst.unlink()                 # a partial file would block every later stamp
+            raise
         shutil.copystat(src, dst)
     os.chmod(dst, 0o600)
     if move:
@@ -216,8 +223,13 @@ def publish_bytes(data: bytes, dst: Path) -> None:
         except FileExistsError:
             raise
         except OSError:
-            with open(dst, "xb") as fh:
-                fh.write(data)
+            fh = open(dst, "xb", opener=lambda p, flags: os.open(p, flags, 0o600))
+            try:
+                with fh:
+                    fh.write(data)
+            except BaseException:
+                dst.unlink()
+                raise
     finally:
         try:
             os.unlink(tmp)
@@ -243,12 +255,47 @@ def copy_index(p: Path) -> int:
 
 def same_json(a: Path, b: Path) -> bool:
     try:
-        return json.loads(a.read_text(encoding="utf-8")) == json.loads(b.read_text(encoding="utf-8"))
+        return json.loads(a.read_text(encoding="utf-8-sig")) == json.loads(b.read_text(encoding="utf-8-sig"))
     except (OSError, ValueError):
         return False
 
 
-def print_result(res, name: str) -> None:
+def lost_refusal(new: dict, src: Path, dest: Path) -> str | None:
+    """Why ``new``, read from ``src``, may not replace the saved module ``dest``: it lacks item
+    ids or page addresses, as a capture does when Lt has not loaded every page. None when it may.
+    Item ids count without their page number: Lt drops a committed Checkpoint, and later numbers move."""
+    if src.resolve() == dest.resolve():
+        return None
+    def held(doc: dict) -> tuple[list[str], list[str]]:
+        return ([i["item_id"] for p in doc["pages"] for i in p["items"]],
+                [p["url"] for p in doc["pages"] if p.get("url")])
+    def lacking(had: list[str], has: list[str]) -> list[str]:
+        left, lost = [re.sub(r"^p\d+-", "", v) for v in has], []
+        for v in had:
+            key = re.sub(r"^p\d+-", "", v)
+            left.remove(key) if key in left else lost.append(v)
+        return lost
+    try:
+        old = json.loads(dest.read_text(encoding="utf-8-sig"))
+        missing = [lacking(had, has) for had, has in zip(held(old), held(new))]
+        if not old.get("route_source"):
+            missing[1] = []  # an early capture numbered its addresses itself, and a recapture corrects them
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return None  # no saved module to lose, or a file the schema check refuses
+    lost = [f"{len(v)} {what} {json.dumps(v[:10])}{' and more' if len(v) > 10 else ''}"
+            for what, v in zip(("item(s)", "page address(es)"), missing) if v]
+    if not lost:
+        return None
+    return (f"REFUSED: the new capture lacks {' and '.join(lost)}, so the saved file stays.\n"
+            f"saved: {dest}\nnew: {src}\n"
+            "next: ask the user to open the run's pages in the Lt tab, let them load and stay on a content page (a "
+            "Checkpoint page shows no page address), then capture again. If the user "
+            "wants the smaller capture, move the saved file to another folder first.")
+
+
+def print_result(res, name: str, quarantined: bool = False) -> None:
+    """Print a failed validation. Schema messages quote the offending value, so for a
+    quarantined document only their locations are printed."""
     if res.exit_code == 3:
         print(f"FATAL: {res.fatal}", file=sys.stderr)
         return
@@ -257,11 +304,11 @@ def print_result(res, name: str) -> None:
     if res.schema_errors:
         print(f"SCHEMA FAIL: {name} against {res.schema_name}: {len(res.schema_errors)} error(s)")
         for e in res.schema_errors:
-            print(f"  {e}")
+            print(f"  {e.split('] ', 1)[0]}] value withheld (quarantined)" if quarantined else f"  {e}")
     if res.rail_errors:
         print(f"RAIL FAIL: {name}: {len(res.rail_errors)} violation(s)")
         for e in res.rail_errors:
-            print(f"  - {e}")
+            print("  - " + " ".join(e.split()))  # an item id may hold a line break
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -282,7 +329,7 @@ def main(argv: list[str] | None = None) -> int:
     if _MISSING:
         print(ltcore.missing_hint(_MISSING), file=sys.stderr)
         return 3
-    from ltcore import digest, validate  # needs jsonschema, checked above
+    from ltcore import digest, validate  # loaded on use
 
     try:
         cfg = config.load(a.config)
@@ -319,7 +366,9 @@ def main(argv: list[str] | None = None) -> int:
                   file=sys.stderr)
             return 3
     try:
-        doc = json.loads(src.read_text(encoding="utf-8"))
+        doc = json.loads(src.read_text(encoding="utf-8-sig"))
+        # A lone surrogate is legal in a JSON escape but cannot be written as UTF-8.
+        doc = json.loads(json.dumps(doc, ensure_ascii=False).encode("utf-8", "replace"))
     except (OSError, UnicodeDecodeError, json.JSONDecodeError) as e:
         print(f"error: {src}: {e}", file=sys.stderr)
         return 3
@@ -327,7 +376,6 @@ def main(argv: list[str] | None = None) -> int:
         print(f"error: {src.name} holds module_id {doc.get('module_id') if isinstance(doc, dict) else None!r}, "
               f"not {module_id!r}", file=sys.stderr)
         return 3
-    print(f"capture: {src}")
 
     # 2. legacy fields
     dropped = validate.drop_legacy_fields(doc)
@@ -342,6 +390,15 @@ def main(argv: list[str] | None = None) -> int:
         print(f"REFUSED: {src.name} failed validation and stays where it is.", file=sys.stderr)
         return res.exit_code
 
+    refusal = lost_refusal(doc, src, dest)
+    if refusal:
+        print(refusal, file=sys.stderr)
+        ref_in = st.incoming_dir / f"reference-{module_id}.json"
+        if ref_in.is_file():
+            print(f"{ref_in} came with the smaller capture: ask the user to move it away too, or the next stamp "
+                  "saves it.", file=sys.stderr)
+        return 1
+
     # 4. media paths, then validate again with them filled in
     incoming_media = st.incoming_dir / "media"
     pending: dict[str, Path] = {}
@@ -353,16 +410,9 @@ def main(argv: list[str] | None = None) -> int:
         return p.is_file() or (p.parent == media_dir and p.name in pending)
 
     missing = []
-    found, keyed, no_key = backfill_local_paths(doc, dest, media_dir, exists, missing)
-    for message in [*dict.fromkeys(missing), *pending_media_keys(missing)]:
+    found, keyed, _ = backfill_local_paths(doc, dest, media_dir, exists, missing)
+    for message in pending_media_keys(missing):
         print(message)
-    if keyed or no_key:
-        print(f"local_path: {found} of {keyed} keyed media entries resolved against {media_dir}")
-        if found < keyed:
-            print(f"  {keyed - found} keyed entries have no file: fetch_media.js has not run on "
-                  f"their page, or the image was blocked cross-origin. Name them in the run report.")
-        if no_key:
-            print(f"  {no_key} entries carry key null: empty student-upload slots, nothing to fetch.")
 
     res = validate.validate_doc(doc, "module", base_dir=st.captures_dir)
     print_result(res, dest.name)
@@ -377,7 +427,7 @@ def main(argv: list[str] | None = None) -> int:
     if ref_in.is_file():
         try:
             reference_raw = ref_in.read_bytes()
-            ref_doc = json.loads(reference_raw.decode("utf-8"))
+            ref_doc = json.loads(reference_raw.decode("utf-8-sig"))
         except (OSError, UnicodeDecodeError, json.JSONDecodeError, RecursionError) as e:
             print(f"REFUSED reference: {ref_in.name} is not JSON ({e.__class__.__name__}); "
                   "incoming files stay untouched.", file=sys.stderr)
@@ -388,7 +438,7 @@ def main(argv: list[str] | None = None) -> int:
             return 2
         rres = validate.validate_doc(ref_doc, "reference", base_dir=st.captures_dir,
                                      config_path=a.config)
-        print_result(rres, ref_in.name)
+        print_result(rres, ref_in.name, quarantined=True)
         if rres.exit_code != 0:
             print("REFUSED reference: validation failed; incoming files stay untouched.", file=sys.stderr)
             return rres.exit_code
@@ -402,7 +452,6 @@ def main(argv: list[str] | None = None) -> int:
     except OSError as e:
         print(f"error: {e}; incoming files stay untouched.", file=sys.stderr)
         return 3
-    moved = kept = 0
     if pending:
         for name, p in sorted(pending.items()):
             target_media = st.media_dir / name
@@ -411,18 +460,13 @@ def main(argv: list[str] | None = None) -> int:
                     if not a.keep_incoming:
                         p.unlink()
                     continue
-                kept += 1
                 print(f"KEPT in incoming: {name} differs from captures/media/{name}; "
                       f"compare the two and replace by hand if the new image is wanted")
                 continue
             try:
                 publish(p, target_media, move=not a.keep_incoming)
             except FileExistsError:
-                kept += 1
                 print(f"KEPT in incoming: {name} appeared in captures/media while stamping")
-                continue
-            moved += 1
-        print(f"media: {moved} image(s) moved to {st.media_dir}" + (f", {kept} kept in incoming" if kept else ""))
 
     write_json_atomic(dest, doc)
     in_incoming = src.resolve().parent == st.incoming_dir.resolve()
@@ -437,19 +481,15 @@ def main(argv: list[str] | None = None) -> int:
         private_dir(sup)
         for p in older:
             shutil.move(str(p), str(free_name(sup, p.name)))
-        print(f"moved {len(older)} older incoming cop{'y' if len(older) == 1 else 'ies'} to {sup}")
-    print(f"stamped {dest}")
 
     # 6. reference, written once
-    status = 0
-    ref_in = st.incoming_dir / f"reference-{module_id}.json"
-    ref_out = st.reference_path(module_id)
-    if ref_in.is_file():
+    reference = "in captures" if ref_out.is_file() else "none"
+    if reference_raw is not None:
         if ref_out.exists():
             if same_json(ref_in, ref_out):
                 if not a.keep_incoming:
                     ref_in.unlink()
-                print(f"reference: {ref_out.name} already in captures, identical")
+                reference = "in captures, identical"
             else:
                 print(f"REFUSED reference: {ref_out} exists and a reference is written once. "
                       f"The new one stays at {ref_in}; delete it, or move the old one aside by hand "
@@ -463,15 +503,12 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 if not a.keep_incoming:
                     ref_in.unlink()
-                print(f"reference: moved to {ref_out}")
+                reference = "moved"
 
     # 7. digest for the run report
-    print(f"question digest: {digest.question_digest(doc)}\n"
-          f"  -> store it in answers.json as source_module.question_digest. Prompts, types, "
-          f"options and authored constraints feed it; answers do not, so a draft stays valid "
-          f"across a re-capture after a fill.")
-    print(f"OK: {dest.name} passed the module schema and every rail")
-    return status
+    media = f"; {found} of {keyed} keyed media entries resolved" if keyed else ""
+    print(f"OK: {dest}{media}; reference: {reference}; question digest: {digest.question_digest(doc)}")
+    return 0
 
 
 if __name__ == "__main__":

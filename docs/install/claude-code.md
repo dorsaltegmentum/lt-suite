@@ -25,7 +25,7 @@ Claude in Chrome requires its browser extension, a direct supported Claude plan 
 
 Claude in Chrome is unavailable in WSL and under API-key authentication. Use the generated `lt-chrome` MCP connection where the host can attach to your signed-in Chromium browser.
 
-The reference MCP backend is `chrome-devtools-mcp@1.12.0`. Enable remote debugging through `chrome://inspect/#remote-debugging` and approve the browser's connection request.
+Enable remote debugging through `chrome://inspect/#remote-debugging` and approve the browser's connection request.
 
 Use the suite's rendered page scripts. Keep browser action approval enabled.
 
@@ -47,5 +47,5 @@ Sources: [plugin installation](https://code.claude.com/docs/en/plugins/install.m
 
 The plugin's Node launcher reads `browser.adapter` at startup when the host expands its plugin folder.
 Choose Claude in Chrome for zero lt-chrome tools, or configure any Chromium browser through setup.
-If doctor reports the 0.1.0 fallback, install the stable launcher and merge its host snippet.
+If lt-chrome reports that it got no plugin folder, reinstall the plugin.
 Restart after changes; see [browser adapters](../browser-adapters.md) for folders and loopback limits.

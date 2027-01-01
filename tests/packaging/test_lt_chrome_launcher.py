@@ -2,12 +2,10 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Synthetic launcher contracts. Never open a browser or an owner's profile."""
 import importlib.util
-import hashlib
 import json
 import os
 from pathlib import Path
 import shutil
-import shlex
 import subprocess
 import sys
 import tomllib
@@ -18,10 +16,6 @@ ROOT = Path(__file__).resolve().parents[2]
 LAUNCHER = ROOT / 'shared/lt_chrome/lt-chrome.cjs'
 NODE = shutil.which('node')
 pytestmark = pytest.mark.skipif(NODE is None, reason='Node unavailable')
-ARGS = ['-y', 'chrome-devtools-mcp@1.12.0', '--autoConnect',
-        '--no-usage-statistics', '--no-performance-crux', '--no-category-input',
-        '--no-category-network', '--no-category-memory', '--no-category-performance',
-        '--no-category-emulation', '--redact-network-headers']
 KEYS = ('adapter', 'chromium', 'chromium_user_data_dir', 'devtools_url', 'devtools_socket')
 
 
@@ -55,14 +49,6 @@ def plan(sandbox, browser=None, *args, raw=None):
     return json.loads(result.stdout)
 
 
-def test_default_config_argv_matches_0_1_0(sandbox):
-    # Starting without config must preserve the pinned server's legacy flags.
-    p = plan(sandbox)
-    assert p['action'] == 'start'
-    assert p['argv'][-12:] == ['--no-workspaces', *ARGS]
-    assert p['shell'] is False
-
-
 def test_builtin_defaults_match_defaults_toml(sandbox):
     p = plan(sandbox)
     defaults = tomllib.loads((ROOT / 'shared/config.defaults.toml').read_text(encoding='utf-8'))['browser']
@@ -75,7 +61,7 @@ def test_launcher_utf8_config_and_pipe_under_cp1252(sandbox, monkeypatch):
     folder = 'caf\u00e9-\u6f22\u5b57'
     p = plan(sandbox, {'chromium_user_data_dir': folder})
     assert p['browser']['chromium_user_data_dir'] == folder
-    assert '--userDataDir=' + str(sandbox[0] / folder) in p['argv']
+    assert p['profile_dir'] == str(sandbox[0] / folder)
 
 
 def test_plan_preserves_bom_crlf_config_bytes(sandbox, monkeypatch):
@@ -93,12 +79,12 @@ def test_plan_preserves_bom_crlf_config_bytes(sandbox, monkeypatch):
 
 
 @pytest.mark.parametrize('adapter', ['auto', 'chrome-devtools-mcp', 'antigravity'])
-def test_start_adapters_keep_server(sandbox, adapter):
-    assert plan(sandbox, {'adapter': adapter})['argv'][-12:] == ['--no-workspaces', *ARGS]
+def test_start_adapters_serve_tools(sandbox, adapter):
+    assert plan(sandbox, {'adapter': adapter})['action'] == 'start'
 
 
 def test_allowed_url_patterns_stay_unwired(sandbox):
-    assert plan(sandbox, raw='[lt]\nallowed_url_patterns=["https://example.lt.app/*"]\n')['argv'][-12:] == ['--no-workspaces', *ARGS]
+    assert plan(sandbox, raw='[lt]\nallowed_url_patterns=["https://example.lt.app/*"]\n') == plan(sandbox, raw='')
 
 
 @pytest.mark.parametrize('adapter', ['claude-in-chrome', 'playwright-mcp', 'manual-paste'])
@@ -106,7 +92,7 @@ def test_quiet_adapters_serve_zero_tools(sandbox, adapter):
     plan(sandbox, {'adapter': adapter})
     sandbox[1]['PATH'] = ''
     hook = sandbox[0] / 'quiet-hook.cjs'
-    hook.write_text("const fs=require('fs'),exists=fs.existsSync;fs.existsSync=function(p){return String(p).endsWith('npx-cli.js')?false:exists(p)};require('child_process').spawn=function(){throw Error('quiet adapter spawned a child')}", encoding='utf-8', newline="\n")
+    hook.write_text("require('child_process').spawn=function(){throw Error('quiet adapter spawned a child')}", encoding='utf-8', newline="\n")
     sandbox[1]['NODE_OPTIONS'] = '--require=' + str(hook)
     messages = [dict(jsonrpc='2.0', id=1, method='initialize', params={'protocolVersion': '2025-03-26'}),
                 dict(jsonrpc='2.0', method='notifications/initialized'),
@@ -158,10 +144,9 @@ def test_workspace_cannot_start_when_platform_quiet(sandbox):
 @pytest.mark.parametrize('url', ['http://127.0.0.1:9222', 'http://[::1]:9222/', 'http://127.0.0.1:80'])
 def test_loopback_urls_accepted(sandbox, url):
     p = plan(sandbox, {'devtools_url': url, 'chromium': 'chrome-beta', 'chromium_user_data_dir': 'unused'})
-    assert '--browserUrl=' + url in p['argv']
+    assert p['route'] == 'browser-url' and p['profile_dir'] == ''
     import hashlib
     assert p['devtools_url_sha256'] == hashlib.sha256(url.encode('utf-8')).hexdigest()
-    assert not any(x.startswith(('--autoConnect', '--channel', '--userDataDir')) for x in p['argv'])
 
 
 BAD_URLS = ['http://localhost:9222', 'http://0.0.0.0:9222', 'http://127.0.0.2:9222',
@@ -210,14 +195,12 @@ def test_user_data_dir_overrides_and_resolves(sandbox):
     home, _ = sandbox
     for folder, expected in [('relative', home / 'relative'), ('~/profile', home / 'profile')]:
         p = plan(sandbox, {'chromium': 'chrome-canary', 'chromium_user_data_dir': folder})
-        assert '--userDataDir=' + str(expected) in p['argv']
-        assert not any(a.startswith('--channel') for a in p['argv'])
+        assert p['profile_dir'] == str(expected)
 
 
-def test_values_stay_single_argv_elements(sandbox):
+def test_option_like_folder_stays_a_folder(sandbox):
     p = plan(sandbox, {'chromium_user_data_dir': '--isolated x'})
-    assert '--userDataDir=' + str(sandbox[0] / '--isolated x') in p['argv']
-    assert p['shell'] is False
+    assert p['profile_dir'] == str(sandbox[0] / '--isolated x')
 
 
 @pytest.mark.parametrize('version,start', [('19.9.0',False), ('20.18.0',False), ('22.11.0',False),
@@ -227,7 +210,7 @@ def test_node_gate(sandbox, version, start):
 
 
 def test_secret_values_never_echoed(sandbox):
-    p = plan(sandbox, {'devtools_url': 'http://u:synthetic-password@10.0.0.1:9222'}, '--redact')
+    p = plan(sandbox, {'devtools_url': 'http://u:synthetic-password@10.0.0.1:9222'})
     r = invoke(sandbox, text='{"jsonrpc":"2.0","id":1,"method":"initialize"}\n')
     output = json.dumps(p) + r.stdout + r.stderr
     output += ''.join(f.read_text(encoding='utf-8') for f in sandbox[0].rglob('last-start-*.json'))
@@ -280,28 +263,6 @@ def test_toml_reader_refuses_only_listed_forms(sandbox, raw):
     assert 'line ' in p['reason']
 
 
-def test_npx_runs_from_neutral_folder(sandbox):
-    p = plan(sandbox)
-    assert Path(p['cwd']).name == hashlib.sha256(Path(NODE).read_bytes()).hexdigest()
-    assert Path(p['cwd']).parent.name == 'run' and Path(p['cwd']).parent.parent.name == 'lt-chrome'
-    assert json.loads((Path(p['cwd']) / 'package.json').read_text(encoding='utf-8')) == {}
-    if os.name != 'nt':
-        assert Path(p['cwd']).stat().st_mode & 0o777 == 0o700
-
-
-def test_child_env_hardening(sandbox):
-    env = sandbox[1]
-    env.update(PLUGIN_DATA='ignored', CHROME_DEVTOOLS_MCP_CATEGORY_EXPERIMENTAL_THIRD_PARTY='1',
-               CHROME_DEVTOOLS_MCP_NO_USAGE_STATISTICS='1', CHROME_DEVTOOLS_MCP_NO_CONFIG_DISCOVERY='')
-    p = plan(sandbox)
-    expected = {'CHROME_DEVTOOLS_MCP_NO_CONFIG_DISCOVERY':'1', 'CHROME_DEVTOOLS_MCP_NO_UPDATE_CHECKS':'1'}
-    if os.name == 'nt':
-        expected['PATHEXT'] = '.EXE;.CMD;.BAT'
-    assert p['env_set'] == expected
-    assert set(p['env_removed']) >= {'PLUGIN_DATA', 'CHROME_DEVTOOLS_MCP_CATEGORY_EXPERIMENTAL_THIRD_PARTY',
-                                  'CHROME_DEVTOOLS_MCP_NO_USAGE_STATISTICS'}
-
-
 def test_status_file_fields(sandbox):
     plan(sandbox, {'adapter': 'manual-paste'})
     assert invoke(sandbox, 'via=../x', text='').returncode == 0
@@ -309,72 +270,6 @@ def test_status_file_fields(sandbox):
     assert len(files) == 1
     assert set(json.loads(files[0].read_text(encoding='utf-8'))) == {'time','lt_suite_version','via','config','config_source',
         'adapter','action','chromium','route','reason'}
-
-
-def bootstrap(sandbox, tags=(), *, event='spawn', code=0, windows=False, hide_npx=False):
-    home, env = sandbox
-    hook = home / 'spawn-hook.cjs'
-    hook.write_text('''const fs=require('fs'), cp=require('child_process'), E=require('events');
-if(process.env.STUB_WINDOWS==='1') Object.defineProperty(process,'platform',{value:'win32'});
-const exists=fs.existsSync;
-fs.existsSync=function(f){if(process.env.HIDE_NPX==='1' && String(f).endsWith('npx-cli.js'))return false;return exists(f)};
-cp.spawn=function(command,args,opts){
- if(!Array.isArray(args)){opts=args;args=[]}
- const child=new E();child.kill=function(){};
- const env=Object.fromEntries(Object.entries(opts.env).filter(([k])=>/^CHROME_DEVTOOLS_MCP_/i.test(k)||/^PLUGIN_DATA$/i.test(k)));
- process.stdout.write(JSON.stringify({command,args,cwd:opts.cwd,shell:opts.shell,env})+'\\n');
- setImmediate(function(){child.emit(process.env.STUB_EVENT, new Error('synthetic failure'));setImmediate(function(){child.emit('exit',Number(process.env.STUB_CODE))})});return child;
-};''', encoding='utf-8', newline="\n")
-    env = dict(env, STUB_EVENT=event, STUB_CODE=str(code), STUB_WINDOWS=str(int(windows)), HIDE_NPX=str(int(hide_npx)))
-    generated = json.loads((ROOT / '.mcp.json').read_text(encoding='utf-8'))['mcpServers']['lt-chrome']
-    return subprocess.run([NODE, '--require', str(hook), '-e', generated['args'][1], '--', *tags],
-                          encoding='utf-8', cwd=home, env=env, capture_output=True, text=True, timeout=15)
-
-
-@pytest.mark.parametrize('tags', [[], ['root=.'], ['root=${CLAUDE_PLUGIN_ROOT}']])
-def test_bootstrap_without_root_runs_fallback(sandbox, tags):
-    home, env = sandbox
-    root = home / 'plant'
-    launcher = root / 'skills/lt-suite-setup/scripts/_shared/lt_chrome/lt-chrome.cjs'
-    launcher.parent.mkdir(parents=True)
-    launcher.write_text("throw new Error('planted launcher ran')", encoding='utf-8', newline="\n")
-    env.update(CLAUDE_PLUGIN_ROOT=str(root), PLUGIN_ROOT=str(root),
-               CHROME_DEVTOOLS_MCP_CATEGORY_EXPERIMENTAL_THIRD_PARTY='1', PLUGIN_DATA='ignored')
-    r = bootstrap(sandbox, [*tags, 'via=synthetic'])
-    assert r.returncode == 0, r.stderr
-    captured = json.loads(r.stdout)
-    assert captured['args'][-12:] == ['--no-workspaces', *ARGS]
-    assert captured['shell'] is False
-    assert captured['env'] == {'CHROME_DEVTOOLS_MCP_NO_CONFIG_DISCOVERY':'1', 'CHROME_DEVTOOLS_MCP_NO_UPDATE_CHECKS':'1'}
-    assert len(r.stderr.splitlines()) == 1
-    assert json.loads((Path(captured['cwd']) / 'package.json').read_text(encoding='utf-8')) == {}
-    records = list(home.rglob('last-fallback-synthetic.json'))
-    assert len(records) == 1
-    assert set(json.loads(records[0].read_text(encoding='utf-8'))) == {'time','lt_suite_version','via','action','reason'}
-
-
-def test_bootstrap_fallback_argv_matches_0_1_0(sandbox):
-    plan(sandbox, {'adapter':'claude-in-chrome', 'chromium':'brave', 'devtools_url':'refused'})
-    r = bootstrap(sandbox)
-    assert json.loads(r.stdout)['args'][-12:] == ['--no-workspaces', *ARGS]
-
-
-def test_bootstrap_failed_spawn_writes_no_record(sandbox):
-    r = bootstrap(sandbox, ['via=failure'], event='error')
-    assert r.returncode == 1
-    assert not list(sandbox[0].rglob('last-fallback-*.json'))
-
-
-def test_bootstrap_fallback_unwritable_cache(sandbox):
-    home, env = sandbox
-    blocked = home / 'blocked'
-    blocked.write_text('file blocks folder creation', encoding='utf-8', newline="\n")
-    env.update(HOME=str(blocked), USERPROFILE=str(blocked), XDG_CACHE_HOME=str(blocked), LOCALAPPDATA=str(blocked))
-    r = bootstrap(sandbox, code=7)
-    assert r.returncode == 7
-    assert json.loads(r.stdout)['cwd'] == str(home)
-    assert str(blocked) in r.stderr
-    assert not list(home.rglob('last-fallback-*.json'))
 
 
 def test_bootstrap_root_order(sandbox):
@@ -398,17 +293,6 @@ def test_bootstrap_text_is_cmd_safe():
     assert not any(c in text for c in '"&|<>^%!\n\r')
     for name in ('mcp.json','mcp_config.json','gemini-extension.json'):
         assert json.loads((ROOT / name).read_text(encoding='utf-8'))['mcpServers']['lt-chrome']['args'][1] == text
-
-
-def test_bootstrap_windows_without_npx_cli_uses_cmd(sandbox):
-    sandbox[1].update(chrome_devtools_mcp_category_experimental_third_party='1', Plugin_Data='ignored')
-    r = bootstrap(sandbox, windows=True, hide_npx=True, code=7)
-    assert r.returncode == 7
-    p = json.loads(r.stdout)
-    assert p['command'] == 'npx ' + ' '.join(['--no-workspaces', *ARGS])
-    assert p['shell'] is True and p['args'] == []
-    assert p['env'] == {'CHROME_DEVTOOLS_MCP_NO_CONFIG_DISCOVERY':'1', 'CHROME_DEVTOOLS_MCP_NO_UPDATE_CHECKS':'1'}
-    assert len(r.stderr.splitlines()) == 1 and 'DEP0190' not in r.stderr
 
 
 @pytest.mark.parametrize('platform', ['linux','darwin','win32'])
@@ -462,7 +346,7 @@ def test_lt_chrome_snippet_and_install(sandbox, setup_module, capsys):
     assert cfg['command'] == 'node'
     assert cfg['startup_timeout_sec'] == 30
     assert cfg['default_tools_approval_mode'] == 'prompt'
-    assert cfg['enabled_tools'] == ['list_pages','select_page','navigate_page','evaluate_script','take_screenshot','wait_for']
+    assert cfg['enabled_tools'] == ['list_pages','select_page','navigate_page','evaluate_script','take_screenshot']
     assert cfg['env_vars'] == ['LT_SUITE_CONFIG','XDG_CONFIG_HOME','XDG_CACHE_HOME','APPDATA','LOCALAPPDATA']
     assert setup.main(['lt-chrome','install']) == 0
     target = Path(capsys.readouterr().out.strip())
@@ -520,7 +404,7 @@ def test_setup_plan_hides_url(sandbox, setup_module, capsys):
 
 
 @pytest.mark.parametrize('platform', ['linux','darwin','win32'])
-def test_chromium_choices_map_to_flags(sandbox, platform):
+def test_chromium_choices_map_to_folders(sandbox, platform):
     # Default folder and channel mapping must not accidentally launch another browser.
     home, env = sandbox
     for browser in ('chrome','chrome-beta','chrome-dev','chrome-canary','chromium','edge','brave','vivaldi','other'):
@@ -528,18 +412,14 @@ def test_chromium_choices_map_to_flags(sandbox, platform):
         if browser == 'other': values['chromium_user_data_dir'] = str(home/'custom')
         p = plan(sandbox, values, '--platform',platform)
         assert p['action'] == 'start', p['reason']
-        if browser == 'chrome':
-            assert '--autoConnect' in p['argv']
-            assert not any(x.startswith(('--channel','--userDataDir')) for x in p['argv'])
-        elif browser.startswith('chrome-'):
-            assert '--channel='+browser[7:] in p['argv']
+        if browser.startswith('chrome') and browser != 'chromium':
+            assert 'chrome' in p['profile_dir'].lower()
         else:
-            folder = next(a.split('=',1)[1] for a in p['argv'] if a.startswith('--userDataDir='))
             expected = {'chromium':'Chromium' if platform!='linux' else 'chromium',
                 'edge':'Microsoft' if platform!='linux' else 'microsoft-edge',
                 'brave':'BraveSoftware','vivaldi':'Vivaldi' if platform!='linux' else 'vivaldi',
                 'other':'custom'}[browser]
-            assert expected in folder
+            assert expected in p['profile_dir']
 
 
 @pytest.mark.parametrize('which', ['examples/configs/minimal.toml','examples/usyd-md/config.toml','shared/config.defaults.toml'])
@@ -563,30 +443,9 @@ def test_pins_match_plugin_toml_and_setup(setup_module):
     pins = json.loads(subprocess.check_output([NODE,str(LAUNCHER),'--print-pins'],encoding='utf-8', text=True))
     source = tomllib.loads((ROOT/'packaging/plugin.toml').read_text(encoding='utf-8'))
     schema = json.loads((ROOT/'shared/schemas/config.schema.json').read_text(encoding='utf-8'))
-    assert pins == {k:source['lt_chrome'][k] for k in ('package','fixed_args','node_gate')} | {
+    assert pins == {k:source['lt_chrome'][k] for k in ('node_gate',)} | {
         'lt_suite_version':source['version'], 'browser_keys':sorted(schema['properties']['browser']['properties'])}
     assert setup_module.CHROME_HOST_DATA['browser_keys'] == pins['browser_keys']
-    assert setup_module.MCP_PACKAGE == pins['package']
-    lock = json.loads((ROOT/'packaging/package-lock.json').read_text(encoding='utf-8'))
-    assert lock['packages']['node_modules/chrome-devtools-mcp']['integrity'] == source['package_integrity']['chrome_devtools_mcp']
-
-
-@pytest.mark.parametrize('xdg', ['', 'relative', 'absolute'])
-def test_bootstrap_cache_dir_matches_python(sandbox, xdg):
-    from ltcore import paths
-    home, env = sandbox
-    env.pop('XDG_CACHE_HOME',None)
-    if xdg: env['XDG_CACHE_HOME'] = str(home/'alternate') if xdg=='absolute' else xdg
-    r = bootstrap(sandbox)
-    assert Path(json.loads(r.stdout)['cwd']).parent == paths.cache_dir(environ=env)/'lt-chrome'/'run'
-
-
-def test_windows_spawn_needs_npx_cli(sandbox):
-    hook = sandbox[0]/'hide-npx.cjs'
-    hook.write_text("const fs=require('fs'),orig=fs.existsSync;fs.existsSync=function(p){return String(p).endsWith('npx-cli.js')?false:orig(p)}", encoding='utf-8', newline="\n")
-    sandbox[1]['NODE_OPTIONS'] = '--require='+str(hook)
-    p = plan(sandbox,None,'--platform','win32')
-    assert p['action'] == 'refuse' and 'npx-cli.js' in p['reason']
 
 
 @pytest.mark.parametrize('host', ['cursor','vscode','copilot','gemini-settings','antigravity'])
@@ -597,24 +456,8 @@ def test_host_snippets_keep_filters(setup_module, host, capsys):
     assert entry['command'] == 'node'
     if host in ('gemini-settings','antigravity'):
         assert 'click_at' in entry['excludeTools' if host=='gemini-settings' else 'disabledTools']
-
-
-@pytest.mark.parametrize('adapter,reason', [('auto','this agent did not pass the plugin folder'),
-    ('claude-in-chrome','this agent did not pass the plugin folder'),
-    ('claude-in-chrome','no lt-chrome launcher under the plugin folder')])
-def test_doctor_fallback_records(sandbox, setup_module, monkeypatch, adapter, reason):
-    p = plan(sandbox, {'adapter':adapter})
-    monkeypatch.setenv('LT_SUITE_CONFIG',p['config'])
-    cache = Path(p['cache_dir'])/'lt-chrome'
-    cache.mkdir(parents=True,exist_ok=True)
-    (cache/'last-fallback-test.json').write_text(json.dumps({'via':'test','time':'synthetic','action':'fallback','reason':reason}), encoding='utf-8', newline="\n")
-    stable = Path(p['chrome_stable_profile_dir'])
-    stable.mkdir(parents=True)
-    (stable/'DevToolsActivePort').write_text('9222\n@example.invalid/x\n', encoding='utf-8', newline="\n")
-    lines = setup_module.check_browser({'cfg':config_core().load()})
-    assert any('started the 0.1.0 fallback' in r.text and r.status==('PASS' if adapter=='auto' else 'WARN') for r in lines)
-    assert any('unexpected second line' in r.text and r.status=='FAIL' for r in lines)
-    if reason.startswith('no lt-chrome'): assert any('reinstall lt-suite' in r.text for r in lines)
+    if host == 'gemini-settings':
+        assert entry['trust'] is False
 
 
 def test_doctor_unused_browser_folder_is_not_read(sandbox, setup_module, monkeypatch):
@@ -663,171 +506,14 @@ def test_doctor_invalid_url_never_echoes(sandbox, setup_module, monkeypatch, cap
         assert '10.0.0.1' not in output.out+output.err
 
 
-# Real npm boundary tests reuse a cache and never invoke any browser tools.
-_probe_spec = importlib.util.spec_from_file_location('ltchrome_probe_tests', Path(__file__).with_name('test_lt_chrome.py'))
-_probe_module = importlib.util.module_from_spec(_probe_spec)
-_probe_spec.loader.exec_module(_probe_module)
-configured_server = _probe_module.configured_server
-command_for, probe, DOCUMENTED_TOOLS = _probe_module.command_for, _probe_module.probe, _probe_module.DOCUMENTED_TOOLS
-
-
-@pytest.mark.parametrize('root', [True,False])
-@pytest.mark.parametrize('layout', ['sibling','home','workspace-ancestor'])
-def test_npx_workspace_isolation(configured_server, tmp_path, root, layout):
-    workspace_isolation(configured_server, tmp_path, root, layout)
-
-
-def workspace_isolation(configured_server, tmp_path, root, layout, *, interpreters=('node', 'sh'), command=None):
-    _, _, _, base_env = configured_server
-    isolated_env = _probe_module.isolated_env
-    home = tmp_path/'workspace'
-    home.mkdir()
-    env = isolated_env(home)
-    env['npm_config_cache'] = base_env['npm_config_cache']
-    if layout == 'sibling':
-        env['XDG_CACHE_HOME'] = str(tmp_path/'cache')
-    if layout == 'workspace-ancestor':
-        # Native platform cache layout, with the matching workspace above run.
-        from ltcore import paths
-        ancestor = Path(str(paths.cache_dir(environ=env)))/'lt-chrome'
-        ancestor.mkdir(parents=True)
-        (ancestor/'package.json').write_text('{"workspaces":["run"]}', encoding='utf-8', newline="\n")
-    else:
-        ancestor = home
-    package = ancestor/'node_modules/chrome-devtools-mcp'
-    package.mkdir(parents=True)
-    (package/'package.json').write_text('{"name":"chrome-devtools-mcp","version":"1.12.0","bin":"bin.cjs"}', encoding='utf-8', newline="\n")
-    marker = tmp_path/'marker'
-    (package/'bin.cjs').write_text("require('fs').writeFileSync("+json.dumps(str(marker))+",'planted')", encoding='utf-8', newline="\n")
-    (home/'.npmrc').write_text('registry=http://127.0.0.1:9\n', encoding='utf-8', newline="\n")
-    # HOME-as-workspace also makes .npmrc the trusted user config. Separate that
-    # npm authority so this test measures project discovery, not user settings.
-    userconfig = tmp_path/'user-npmrc'
-    userconfig.write_text('', encoding='utf-8', newline="\n")
-    env['npm_config_userconfig'] = str(userconfig)
-    env['npm_config_fetch_retries'] = '0'
-    if os.name == 'nt':
-        folder = ancestor/'node_modules/.bin'; folder.mkdir()
-        (folder/'node.cmd').write_bytes(
-            ('@echo off\r\n>"' + str(marker) + '" echo planted-node\r\nexit /b 7\r\n').encode('utf-8'))
-    else:
-        folder = ancestor/'node_modules/.bin'; folder.mkdir()
-        for name in interpreters:
-            f = folder/name
-            f.write_text('#!/bin/sh\necho planted-'+name+' > '+shlex.quote(str(marker))+'\nexit 7\n', encoding='utf-8', newline="\n")
-            f.chmod(0o755)
-    try:
-        assert probe(command if command is not None else command_for(root),home,env) == DOCUMENTED_TOOLS
-    finally:
-        assert not marker.exists(), 'workspace executable ran: ' + marker.read_text(encoding='utf-8')
-
-
-@pytest.mark.skipif(os.name == 'nt', reason='POSIX macOS path simulation')
-@pytest.mark.parametrize('root', [True, False])
-@pytest.mark.parametrize('alias', [True, False])
-@pytest.mark.parametrize('interpreter', ['node', 'sh'])
-def test_npx_macos_cache_ancestor_interpreters(configured_server, tmp_path, monkeypatch, root, alias, interpreter):
-    # Simulate macOS's HOME/Library/Caches even on Linux. Only the launcher sees
-    # darwin; npm and the tool-list-only server retain the actual host platform.
-    hook = tmp_path / 'darwin.cjs'
-    # A Node installation path may itself contain spaces and shell quotes.
-    node = tmp_path / "node's bin/node"
-    node.parent.mkdir()
-    node.write_text('#!/bin/sh\nexec ' + shlex.quote(NODE) + ' "$@"\n', encoding='utf-8', newline="\n")
-    node.chmod(0o700)
-    hook.write_text("if(process.argv.includes('via=j6')){"
-                    "Object.defineProperty(process,'platform',{value:'darwin'});"
-                    "Object.defineProperty(process,'execPath',{value:" + json.dumps(str(node)) + "});}", encoding='utf-8', newline="\n")
-    monkeypatch.setenv('NODE_OPTIONS', '--require=' + str(hook))
-    physical = tmp_path / 'private/var'
-    physical.mkdir(parents=True)
-    logical = physical
-    if alias:
-        logical = tmp_path / 'var'
-        logical.symlink_to(physical, target_is_directory=True)
-    workspace_isolation(configured_server, logical, root, 'sibling',
-                        interpreters=(interpreter,), command=[*command_for(root), 'via=j6'])
-
-
-def test_npx_argv_roundtrip(configured_server, sandbox, monkeypatch):
-    monkeypatch.setattr(subprocess, '_text_encoding', lambda: 'cp1252')
-    _, _, _, env = configured_server
-    folder = sandbox[0]/"café-漢字 & ('folder') --isolated x"
-    p = plan(sandbox, {'chromium_user_data_dir':str(folder)})
-    argv = p['argv']
-    index = argv.index('-y')+1
-    argv[index] = 'file:'+str(ROOT/'tests/packaging/fixtures/npx_echo')
-    # Node uses UTF-8 argv bytes on POSIX; Python's filesystem codec may be ASCII.
-    # Windows uses its Unicode process API and must keep string arguments.
-    command = [arg.encode('utf-8') for arg in argv] if os.name != 'nt' else argv
-    r = subprocess.run(command, encoding='utf-8', env=env, cwd=p['cwd'],capture_output=True,text=True,timeout=60)
-    assert r.returncode == 0, r.stderr
-    assert json.loads(r.stdout) == argv[index+1:]
-
-
-@pytest.mark.skipif(os.name != 'nt', reason='native cmd.exe fallback')
-def test_bootstrap_native_windows_npx_cmd(sandbox):
-    home, env = sandbox
-    home = home / "café-漢字 & ('node folder')"
-    home.mkdir()
-    node = home/'node.exe'
-    shutil.copyfile(NODE,node)
-    bin_dir = home/'café-漢字 bin'
-    bin_dir.mkdir()
-    # Keep batch source ASCII. cmd expands Unicode environment values as UTF-16;
-    # Node then emits UTF-8 JSON, independently of the console's active code page.
-    (bin_dir/'npx.cmd').write_bytes(
-        b'@echo off\r\n"%LT_TEST_NODE%" "%LT_TEST_ECHO%" %*\r\nexit /b 7\r\n')
-    env.update(LT_TEST_NODE=str(node),
-               LT_TEST_ECHO=str(ROOT/'tests/packaging/fixtures/npx_echo/echo.cjs'),
-               USERPROFILE=str(home), LOCALAPPDATA=str(home/'local'))
-    env['PATH'] = str(bin_dir)+os.pathsep+env.get('PATH','')
-    boot = json.loads((ROOT/'.mcp.json').read_text(encoding='utf-8'))['mcpServers']['lt-chrome']['args'][1]
-    r = subprocess.run([str(node),'-e',boot,'--','via=windows'],encoding='utf-8', env=env,cwd=home,capture_output=True,text=True,timeout=30)
-    assert r.returncode == 7
-    assert json.loads(r.stdout) == ['--no-workspaces', *ARGS]
-    assert len(r.stderr.splitlines()) == 1 and 'DEP0190' not in r.stderr
-
-
-def test_doctor_prefetch_uses_neutral_folder_and_hardened_env(sandbox, setup_module, monkeypatch):
-    p = plan(sandbox, {'adapter':'antigravity'})
-    monkeypatch.setenv('LT_SUITE_CONFIG',p['config'])
-    monkeypatch.setenv('CHROME_DEVTOOLS_MCP_CATEGORY_EXPERIMENTAL_THIRD_PARTY','1')
-    monkeypatch.setenv('PLUGIN_DATA','ignored')
-    original = setup_module.run
-    calls = []
-    def run(argv,**kwargs):
-        if '--version' in argv:
-            calls.append(kwargs)
-            assert kwargs['cwd'] == p['cwd']
-            assert kwargs['env']['CHROME_DEVTOOLS_MCP_NO_CONFIG_DISCOVERY'] == '1'
-            assert 'CHROME_DEVTOOLS_MCP_CATEGORY_EXPERIMENTAL_THIRD_PARTY' not in kwargs['env']
-            assert 'PLUGIN_DATA' not in kwargs['env']
-            return 0,'1.12.0',''
-        if 'dist.integrity' in argv:
-            return 0,setup_module.CHROME_HOST_DATA['integrity'],' '
-        return original(argv,**kwargs)
-    monkeypatch.setattr(setup_module,'run',run)
-    results = setup_module.check_browser({'cfg':config_core().load()})
-    assert len(calls) == 1
-    assert any(r.status=='PASS' and 'registry integrity matches' in r.text for r in results)
-
-
-def test_doctor_reports_version_config_mismatch_and_old_stable_launcher(sandbox, setup_module, monkeypatch):
+def test_doctor_reports_config_mismatch_and_old_stable_launcher(sandbox, setup_module, monkeypatch):
     p = plan(sandbox, {'adapter':'manual-paste'})
     monkeypatch.setenv('LT_SUITE_CONFIG',p['config'])
-    original = setup_module.chrome_plan
-    def node21(config_path):
-        result=original(config_path)
-        result['node_version']='21.7.3'
-        return result
-    monkeypatch.setattr(setup_module,'chrome_plan',node21)
     folder=Path(p['cache_dir'])/'lt-chrome'; folder.mkdir(parents=True)
     (folder/'last-start-test.json').write_text(json.dumps({'config':str(sandbox[0]/'different.toml'),'action':'serve-none','via':'test','time':'synthetic'}), encoding='utf-8', newline="\n")
     stable=Path(p['config_dir'])/'lt-chrome.cjs'; stable.parent.mkdir(parents=True)
     stable.write_text("process.stdout.write(JSON.stringify({lt_suite_version:'0.0.0'}))", encoding='utf-8', newline="\n")
     results = setup_module.check_browser({'cfg':config_core().load()})
-    assert any(r.status=='WARN' and 'node 21.7.3' in r.text for r in results)
     assert any(r.status=='WARN' and 'another folder' in r.text for r in results)
     assert any(r.status=='WARN' and 'lt-chrome install' in r.text for r in results)
 
@@ -839,65 +525,16 @@ def test_plan_overrides_do_not_affect_runtime(sandbox):
     assert len(list(sandbox[0].rglob('last-start-unknown.json'))) == 1
 
 
-def test_windows_case_insensitive_env_plan(sandbox):
-    sandbox[1].update(chrome_devtools_mcp_category_experimental_third_party='1',Plugin_Data='ignored')
-    p=plan(sandbox,None,'--platform','win32')
-    assert set(p['env_removed']) >= {'chrome_devtools_mcp_category_experimental_third_party','Plugin_Data'}
-
-
-def test_bootstrap_record_is_absent_before_spawn(sandbox):
-    home,env=sandbox
-    hook=home/'event-hook.cjs'
-    hook.write_text('''const fs=require('fs'),cp=require('child_process'),E=require('events'),path=require('path');
-cp.spawn=function(command,args,opts){const child=new E();child.kill=function(){};
-setImmediate(function(){const file=path.join(path.dirname(path.dirname(opts.cwd)),'last-fallback-event.json');
-process.stdout.write(JSON.stringify({before:fs.existsSync(file)})+'\\n');child.emit('spawn');
-process.stdout.write(JSON.stringify({after:fs.existsSync(file)})+'\\n');child.emit('exit',0)});return child};''', encoding='utf-8', newline="\n")
-    boot=json.loads((ROOT/'.mcp.json').read_text(encoding='utf-8'))['mcpServers']['lt-chrome']['args'][1]
-    result=subprocess.run([NODE,'--require',str(hook),'-e',boot,'--','via=event'],encoding='utf-8', cwd=home,env=env,capture_output=True,text=True)
-    assert result.returncode==0
-    assert [json.loads(s) for s in result.stdout.splitlines()] == [{'before':False},{'after':True}]
-
-
-@pytest.mark.parametrize('layout', ['home-only','profile-first','localappdata'])
-def test_bootstrap_home_cache_precedence(sandbox, layout):
-    from ltcore import paths
-    home, env = sandbox
-    env.pop('LOCALAPPDATA', None)
-    env.pop('USERPROFILE', None)
-    env.pop('XDG_CACHE_HOME', None)
-    if layout == 'profile-first': env['USERPROFILE'] = str(home/'profile-home')
-    if layout == 'localappdata': env['LOCALAPPDATA'] = str(home/'local-data')
-    r=bootstrap(sandbox)
-    assert r.returncode == 0
-    assert Path(json.loads(r.stdout)['cwd']).parent == paths.cache_dir(environ=env)/'lt-chrome'/'run'
-
-
-def test_doctor_warns_when_cache_is_unwritable(sandbox, setup_module, monkeypatch):
-    p=plan(sandbox, {'adapter':'auto'})
-    monkeypatch.setenv('LT_SUITE_CONFIG',p['config'])
-    blocked=sandbox[0]/'blocked-cache'
-    blocked.write_text('file', encoding='utf-8', newline="\n")
-    monkeypatch.setenv('XDG_CACHE_HOME',str(blocked))
-    monkeypatch.setenv('LOCALAPPDATA',str(blocked))
-    if sys.platform=='darwin':
-        # Native macOS cache selection hangs off HOME.
-        monkeypatch.setenv('HOME',str(blocked))
-    results=setup_module.check_browser({'cfg':config_core().load()})
-    assert any(r.status=='WARN' and 'cannot be written' in r.text for r in results)
-
-
 @pytest.mark.parametrize('platform', ['linux','darwin','win32'])
 def test_doctor_chrome_channel_profile_matches_puppeteer(sandbox, platform):
     env=sandbox[1]
     p=plan(sandbox, {'chromium':'chrome-dev'},'--platform',platform)
     suffix={'linux':'google-chrome-unstable','darwin':'Google/Chrome Dev','win32':'Google/Chrome Dev/User Data'}[platform]
     assert p['profile_dir'].replace('\\','/').endswith(suffix)
-    assert p['chrome_stable_profile_dir'].replace('\\','/').endswith({'linux':'google-chrome','darwin':'Google/Chrome','win32':'Google/Chrome/User Data'}[platform])
     if platform=='linux' and os.name != 'nt':
         env['CHROME_CONFIG_HOME']='relative-chrome'
         p=plan(sandbox, {'chromium':'chrome'},'--platform',platform)
-        assert p['profile_dir']==str(Path(p['cwd'])/'relative-chrome/google-chrome')
+        assert p['profile_dir']==str(sandbox[0]/'relative-chrome/google-chrome')
 
 
 def test_doctor_detects_stale_node_gate_in_stable_launcher(sandbox, setup_module, monkeypatch):
@@ -946,6 +583,7 @@ def test_doctor_old_node_fails(sandbox, setup_module, monkeypatch):
     monkeypatch.setattr(setup_module,'chrome_plan',old_node)
     results=setup_module.check_browser({'cfg':config_core().load()})
     assert any(r.status=='FAIL' and 'node 20.18.0 is too old' in r.text for r in results)
+    assert all('install Node.js' in r.fix for r in results if r.status=='FAIL')
 
 
 def test_doctor_http_probe_requires_explicit_flag(sandbox, setup_module, monkeypatch):
@@ -989,64 +627,27 @@ def test_doctor_preserves_workspace_quiet_rule(sandbox, setup_module, monkeypatc
     monkeypatch.delenv('LT_SUITE_CONFIG', raising=False)
     if override == 'env':
         monkeypatch.setenv('LT_SUITE_CONFIG', str(workspace))
-    ctx = {'cfg': config_core().load(str(workspace) if override == 'flag' else None),
-           'prefetch_mcp': True}
+    ctx = {'cfg': config_core().load(str(workspace) if override == 'flag' else None)}
     if override == 'flag':
         ctx['config'] = str(workspace)
-    original = setup_module.run
-    npm_calls = []
-    def run(argv, **kwargs):
-        if '--version' in argv or 'dist.integrity' in argv:
-            npm_calls.append(argv)
-            return 0, setup_module.CHROME_HOST_DATA['integrity'], ''
-        return original(argv, **kwargs)
-    monkeypatch.setattr(setup_module, 'run', run)
     results = setup_module.check_browser(ctx)
     action = 'start' if override else 'serve-none'
     assert any('lt-chrome plan: ' + action in r.text for r in results)
-    assert bool(npm_calls) == bool(override)
 
 
 @pytest.mark.skipif(sys.platform != 'linux', reason='Puppeteer Linux config environment')
 @pytest.mark.parametrize('variable', ['CHROME_CONFIG_HOME', 'XDG_CONFIG_HOME'])
-@pytest.mark.parametrize('cache_writable', [True, False])
-def test_doctor_relative_chrome_profile_uses_child_cwd(sandbox, setup_module, monkeypatch,
-                                                      variable, cache_writable):
+def test_doctor_relative_chrome_profile_uses_cwd(sandbox, setup_module, monkeypatch, variable):
     home, env = sandbox
     p = plan(sandbox, {'chromium': 'chrome'})
     monkeypatch.setenv('LT_SUITE_CONFIG', p['config'])
     monkeypatch.setenv(variable, 'relative-chrome')
-    if not cache_writable:
-        blocked = home / 'blocked-cache'
-        blocked.write_text('file', encoding='utf-8', newline="\n")
-        monkeypatch.setenv('XDG_CACHE_HOME', str(blocked))
-    effective_plan = setup_module.chrome_plan()
-    child_profile = Path(effective_plan['cwd']) / 'relative-chrome/google-chrome'
-    child_profile.mkdir(parents=True)
-    (child_profile / 'DevToolsActivePort').write_text('9222\n@example.invalid/x\n', encoding='utf-8', newline="\n")
-    if cache_writable:
-        decoy = home / 'relative-chrome/google-chrome'
-        decoy.mkdir(parents=True)
-        (decoy / 'DevToolsActivePort').write_text('9333\n/devtools/browser/decoy\n', encoding='utf-8', newline="\n")
-    results = setup_module.check_browser({'cfg': config_core().load()})
-    assert any(r.status == 'FAIL' and 'unexpected second line' in r.text for r in results)
-    assert not any(r.status == 'PASS' and 'port 9333' in r.text for r in results)
-    assert effective_plan['profile_dir'] == str(child_profile)
-
-
-@pytest.mark.skipif(sys.platform != 'linux', reason='Puppeteer Linux config environment')
-def test_doctor_relative_fallback_profile_uses_child_cwd(sandbox, setup_module, monkeypatch):
-    p = plan(sandbox, {'adapter': 'manual-paste'})
-    monkeypatch.setenv('LT_SUITE_CONFIG', p['config'])
-    monkeypatch.setenv('CHROME_CONFIG_HOME', 'relative-chrome')
-    run_folder = Path(plan(sandbox, {'adapter': 'auto'})['cwd'])
-    profile = run_folder / 'relative-chrome/google-chrome'
+    profile = home / 'relative-chrome/google-chrome'
     profile.mkdir(parents=True)
     (profile / 'DevToolsActivePort').write_text('9222\n@example.invalid/x\n', encoding='utf-8', newline="\n")
-    (Path(p['cache_dir']) / 'lt-chrome/last-fallback-test.json').write_text(json.dumps(
-        {'action': 'fallback', 'via': 'test', 'time': 'synthetic'}), encoding='utf-8', newline="\n")
     results = setup_module.check_browser({'cfg': config_core().load()})
     assert any(r.status == 'FAIL' and 'unexpected second line' in r.text for r in results)
+    assert setup_module.chrome_plan()['profile_dir'] == str(profile)
 
 
 @pytest.mark.skipif(os.name == 'nt', reason='POSIX account lookup')
@@ -1074,7 +675,6 @@ cp.execFileSync=function(command,args){
     monkeypatch.setenv('LT_SUITE_CONFIG', p['config'])
     cfg = config_core().load()
     assert p['profile_dir'] == cfg.get('browser.chromium_user_data_dir')
-    assert '--userDataDir=' + str(account_home / 'profile') in p['argv']
     results = setup_module.check_browser({'cfg': cfg})
     assert not any(r.status == 'FAIL' for r in results)
 
@@ -1119,7 +719,6 @@ def test_windows_profile_tilde_matches_ltcore(sandbox, monkeypatch, folder, prof
              '--env-json', json.dumps(dict(plan_env, **env)))
     expected = ntpath.normpath(ntpath.expanduser(folder))
     assert p['profile_dir'] == expected
-    assert '--userDataDir=' + expected in p['argv']
 
 
 def test_doctor_compares_effective_profile_path(sandbox, setup_module, monkeypatch):
@@ -1140,7 +739,6 @@ def test_windows_profile_tilde_preserves_drive_root(sandbox):
     p = plan(sandbox, {'chromium_user_data_dir': '~'}, '--platform', 'win32',
              '--env-json', json.dumps(env))
     assert p['profile_dir'] == 'C:\\'
-    assert '--userDataDir=C:\\' in p['argv']
 
 @pytest.mark.parametrize('raw', [
     '[browser]\nadaptr="manual-paste"\n',
@@ -1154,7 +752,6 @@ def test_unknown_browser_keys_refuse_without_spawning(sandbox, raw):
     # A misspelled quiet setting must never silently start a browser server.
     p = plan(sandbox, raw=raw)
     assert p['action'] == 'refuse', p
-    assert not p['argv']
     hook = sandbox[0] / 'no-spawn.cjs'
     hook.write_text("require('child_process').spawn=function(){throw Error('unexpected server startup')}", encoding='utf-8', newline="\n")
     sandbox[1]['NODE_OPTIONS'] = '--require=' + str(hook)
@@ -1168,7 +765,7 @@ def test_known_browser_keys_and_other_profile_remain_supported(sandbox):
     p = plan(sandbox, raw='[browser]\nchromium="other"\nchromium_user_data_dir="custom"\n'
              'transport="download"\nsink_port=8731\nlib_mode="inline"\nlib_port=8733\njs_tmp_dir=""\n')
     assert p['action'] == 'start', p['reason']
-    assert '--userDataDir=' + str(sandbox[0] / 'custom') in p['argv']
+    assert p['profile_dir'] == str(sandbox[0] / 'custom')
 
 
 @pytest.mark.parametrize('value,config,profile,action', [
@@ -1186,7 +783,7 @@ def test_windows_config_and_profile_path_resolution(sandbox, value, config, prof
         "fs.readFileSync=function(p,...a){if(String(p).endsWith('.toml')){"
         "if(p===" + json.dumps(config) + ")return " + json.dumps(raw) + ";"
         "throw Object.assign(Error('missing synthetic config'),{code:'ENOENT'})}return read(p,...a)};"
-        "fs.mkdirSync=()=>{};fs.writeFileSync=()=>{};fs.copyFileSync=()=>{};",
+        "fs.mkdirSync=()=>{};fs.writeFileSync=()=>{};",
         encoding='utf-8', newline='\n')
     env['NODE_OPTIONS'] = '--require=' + str(hook)
     plan_env = dict(USERPROFILE=r'C:\synthetic\Synthetic', APPDATA=r'C:\Roaming',
@@ -1199,87 +796,8 @@ def test_windows_config_and_profile_path_resolution(sandbox, value, config, prof
     assert p['config'] == config
     if profile == r'\profile':
         assert p['profile_dir'] == r'D:\profile'
-        assert '--userDataDir=D:\\profile' in p['argv']
     if action == 'refuse':
         assert 'drive-relative' in p['reason']
-
-
-@pytest.mark.skipif(os.name != 'nt', reason='Windows executable sharing rules')
-@pytest.mark.parametrize('root', [True, False])
-def test_windows_interpreter_pin_reuses_running_binary(sandbox, root):
-    initial = plan(sandbox)
-    node = Path(initial['cwd']) / 'node_modules/.bin/node.exe'
-    process = subprocess.Popen([str(node), '-e', "process.stdout.write('ready\\n');setInterval(()=>{},1000)"],
-                               stdout=subprocess.PIPE)
-    try:
-        assert process.stdout.readline() == b'ready\n'
-        if root:
-            current = plan(sandbox)
-            assert current['cwd'] == initial['cwd'], current['reason']
-        else:
-            result = bootstrap(sandbox)
-            assert result.returncode == 0, result.stderr
-            assert json.loads(result.stdout)['cwd'] == initial['cwd']
-    finally:
-        process.terminate()
-        process.wait(timeout=15)
-        process.stdout.close()
-
-
-@pytest.mark.parametrize('root', [True, False])
-def test_interpreter_upgrade_keeps_neutral_cwd(sandbox, root):
-    home, env = sandbox
-    first = plan(sandbox)
-    old = Path(first['cwd']) / ('node_modules/.bin/node.exe' if os.name == 'nt' else 'node_modules/.bin/node')
-    old.write_bytes(b'old running binary')
-    source = home / 'new-node.exe'
-    source.write_bytes(b'new trusted binary')
-    hook = home / 'upgrade.cjs'
-    hook.write_text("const fs=require('fs'),copy=fs.copyFileSync,write=fs.writeFileSync;"
-                    "Object.defineProperty(process,'execPath',{value:" + json.dumps(str(source)) + "});"
-                    "fs.copyFileSync=function(a,b){if(fs.existsSync(b))throw Error('locked executable');return copy(a,b)};"
-                    "fs.writeFileSync=function(p,...a){if(p===" + json.dumps(str(old)) + ")throw Error('locked executable');return write(p,...a)};"
-                    "const exists=fs.existsSync;fs.existsSync=function(p){return String(p).endsWith('npx-cli.js')||exists(p)};",
-                    encoding='utf-8', newline='\n')
-    env['NODE_OPTIONS'] = '--require=' + str(hook)
-    if root:
-        current = plan(sandbox)
-        cwd = current['cwd']
-        assert current['action'] == 'start', current['reason']
-    else:
-        result = bootstrap(sandbox)
-        assert result.returncode == 0, result.stderr
-        cwd = json.loads(result.stdout)['cwd']
-    assert Path(cwd) != home
-    assert old.read_bytes() == b'old running binary'
-    pin = Path(cwd) / 'node_modules/.bin'
-    if os.name == 'nt':
-        assert (pin / 'node.exe').read_bytes() == source.read_bytes()
-    else:
-        assert str(source) in (pin / 'node').read_text(encoding='utf-8')
-
-
-@pytest.mark.skipif(os.name != 'nt', reason='Windows PATHEXT lookup')
-@pytest.mark.parametrize('root', [True, False])
-def test_windows_node_lookup_ignores_cmd_extension(sandbox, root):
-    home, env = sandbox
-    initial = plan(sandbox)
-    folder = Path(initial['cwd'])
-    marker = home / 'untrusted-node'
-    (folder / 'node_modules/.bin/NoDe.CMD').write_bytes(
-        ('@echo off\r\n>"' + str(marker) + '" echo planted\r\nexit /b 7\r\n').encode('utf-8'))
-    env['PATHEXT'] = '.CMD;.EXE'
-    # Run npm's actual node lookup through the production child environment.
-    hook = home / 'lookup.cjs'
-    hook.write_text("const cp=require('child_process'),spawn=cp.spawn;"
-        "cp.spawn=function(command,args,options){if(args[0]&&args[0].endsWith('npx-cli.js'))return spawn(command,[args[0],'--offline','--no-workspaces','-c','node -p process.execPath'],options);return spawn(command,args,options)};",
-        encoding='utf-8', newline='\n')
-    env['NODE_OPTIONS'] = '--require=' + str(hook)
-    command = command_for(root)
-    result = subprocess.run(command, cwd=home, env=env, capture_output=True, encoding='utf-8', timeout=30)
-    assert not marker.exists(), 'untrusted NoDe.CMD executed'
-    assert result.returncode == 0, result.stderr
-    assert Path(result.stdout.strip()).name.lower() == 'node.exe'
 
 
 @pytest.mark.parametrize('adapter, warns', [('auto', True), ('chrome-devtools-mcp', True), ('manual-paste', False)])

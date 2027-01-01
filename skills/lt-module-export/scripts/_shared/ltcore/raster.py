@@ -38,7 +38,6 @@ import os  # noqa: E402
 import re  # noqa: E402
 import shutil  # noqa: E402
 import subprocess  # noqa: E402
-import tempfile  # noqa: E402
 from dataclasses import dataclass, field  # noqa: E402
 from typing import Any, Callable  # noqa: E402
 
@@ -210,6 +209,7 @@ def convert(svg: str | os.PathLike, out: str | os.PathLike, *, fmt: str | None =
         argv += ["-b", background]
     out.parent.mkdir(parents=True, exist_ok=True)
     warnings = list(prep.warnings)
+    import tempfile
     with ExitStack() as stack:
         td = stack.enter_context(tempfile.TemporaryDirectory(prefix="lt-raster-"))
         tmp_svg = src

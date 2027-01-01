@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 dorsaltegmentum
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Question digest of a capture, and the pin fixer for files bound to a capture.
+"""Question digest of a capture.
 
 ``answers.source_module.sha256`` hashes the whole ``module.json``. That hash cannot
 tell "the questions changed" from "the student answered them": every re-capture
@@ -16,6 +16,8 @@ Left out on purpose:
 * ``media[]``, ``target_geometry``: a student upload lands in both. The author's own
   stimulus image lands there too, so a swapped figure is not seen here. The
   whole-file sha256 still sees it and the validator reports that as a note.
+* page titles and the text of content panels, such as a case. They can change what a
+  question asks, and nothing here sees it; the validator's note and --diff say so.
 * ``constraints.note``: one string mixes authored facts and state. Parsing the
   authored half back out of prose would be fragile, so the whole note is excluded.
 * ``attempts``, ``assessment_type``, ``maximum_grade``, ``automation``, ``degrade``,
@@ -28,16 +30,13 @@ CLI:
     python3 -m ltcore.digest <module.json>                  print the digest
     python3 -m ltcore.digest <module.json> --view           print the canonical view
     python3 -m ltcore.digest <old.json> --diff <new.json>   name the questions that changed
-    python3 -m ltcore.digest --fix-pins <dir>               rewrite stale pins in <dir>
-    python3 -m ltcore.digest --fix-pins --check <dir>       report stale pins, write nothing
 
 Pins: ``answers*.json`` records ``source_module.sha256`` and ``question_digest`` of
 the capture at ``source_module.path``; ``fill-report*.json`` records
 ``source_answers.sha256`` of the answers file at ``source_answers.path``. A relative
 path resolves against the pinned file's own folder.
 
-Exit codes: 0 ok (no question changed, no stale pin), 1 questions differ or a pin is
-stale, 3 usage or file error.
+Exit codes: 0 ok (no question changed), 1 questions differ, 2 usage, 3 file error.
 """
 from __future__ import annotations
 
@@ -47,14 +46,15 @@ from pathlib import Path
 if __name__ == "__main__" and not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-import argparse  # noqa: E402
 import hashlib  # noqa: E402
 import json  # noqa: E402
+import os  # noqa: E402
 
 NEEDS: list[str] = []
 
-# Hashed with the payload. Bump it when the field set changes, so a digest stored by an
-# older version fails loudly instead of agreeing by accident.
+# Hashed with the payload. Bump it when a change of the fields could let a digest stored by
+# an older version agree by accident. authored_cells joined them without a bump: a module
+# without such cells keeps its digest and its drafts, and one with them gets another digest.
 DIGEST_VERSION = 1
 
 # The authored half of `constraints`: stimulus the author wrote. None of these moves
@@ -62,6 +62,7 @@ DIGEST_VERSION = 1
 AUTHORED_CONSTRAINTS = (
     "word_limit", "char_limit", "rows", "cols",
     "column_headers", "row_headers", "options_count", "categories",
+    "authored_cells",
 )
 
 
@@ -114,8 +115,42 @@ def question_digest(module: dict) -> str:
     return hashlib.sha256(canonical_bytes(question_view(module))).hexdigest()
 
 
+def digest_before_cells(module: dict) -> str:
+    """The digest that versions before authored_cells stored. It explains a refusal and accepts nothing."""
+    view = question_view(module)
+    for item in view["items"]:
+        if item.get("constraints", {}).pop("authored_cells", None) and not item["constraints"]:
+            del item["constraints"]
+    return hashlib.sha256(canonical_bytes(view)).hexdigest()
+
+
+def write_atomic(path: str | Path, text: str) -> None:
+    """Replace ``path`` with UTF-8 ``text`` in one step; a failed write keeps the old file."""
+    import tempfile
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, scratch = tempfile.mkstemp(prefix=f".{path.stem}-", dir=path.parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
+            f.write(text)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(scratch, path)
+    finally:
+        if os.path.exists(scratch):
+            os.unlink(scratch)
+
+
+def _parse(raw: bytes) -> dict:
+    """The JSON object in ``raw``, with or without a byte order mark; ValueError otherwise."""
+    doc = json.loads(raw.decode("utf-8-sig"))
+    if not isinstance(doc, dict):
+        raise ValueError("not a JSON object")
+    return doc
+
+
 def digest_of_file(path: str | Path) -> str:
-    return question_digest(json.loads(Path(path).read_text(encoding="utf-8")))
+    return question_digest(_parse(Path(path).read_bytes()))
 
 
 def question_diff(old: dict, new: dict) -> list[str]:
@@ -153,167 +188,48 @@ def dump_json(doc) -> str:
     return json.dumps(doc, indent=1, ensure_ascii=False) + "\n"
 
 
-def resolve_pinned(base: Path, rel: str) -> Path | None:
+def resolve_pinned(base: Path, rel: str | None) -> Path | None:
     """The file a pin names: absolute, else relative to the pinned file's folder."""
     if not rel:
         return None
-    p = Path(rel).expanduser()
-    if not p.is_absolute():
-        p = base / p
-    return p if p.is_file() else None
-
-
-def _sha256_file(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
-
-
-def plan_pins(folder: Path) -> tuple[dict[Path, str], list[str], list[str]]:
-    """({path: new text} for files whose pins change, change lines, error lines).
-
-    Answers files are pinned first, in memory, so a fill report pins the answers
-    bytes that will be on disk after the fix.
-    """
-    folder = Path(folder)
-    new_text: dict[Path, str] = {}
-    changes: list[str] = []
-    errors: list[str] = []
-
-    def current_bytes(p: Path) -> bytes:
-        return new_text[p].encode("utf-8") if p in new_text else p.read_bytes()
-
-    files = sorted(folder.rglob("*.json"))
-    answers = [p for p in files if p.name.startswith("answers")]
-    reports = [p for p in files if p.name.startswith("fill-report")]
-    for p in answers:
-        try:
-            doc = json.loads(p.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError) as e:
-            errors.append(f"{p}: {e}")
-            continue
-        src = doc.get("source_module") or {}
-        mod_path = resolve_pinned(p.parent, src.get("path", ""))
-        if mod_path is None:
-            errors.append(f"{p}: source_module.path {src.get('path')!r} does not resolve")
-            continue
-        try:
-            mod_bytes = current_bytes(mod_path.resolve())
-            mod = json.loads(mod_bytes)
-        except (OSError, json.JSONDecodeError) as e:
-            errors.append(f"{p}: {mod_path}: {e}")
-            continue
-        sha, qd = hashlib.sha256(mod_bytes).hexdigest(), question_digest(mod)
-        if src.get("sha256") != sha:
-            changes.append(f"{p}: source_module.sha256 {str(src.get('sha256'))[:12]} -> {sha[:12]}")
-            src["sha256"] = sha
-        if "question_digest" in src and src.get("question_digest") != qd:
-            changes.append(f"{p}: source_module.question_digest "
-                           f"{str(src.get('question_digest'))[:12]} -> {qd[:12]}")
-            src["question_digest"] = qd
-        text = dump_json(doc)
-        if text.encode("utf-8") != p.read_bytes():
-            new_text[p.resolve()] = text
-    for p in reports:
-        try:
-            doc = json.loads(p.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError) as e:
-            errors.append(f"{p}: {e}")
-            continue
-        src = doc.get("source_answers")
-        if not src:
-            continue
-        ans_path = resolve_pinned(p.parent, src.get("path", ""))
-        if ans_path is None:
-            errors.append(f"{p}: source_answers.path {src.get('path')!r} does not resolve")
-            continue
-        sha = hashlib.sha256(current_bytes(ans_path.resolve())).hexdigest()
-        if src.get("sha256") != sha:
-            changes.append(f"{p}: source_answers.sha256 {str(src.get('sha256'))[:12]} -> {sha[:12]}")
-            src["sha256"] = sha
-        text = dump_json(doc)
-        if text.encode("utf-8") != p.read_bytes():
-            new_text[p.resolve()] = text
-    return new_text, changes, errors
-
-
-def _show(p: Path) -> str:
-    """A path relative to the current folder when it lies inside it."""
     try:
-        return str(Path(p).resolve().relative_to(Path.cwd().resolve()))
-    except ValueError:
-        return str(p)
-
-
-def fix_pins(folder: str | Path, *, check: bool = False, out=None) -> int:
-    """Rewrite stale pins under ``folder``; with ``check`` only report them."""
-    out = out or sys.stdout
-    folder = Path(folder)
-    if not folder.is_dir():
-        print(f"FATAL: {folder} is not a folder", file=sys.stderr)
-        return 3
-    new_text, changes, errors = plan_pins(folder)
-    for e in errors:
-        print(f"FATAL: {e}", file=sys.stderr)
-    if errors:
-        return 3
-    if check:
-        for c in changes:
-            print(f"stale pin: {c}", file=out)
-        for p in sorted(new_text):
-            shown = _show(p)
-            if not any(c.startswith(f"{shown}:") or c.startswith(f"{p}:") for c in changes):
-                print(f"not in canonical form: {shown}", file=out)
-        if new_text:
-            print(f"{len(new_text)} file(s) need python3 -m ltcore.digest --fix-pins {folder}",
-                  file=out)
-            return 1
-        print(f"OK: every pin under {folder} is current", file=out)
-        return 0
-    for p, text in sorted(new_text.items()):
-        p.write_text(text, encoding="utf-8", newline="\n")
-    for c in changes:
-        print(f"fixed: {c}", file=out)
-    print(f"{len(new_text)} file(s) rewritten under {folder}", file=out)
-    return 0
+        p = base / Path(rel).expanduser()
+        return p if p.is_file() else None
+    except (OSError, RuntimeError):  # an overlong path, or ~ with no home folder
+        return None
 
 
 def main(argv: list[str] | None = None) -> int:
+    import argparse
+
     from ltcore.streams import configure_utf8
     configure_utf8()
 
     ap = argparse.ArgumentParser(prog="python3 -m ltcore.digest", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("path", type=Path, help="module.json, or the folder for --fix-pins")
+    ap.add_argument("path", type=Path, help="module.json")
     ap.add_argument("--diff", type=Path, metavar="NEW",
                     help="compare the question-bearing fields of two captures")
     ap.add_argument("--view", action="store_true", help="print the canonical view, not the hash")
-    ap.add_argument("--fix-pins", action="store_true",
-                    help="rewrite source_module and source_answers pins under the folder")
-    ap.add_argument("--check", action="store_true",
-                    help="with --fix-pins: report stale pins, write nothing, exit 1 if any")
     args = ap.parse_args(argv)
 
-    if args.check and not args.fix_pins:
-        ap.error("--check needs --fix-pins")
-    if args.fix_pins:
-        return fix_pins(args.path, check=args.check)
-
     try:
-        doc = json.loads(args.path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as e:
-        print(f"FATAL: {e}", file=sys.stderr)
+        doc = _parse(args.path.read_bytes())
+    except (OSError, ValueError) as e:
+        print(f"FATAL: {args.path}: {e}", file=sys.stderr)
         return 3
     if args.diff:
         try:
-            new = json.loads(args.diff.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError) as e:
-            print(f"FATAL: {e}", file=sys.stderr)
+            new = _parse(args.diff.read_bytes())
+        except (OSError, ValueError) as e:
+            print(f"FATAL: {args.diff}: {e}", file=sys.stderr)
             return 3
         diffs = question_diff(doc, new)
         print(f"{args.path.name}: {question_digest(doc)}")
         print(f"{args.diff.name}: {question_digest(new)}")
         if not diffs:
             print("\nNo question-bearing field differs. A draft bound to one is bound to the "
-                  "other; whatever else changed is state, media or geometry.")
+                  "other. Page text and images are not compared: read them again if the file changed.")
             return 0
         print(f"\n{len(diffs)} question-bearing difference(s). A draft written against the "
               f"first does not answer the second:")

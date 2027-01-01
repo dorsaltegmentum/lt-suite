@@ -113,6 +113,12 @@ test('rail 1: the plan\'s Background page passes at /run/background, by current(
   let env = makeEnv(shown(4), { location: { pathname: BG } });
   let r = await run(env, { background_page: 4 }, [textJob('10', '<p>ours</p>')]);
   await check(t, 'the Background page painted at /run/background: the item is written', [r.ok, byItem(r, 'p4-10').result], [true, 'written']);
+  r = await env.L.verify(CFG({ background_page: 4 }), { 4: [textJob('10', '<p>ours</p>')] });
+  await check(t, 'verify reads the Background page on its own route', [r.ok, r.fatal || null, r.counts && r.counts.ok], [true, null, 1]);
+  r = await env.L.verify(CFG({}), { 4: [textJob('10', '<p>ours</p>')] });
+  await check(t, 'verify without background_page refuses the route', r.fatal, 'not-a-run-page');
+  r = await env.L.fillPages(CFG({ background_page: 4 }), [{ page: 4, jobs: [] }]);
+  await check(t, 'a batch passes the location rail there too', r.fatal, 'batch-needs-ltnet');
   for (const [label, cfg] of [['no background_page', {}], ['background_page names another flow page', { background_page: 1 }]]) {
     env = makeEnv(shown(4), { location: { pathname: BG } });
     r = await run(env, cfg, [textJob('10', '<p>ours</p>')]);
@@ -227,6 +233,15 @@ test('rail 3: single attempt, and nothing is ever clicked', async t => {
   await check(t, 'approved: no Check Answer, no Submit, no click, no commit', [env.spy.checkAnswer, env.spy.submit, env.clicks, env.commits], [0, 0, 0, 0]);
   r = await run(env, { single_attempt_keys: ['10'] }, [textJob('10', '<p>ours</p>', { single_attempt_approved: 'yes' })]);
   await check(t, 'an approval flag that is not literally true does not count', byItem(r, 'p4-10').result, 'refused-single-attempt');
+  for (const v of [undefined, null, 0, 'false', 'true']) {
+    for (const probe of [undefined, F.stubProbe(4)]) {
+      env = makeEnv(e => fourPages(e, [textPanel(e, '10', '', { content: { singleAttempt: v } })]));
+      r = await run(env, {}, [textJob('10', '<p>ours</p>')], probe);
+      await check(t, `singleAttempt ${JSON.stringify(v)} ${probe ? 'outside' : 'inside'} the probe: refused`, [byItem(r, 'p4-10').result, env.writes], ['refused-single-attempt', 0]);
+    }
+  }
+  env = makeEnv(e => fourPages(e, [textPanel(e, '10', '', { content: { singleAttempt: undefined } })]));
+  await check(t, 'the probe reports an unknown flag as single-attempt', (await env.L.loadProbe()()).panels[0].single_attempt, true);
   // A submitted single-attempt item the plan passed: its page, and every later page, runs
   // only while it reads read-only: the probe on its own page, the view model elsewhere.
   for (const [label, ro, want] of [['reads read-only: the page runs', true, true], ['reads writable: the whole page is refused', false, false]]) {
@@ -271,6 +286,26 @@ test('rail 5: direct occupancy, every write path (a probe that sees none of them
   await check(t, 'categories: an unmeasured answer shape reads unknown, never empty', byItem(r, 'p4-15').result, 'occupancy-unknown-skipped');
   await check(t, 'nothing written over the student work', env.writes, 0);
   await check(t, 'the text skip reports a length, not the text', byItem(r, 'p4-10').chars, 'SECRET-STUDENT-TEXT'.length);
+});
+
+test('rail 5: an answer that is only an image or other media is occupied', async t => {
+  const img = '<p><img src="/f/a.png"></p>', ours = '<p>ours</p>', oh = hText('<p>old</p>');
+  const cell = (col, extra) => Object.assign({ row: 0, col, html: ours, h: hText(ours) }, extra || {});
+  const blind = { probe: async () => ({ ok: true, page_index: 4, panels: [] }) };
+  const make = () => makeEnv(e => fourPages(e, [
+    textPanel(e, '10', img), textPanel(e, '11', '<p><svg><path d="M0 0"/></svg></p>'), textPanel(e, '12', '<p></p>'),
+    textPanel(e, '13', '<p>old</p>' + img), textPanel(e, '14', '<p>1 &lt;img 2</p>'),
+    tablePanel(e, '15', [{ cells: [{ text: img }, {}] }]), tablePanel(e, '16', [{ cells: [{ text: '<p>old</p>' + img }, {}] }])
+  ]));
+  const jobs = [textJob('10', ours), textJob('11', ours), textJob('12', ours), textJob('13', ours, { oh }),
+    textJob('14', ours, { oh: hText('<p>1 &lt;img 2</p>') }),
+    { item: 'p4-15', panel_key: '15', kind: 'table', cells: [cell(0), cell(1)] },
+    { item: 'p4-16', panel_key: '16', kind: 'table', cells: [cell(0, { oh })] }];
+  const results = async (cfg, deps) => { const r = await run(make(), cfg, jobs, deps); return jobs.map(j => byItem(r, j.item).result); };
+  const skip = 'occupied-skipped', kept = 'changed-since-fill-skipped';
+  await check(t, 'fill, direct test', await results({}, blind), [skip, skip, 'written', skip, skip, skip, skip]);
+  await check(t, 'fill, with the probe', await results({}), [skip, skip, 'written', skip, skip, skip, skip]);
+  await check(t, 'replace keeps every image the student added', await results({ mode: 'replace' }), [kept, kept, 'written', kept, 'replaced', kept, kept]);
 });
 
 test('rail 6: table geometry', async t => {
@@ -363,6 +398,27 @@ test('write paths: repeated labels on an image', async t => {
   const r = await run(env, {}, [all, part]);
   await check(t, 'every copy placed: each takes the next unused copy', [byItem(r, 'p4-13').result, env.l1.inp.calls], ['written', [[2, 0], [0, 1], [3, 2], [1, 3]]]);
   await check(t, 'one of two copies placed: refused as ambiguous', byItem(r, 'p4-14').result, 'label-ambiguous');
+});
+
+test('write paths: pictures and superscripts in labels and options', async t => {
+  const pic = n => `<img src="${n}.png">`;
+  const env = makeEnv(e => {
+    e.l1 = labelPanel(e, '13', [pic(1), pic(2)], [[0.1, 0.1], [0.9, 0.1]]);
+    e.l2 = labelPanel(e, '14', [pic(1), 'north'], [[0.1, 0.1], [0.9, 0.1]]);
+    e.cat = catPanel(e, '15', [pic(1), pic(2)], ['Bin A', 'Bin B']);
+    return fourPages(e, [e.l1.p, e.l2.p, e.cat.p, selectPanel(e, '12', ['10<sup>3</sup>', '10<sup>-3</sup>'], [])]);
+  });
+  const two = { item: 'p4-13', panel_key: '13', kind: 'labels', placements: [{ label: '[picture]', loc: 0 }, { label: '[picture]', loc: 1 }] };
+  const one = { item: 'p4-14', panel_key: '14', kind: 'labels', placements: [{ label: '[picture]', loc: 0 }, { label: 'north', loc: 1 }] };
+  const cat = { item: 'p4-15', panel_key: '15', kind: 'categories', placements: [{ label: '[picture]', cat_index: 0, cat: 'Bin A' }, { label: '[picture]', cat_index: 1, cat: 'Bin B' }] };
+  for (const j of [two, one]) j.h = L0.djb2(L0.canon.labels(j.placements.map(p => [p.loc, p.label])));
+  cat.h = L0.djb2(L0.canon.categories(cat.placements.map(p => [p.cat_index, p.label])));
+  const sel = { item: 'p4-12', panel_key: '12', kind: 'select', want: [1], want_text: ['10^-3'], h: L0.djb2(L0.canon.select([1])) };
+  const r = await run(env, {}, [two, one, cat, sel]);
+  await check(t, 'labels: two pictures read the same, so neither is placed', [byItem(r, 'p4-13').result, env.l1.inp.calls], ['label-ambiguous', []]);
+  await check(t, 'labels: the only picture in the pool is placed', byItem(r, 'p4-14').result, 'written');
+  await check(t, 'categories: two pictures read the same, so neither is placed', [byItem(r, 'p4-15').result, env.cat.inp.calls], ['label-ambiguous', []]);
+  await check(t, 'select: the captured exponent matches the live option', byItem(r, 'p4-12').result, 'written');
 });
 
 test('write paths: the refusals', async t => {
@@ -559,7 +615,7 @@ function slowCatPanel(env) {
     entries[ci].attributes.labelAnswerItems.models.push(mdl({ labelIndex: li }));
     model.set('placed', li + ':' + ci);
   };
-  const st = { uuids: uuid, content: { labelItems: coll([mdl({ label: 'alpha' }), mdl({ label: 'beta' })]), categoryItems: coll([mdl({ title: 'Bin A' }), mdl({ title: 'Bin B' })]) }, input: model };
+  const st = { uuids: uuid, content: { singleAttempt: false, labelItems: coll([mdl({ label: 'alpha' }), mdl({ label: 'beta' })]), categoryItems: coll([mdl({ title: 'Bin A' }), mdl({ title: 'Bin B' })]) }, input: model };
   return { p: { attributes: { panelKey: '99', pluginKey: 'categories', panelState: st } }, model };
 }
 const slowCatJob = (() => {
@@ -896,7 +952,7 @@ function rdEnv(o) {
       response: o.response === undefined ? JSON.stringify({ success: true }) : o.response }, o.model || {}));
     model.attributes.answer = '';
     all.push({ key, dataKey, model });
-    return { p: { attributes: { panelKey: String(key), dataKey, pluginKey: 'text-question', panelState: { content: { question: 'Q' }, input: model } } }, model };
+    return { p: { attributes: { panelKey: String(key), dataKey, pluginKey: 'text-question', panelState: { content: { question: 'Q', singleAttempt: false }, input: model } } }, model };
   };
   return F.netEnv({ pages: [{ title: 'Page 1', current: true, panels: e => [panel(e, 209, 208), panel(e, 2838, 2837)] }] });
 }
@@ -983,9 +1039,6 @@ test('emit_fill.py end to end: the scripts it writes run, both builds', async t 
   const drafted = (id, extra) => Object.assign({ item_id: id, status: 'drafted', confidence: 'high', segments: [seg('Draft for ' + id)], provenance: [{ ref: 'p1', tier: 1, source_id: 'X', locator: 'slide 1' }] }, extra || {});
   fs.writeFileSync(path.join(tmp, 'module.json'), JSON.stringify(mod));
   const py = args => cp.spawnSync('python3', [F.EMIT].concat(args), { encoding: 'utf8', cwd: tmp, env: pyEnv(tmp) });
-  let r = py(['approve', '--module', 'module.json', '--item', 'p5-20', '--quote', 'Yes, write p5-20 as drafted.', '--approvals', 'approvals.json', '--recorded-at', '2000-01-01T00:00:00Z']);
-  await check(t, 'approve: exit 0 and an approval id', [r.status, /^A-[0-9a-f]{8}$/.test(r.stdout.trim())], [0, true]);
-  const aid = r.stdout.trim();
   const ans = {
     schema_version: 2, module_id: 'c1-r101', run_id: 101, drafted_at: '2000-01-01T00:00:00Z',
     source_module: { path: 'module.json', sha256: '0'.repeat(64) },
@@ -999,12 +1052,17 @@ test('emit_fill.py end to end: the scripts it writes run, both builds', async t 
         { label: 'mid', target: 'the middle, anchor 1 at 50.0% across, 50.0% down' }] }),
       drafted('p4-14', { label_placements: [{ label: 'alpha', target: 'Bin A' }, { label: 'beta', target: 'Bin B', target_index: 1 }] }),
       drafted('p4-15', { needs_external_image: true, asset_refs: ['x.jpg'] }),
-      drafted('p5-20', { single_attempt_approval: { approved_by: 'user', approval_id: aid } }),
-      drafted('p5-21'), drafted('p6-30'), drafted('p6-31')
+      drafted('p5-20'), drafted('p5-21'), drafted('p6-30'), drafted('p6-31')
     ]
   };
   ans.source_module = {path: 'module.json', sha256: require('node:crypto').createHash('sha256').update(fs.readFileSync(path.join(tmp, 'module.json'))).digest('hex')};
-  fs.writeFileSync(path.join(tmp, 'answers.json'), JSON.stringify(ans));
+  const writeAnswers = () => fs.writeFileSync(path.join(tmp, 'answers.json'), JSON.stringify(ans));
+  writeAnswers();
+  let r = py(['approve', '--module', 'module.json', '--answers', 'answers.json', '--item', 'p5-20', '--quote', 'Yes, write p5-20 as drafted.', '--approvals', 'approvals.json']);
+  await check(t, 'approve: exit 0 and an approval id', [r.status, /^A-[0-9a-f]{8}$/.test(r.stdout.trim())], [0, true]);
+  const aid = r.stdout.trim();
+  ans.items.find(a => a.item_id === 'p5-20').single_attempt_approval = { approved_by: 'user', approval_id: aid };
+  writeAnswers();
   r = py(['payload', '--module', 'module.json', '--answers', 'answers.json', '--out', 'out', '--approvals', 'approvals.json']);
   await check(t, 'payload: exit 0', r.status, 0);
   if (r.status !== 0) console.log(r.stdout, r.stderr);

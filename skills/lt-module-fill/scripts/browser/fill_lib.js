@@ -19,8 +19,8 @@
  *     its captured title hash and hold a reachable flow model; any miss refuses the batch.
  *  2. THE PAGE. The page must be a content page with the captured title. A checkpoint
  *     carries no allPanels and the report page mirrors real panels.
- *  3. SINGLE ATTEMPT. A panel the capture marks single-attempt, or whose live content reads
- *     singleAttempt true, is never written unless its job carries single_attempt_approved,
+ *  3. SINGLE ATTEMPT. A panel the capture marks single-attempt, or whose live singleAttempt
+ *     is not literally false, is never written unless its job carries single_attempt_approved,
  *     which emit_fill.py sets only from an approval recorded in the run's approvals.json.
  *     Nothing in this file clicks anything: no Submit, no Check Answer, no radio. Writes go
  *     through the models. On the page of a submitted single-attempt item the plan passed,
@@ -81,10 +81,17 @@ const LtFillLib = (function () {
   const S = h => String(h ?? '')
     .replace(/<\s*br\s*\/?>/gi, '\n')
     .replace(/<\/\s*(p|div|li|tr|h[1-6])\s*>/gi, '\n')
+    // Marks for superscript, subscript and picture, the same in every copy of this cleaner. An empty one
+    // leaves nothing, and a space ends the mark where the next digit or letter would read as part of it.
+    .replace(/<img(?:[\s/][^>]*)?>/gi, '[picture]')
+    .replace(/<su([pb])(?:\s[^>]*)?>(?!(?:\s|&nbsp;|<[^>]*>)*<\/su\1\s*>)/gi, (_, m) => (/p/i.test(m) ? '^' : '_'))
+    .replace(/(?<=\d(?:<\/[^>]*>)*)<\/su[pb]\s*>(?=(?:<[^>]*>)*\d)|(?<=\p{L}(?:<\/[^>]*>)*)<\/su[pb]\s*>(?=(?:<[^>]*>)*\p{L})/giu, ' ')
     .replace(/<[^>]+>/g, '')
     .replace(/&nbsp;/gi, ' ').replace(/&amp;/gi, '&').replace(/&lt;/gi, '<')
     .replace(/&gt;/gi, '>').replace(/&quot;/gi, '"').replace(/&#39;/gi, "'")
     .replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+  // Two pictures read the same as text, so a repeated one cannot be told apart and is never placed.
+  const samePicture = (pool, t) => t.includes('[picture]') && pool.indexOf(t) !== pool.lastIndexOf(t);
   const LABEL_KEYS = ['label', 'text', 'name', 'title'];
   const CAT_KEYS = ['title', 'category', 'label', 'name', 'text'];
   const pickText = (o, keys) => {
@@ -230,6 +237,8 @@ const LtFillLib = (function () {
     const m = path.match(RUN_PAGE);
     if (!m) return { fatal: 'not-a-run-page' };
     const background = m[5] === 'background';
+    /* verify and a batch name no page: on this route the plan's Background page is the one. */
+    if (background && wantPage == null) wantPage = cfg.background_page;
     if (background && (wantPage == null || cfg.background_page == null ||
         Number(cfg.background_page) !== Number(wantPage))) return { fatal: 'not-a-run-page' };
     const inUrl = background ? null : Number(m[4]);
@@ -372,7 +381,11 @@ const LtFillLib = (function () {
     if (typeof cell.set !== 'function') return { err: 'no-cell-model' };
     return { cell };
   };
-  const cellText = cell => pageText(U((A(cell) || {}).content));
+  const cellHtml = cell => U((A(cell) || {}).content);
+  const cellText = cell => pageText(cellHtml(cell));
+  /* Work with no text of its own. The payload writes only <p> text, so any of it is the student's. */
+  const hasMedia = h => /<(img|svg|math|table|video|audio|iframe|object|embed|canvas|input|hr)\b/i.test(String(h ?? ''));
+  const cellHolds = cell => cellText(cell).length > 0 || hasMedia(cellHtml(cell));
 
   /* ---- live answers as canonical hashes, shared by the write receipt and verify ---- */
   const liveSelection = inp => models((A(inp) || {}).selectedAnswers).filter(n => Number.isInteger(n));
@@ -440,6 +453,16 @@ const LtFillLib = (function () {
     return live.h != null && live.n > 0 && live.h === job.h;
   };
 
+  /* What the panel holds after the save wait, copied into the job's record. */
+  const readBack = (rec, job, raw) => {
+    const live = liveHash(job, raw);
+    rec.h = live.h; rec.n = live.n;
+    if (job.kind === 'labels' || job.kind === 'categories') {
+      rec.pool_h = labelPool(contentOf(raw)).map(t => djb2(pageText(t)));
+      rec.index_state = liveIndexState(job, raw);
+    }
+    return live;
+  };
   const SKIPS = new Set(['occupied-skipped', 'occupancy-unknown-skipped', 'changed-since-fill-skipped']);
   const FAILS = new Set(['write-mismatch', 'partial', 'write-not-visible', 'write-threw', 'save-error']);
   /* Job kinds written with model.set alone; only these may sit on a batch page that is not
@@ -545,11 +568,11 @@ const LtFillLib = (function () {
     let pe = occ ? occ[key] : undefined;
     if (job.kind === 'table' && pe) {
       const rows = gridOf(inputOf(raw));
-      const filled = job.cells.filter(t => {const cell = cellAt(rows, t.row, t.col).cell; return cell && cellText(cell).length;}).length;
+      const filled = job.cells.filter(t => {const cell = cellAt(rows, t.row, t.col).cell; return cell && cellHolds(cell);}).length;
       pe = Object.assign({}, pe, {occupied: filled > 0});
     }
     // rail 3: the capture's flag, the live flag and the probe's flag, any one of them.
-    const single = ctx.singleKeys.has(key) || U(c.singleAttempt) === true || (pe && pe.single_attempt === true);
+    const single = ctx.singleKeys.has(key) || U(c.singleAttempt) !== false || (pe && pe.single_attempt === true);
     if (single && job.single_attempt_approved !== true) { rec.result = 'refused-single-attempt'; return rec; }
     if (single) rec.single_attempt = 'approved-write-only';
     if ((pe && pe.read_only === true) || readOnlyOf(raw) === true) { rec.result = 'read-only-refused'; return rec; }
@@ -578,12 +601,13 @@ const LtFillLib = (function () {
     };
 
     if (job.kind === 'text') {
-      const before = pageText(U((A(inp) || {}).answer));
-      if (before.length) {
+      const html = U((A(inp) || {}).answer);
+      const before = pageText(html), media = hasMedia(html);
+      if (before.length || media) {
         const bh = djb2(before);
         if (bh === job.h) { rec.result = 'already-new'; rec.h = bh; return rec; }
         if (!replace) { rec.result = 'occupied-skipped'; rec.by = 'direct'; rec.chars = before.length; return rec; }
-        if (job.oh == null || bh !== job.oh) { rec.result = 'changed-since-fill-skipped'; rec.chars = before.length; return rec; }
+        if (media || job.oh == null || bh !== job.oh) { rec.result = 'changed-since-fill-skipped'; rec.chars = before.length; return rec; }
         rec.replacing = true;
       }
       if (!write(inp, () => inp.set('answer', job.html))) { rec.result = 'write-threw'; delete rec.replacing; return rec; }
@@ -601,7 +625,7 @@ const LtFillLib = (function () {
       let changed = 0, filled = 0;
       for (const t of targets) {
         const now = cellText(t.cell);
-        t.state = !now.length ? 'empty' : djb2(now) === t.job.h ? 'new' : (t.job.oh != null && djb2(now) === t.job.oh) ? 'ours' : 'other';
+        t.state = djb2(now) === t.job.h ? 'new' : hasMedia(cellHtml(t.cell)) ? 'other' : !now.length ? 'empty' : (t.job.oh != null && djb2(now) === t.job.oh) ? 'ours' : 'other';
         if (t.state !== 'empty') filled++;
         if (t.state === 'other' || (!replace && t.state !== 'empty')) changed++;
       }
@@ -612,7 +636,7 @@ const LtFillLib = (function () {
       if (!todo.length) { rec.result = 'already-new'; rec.cells_ok = targets.length + '/' + targets.length; return rec; }
       const tset = new Set(job.cells.map(t => t.row + ',' + t.col));
       let others = 0;
-      rows.forEach((row, r) => cellsOfRow(row).forEach((cell, ci) => { if (!tset.has(r + ',' + ci) && cellText(cell).length) others++; }));
+      rows.forEach((row, r) => cellsOfRow(row).forEach((cell, ci) => { if (!tset.has(r + ',' + ci) && cellHolds(cell)) others++; }));
       rec.other_cells_filled = others;
       const anyOurs = todo.some(t => t.state === 'ours');
       let threw = 0;
@@ -631,12 +655,7 @@ const LtFillLib = (function () {
       if (job.want.length > 1 && U(c.multiselect) !== true) { rec.result = 'single-select-mismatch'; return rec; }
       if (!write(inp, () => inp.set('selectedAnswers', job.want.slice()))) { rec.result = 'write-threw'; return rec; }
       w.pending.push(() => {
-        const live2 = liveHash(job, raw);
-        rec.h = live2.h; rec.n = live2.n;
-        if (job.kind === 'labels' || job.kind === 'categories') {
-          rec.pool_h = labelPool(c).map(t => djb2(pageText(t)));
-          rec.index_state = liveIndexState(job, raw);
-        }
+        const live2 = readBack(rec, job, raw);
         rec.result = live2.h === job.h ? 'written' : 'write-mismatch';
       });
     } else if (job.kind === 'labels') {
@@ -654,7 +673,7 @@ const LtFillLib = (function () {
         const want = NT(pl.label);
         let li = npool.indexOf(want);
         if (li < 0) { why = 'label-not-in-pool'; break; }
-        if (nIn(npool, want) > 1 && nIn(wanted, want) !== nIn(npool, want)) { why = 'label-ambiguous'; break; }
+        if (samePicture(npool, want) || (nIn(npool, want) > 1 && nIn(wanted, want) !== nIn(npool, want))) { why = 'label-ambiguous'; break; }
         while (li >= 0 && used.has(li)) li = npool.indexOf(want, li + 1);
         if (li < 0) { why = 'label-ambiguous'; break; }
         used.add(li);
@@ -673,12 +692,7 @@ const LtFillLib = (function () {
       let threw = 0;
       for (const [li, lo] of calls) { if (!write(inp, () => tg.t.addAnswer(li, lo))) threw++; }
       w.pending.push(() => {
-        const live2 = liveHash(job, raw);
-        rec.h = live2.h; rec.n = live2.n;
-        if (job.kind === 'labels' || job.kind === 'categories') {
-          rec.pool_h = labelPool(c).map(t => djb2(pageText(t)));
-          rec.index_state = liveIndexState(job, raw);
-        }
+        const live2 = readBack(rec, job, raw);
         rec.result = live2.h === job.h ? 'written' : (threw ? 'write-threw' : (live2.n ? 'write-mismatch' : 'write-not-visible'));
         if (threw) rec.threw = threw;
       });
@@ -690,6 +704,9 @@ const LtFillLib = (function () {
       let entries = liveCatEntries(inputOf(raw));
       while (!entries.length && ck.now() - t0 < ctx.sw.render_wait_ms) { await ck.sleep(250); entries = liveCatEntries(inputOf(raw)); }
       if (!entries.length) { rec.result = 'categories-not-rendered'; return rec; }
+      // The wait yields: Lt may have locked the panel meanwhile.
+      if (readOnlyOf(raw) === true) { rec.result = 'read-only-refused'; return rec; }
+      if (lockedOf(raw)) { rec.result = 'locked-refused'; return rec; }
       if (entries.some(e => U(e.labelAnswerItems) === undefined)) { rec.result = 'occupancy-unknown-skipped'; rec.by = 'direct'; return rec; }
       if (livePlacements(inputOf(raw)).length) { rec.result = alreadyNew(job, raw) ? 'already-new' : 'occupied-skipped'; if (rec.result !== 'already-new') rec.by = 'direct'; return rec; }
       const pool = labelPool(c), cats = categoryPool(c);
@@ -699,6 +716,7 @@ const LtFillLib = (function () {
        * next unused copy, or the second move would take the first copy out of its bin. */
       const npool = pool.map(NT), used = new Set();
       for (const pl of job.placements) {
+        if (samePicture(npool, NT(pl.label))) { why = 'label-ambiguous'; break; }
         let li = npool.indexOf(NT(pl.label));
         while (li >= 0 && used.has(li)) li = npool.indexOf(NT(pl.label), li + 1);
         if (li < 0) { why = npool.includes(NT(pl.label)) ? 'label-copies-exhausted' : 'label-not-in-pool'; break; }
@@ -714,12 +732,7 @@ const LtFillLib = (function () {
       // The third argument is required: without it addAnswer throws after the write lands.
       for (const [li, ci] of calls) { if (!write(inputOf(raw), () => tg.t.addAnswer(li, ci, {}))) threw++; }
       w.pending.push(() => {
-        const live2 = liveHash(job, raw);
-        rec.h = live2.h; rec.n = live2.n;
-        if (job.kind === 'labels' || job.kind === 'categories') {
-          rec.pool_h = labelPool(c).map(t => djb2(pageText(t)));
-          rec.index_state = liveIndexState(job, raw);
-        }
+        const live2 = readBack(rec, job, raw);
         rec.result = live2.h === job.h ? 'written' : (live2.n ? (threw ? 'write-threw' : 'write-mismatch') : 'write-not-visible');
         if (threw) rec.threw = threw;
       });
@@ -890,7 +903,7 @@ const LtFillLib = (function () {
     if (G.LtGuard && G.LtGuard.status().ok !== true) return {ok: false, fatal: 'guard-degraded', ...head};
     const fatal = (reason, extra) => Object.assign({ ok: false, fatal: reason }, head, extra || {}, { writes: 0, guard_trips: guardTrips() });
 
-    const loc = checkLocation(cfg, null);
+    const loc = await awaitLocation(cfg, null, ck, sw);
     if (loc.fatal) return fatal(loc.fatal, loc.run_in_url != null ? { run_in_url: loc.run_in_url } : {});
     if (!pagesWanted.length) return fatal('empty-batch');
     /* A batch needs a save calibration that holds on this page: LtNet present, a record of
@@ -986,7 +999,7 @@ const LtFillLib = (function () {
     // binds the full sha256 of the payload file on the host.
     if (cfg.source_payload_sha256) head.source_payload_sha16 = cfg.source_payload_sha256.slice(0, 16);
     if (G.LtGuard && G.LtGuard.status().ok !== true) return {ok: false, fatal: 'guard-degraded', ...head};
-    const loc = checkLocation(cfg, null);
+    const loc = await awaitLocation(cfg, null, ck, sw);
     if (loc.fatal) return Object.assign({ ok: false, fatal: loc.fatal }, head);
     const root = rootOf();
     if (!root) return Object.assign({ ok: false, fatal: 'no-lt-client' }, head);

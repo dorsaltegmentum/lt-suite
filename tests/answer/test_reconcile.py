@@ -137,8 +137,8 @@ def test_rebind_cli_is_atomic_and_never_reads_sheets(run_py,tmp_path):
 
 def test_digest_pin_repair_leaves_reconciled_bytes(run_py,tmp_path):
     p=tmp_path/'reconciled.json';p.write_bytes(R.read_bytes());before=p.read_bytes()
-    script=Path(__file__).resolve().parents[2]/'shared/ltcore/digest.py'
-    r=run_py(str(script),'--fix-pins',str(tmp_path))
+    script=Path(__file__).resolve().parents[2]/'tools/fix_pins.py'
+    r=run_py(str(script),str(tmp_path))
     assert r.returncode==0,r.stderr
     assert p.read_bytes()==before
 

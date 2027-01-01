@@ -40,5 +40,5 @@ Sources: [extensions](https://geminicli.com/docs/extensions/reference/), [MCP se
 
 The plugin's Node launcher reads `browser.adapter` at startup when the host expands its plugin folder.
 Choose Claude in Chrome for zero lt-chrome tools, or configure any Chromium browser through setup.
-If doctor reports the 0.1.0 fallback, install the stable launcher and merge its host snippet.
+If lt-chrome reports that it got no plugin folder, run `setup.py lt-chrome install` and merge the `setup.py lt-chrome snippet --host <host>` output.
 Restart after changes; see [browser adapters](../browser-adapters.md) for folders and loopback limits.

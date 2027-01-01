@@ -304,3 +304,15 @@ def test_pdf_theme_steps_an_accent_that_fails_and_keeps_its_hue():
     raw = P.derive_theme("catppuccin-latte", use_cache=False)["accents"]["blue"]
     assert P.contrast(raw, t["base"]) < P.TEXT_MIN       # Catppuccin's blue is 4.2:1 on Latte's base
     assert t["blue"] != raw and P.hue_gap(P.oklch(t["blue"])[2], P.oklch(raw)[2]) < 3.0
+
+
+def test_custom_palette_file_encoding(tmp_path):
+    from ltcore import palettes
+    text = ('[[palette]]\nid = "mine"\nmode = "light"\n[palette.roles]\n'
+            'background = "#ffffff"\ntext = "#000000"\n')
+    f = tmp_path / "p.toml"
+    f.write_bytes(text.encode("utf-8-sig"))
+    assert "mine" in palettes.load_custom(f)
+    f.write_bytes(text.encode("utf-16"))
+    with pytest.raises(palettes.PaletteError, match="not UTF-8"):
+        palettes.load_custom(f)

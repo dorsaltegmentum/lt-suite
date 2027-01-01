@@ -6,11 +6,11 @@ Describe configured source tiers, citation requirements and answer quarantine.
 
 # Provenance for proposed answers
 
-Read `tiers.tier` from the effective config before researching. Each entry supplies
-`id`, `label`, `tag_template`, `requires_accessed`, `issuer_order` and `access_note`.
-Follow their configured order. Defaults cover course material, licensed references,
-published guidance and peer-reviewed literature. The numeric tier records source class;
-changing its display label changes no citation requirement.
+`draft.py brief` prints each `tiers.tier` entry: id, label, whether to record the access
+date, issuer order and access note. Follow the printed order; an unprinted key is unset.
+Defaults cover course material, licensed references, published guidance and peer-reviewed
+literature. The numeric tier records source class; changing its display label changes no
+citation requirement.
 
 Use `tiers.reference_set` for preferred references, `tiers.fallback_sources` for the
 search sequence after course material, and `tiers.framing` for jurisdiction framing.
@@ -64,30 +64,7 @@ An identifier's valid syntax alone proves no support. Confirm that it identifies
 claimed paper and that the paper supports the claim. Delete unresolvable citations
 and unsupported claims rather than hedging their wording.
 
-## Quarantine and model-answer policy
+## Model answer
 
-Never open evaluation `reference*.json` files or prior-answer files while drafting.
-Reject requests to inspect them before reading any part of them. A file marked
-`never_load_into_drafting_context` stays outside the drafting context.
-Style can come from explicit user preferences and the published answer schema.
-
-Scan the configured notes graph recursively with `scan_quarantine.py` before citing it.
-The property named by `notes.stamp_property` identifies module output exactly.
-Long verbatim capture-text probes also flag older output and possible quoted material.
-Surface each path, reason and evidence; exclude findings pending review.
-Stamped output remains quarantined across module IDs, preventing earlier generated
-answers from becoming source authority. Unmarked lecture notes remain eligible.
-
-`model_answer.read` defaults to true. Separately supplied permitted key material may use
-`source_id: "lt-model-answer"`; false forbids reading or citing it. This permission does
-not override a reference file's quarantine marker. Captures retain no answer-key fields,
-and the drafting skill never opens Lt to fetch a key. Claims still require researched
-provenance and conflicts still reach the user's packet.
-
-
-## Check Answer
-
-Reconciliation uses four segment origins: draft (verbatim source segments), research (new resolving citations), lt (a Correct ledger press with no tier), and reconcile (connective prose only). Every original segment is kept once or dropped once with a reason. Disputes require a quoted source contradicting Lt, with no supporting source at an equal or higher tier. Feedback alone becomes a note until research establishes that source contradiction.
-
-Never cite `check-answer.json`, `reconcile-worklist.json` or `reconciled.json` as research sources.
-These run artifacts hold Lt feedback or derived answers and supply no research tier.
+Permitted, separately supplied key material uses `source_id: "lt-model-answer"`. Claims still
+need researched provenance. Never open Lt to fetch a key. Reference files stay quarantined.

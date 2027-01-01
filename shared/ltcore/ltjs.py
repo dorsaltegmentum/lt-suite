@@ -10,7 +10,7 @@ forbidden routes, adds ``guard_trips`` to the receipt and turns a throw into a r
 Forms:
   expression  ``await (async () => {...})();`` for tools that evaluate text (Claude in Chrome
               ``javascript_tool``, the DevTools console). It ends in a top-level await.
-  function    ``async () => {...}`` for tools that call a function (chrome-devtools-mcp
+  function    ``async () => {...}`` for tools that call a function (lt-chrome
               ``evaluate_script`` with ``sourcePath``, Playwright MCP ``browser_evaluate``).
   --stub      gzip base64 carries a parameterized body verified before execution through new Function.
   --cache     load compressed code from origin storage and request payload on misses.
@@ -30,21 +30,25 @@ skill folder this file sits in (``<skill>/scripts/browser/<name>.js``, then
 CLI:
     python3 ltjs.py render <name|file> [--form expression|function] [--stub|--no-stub]
             [--arg k=v ...] [--arg-json k=<json> ...] [--args-file F.json] [--file PATH]
+            [--module module.json [--answers answers.json]]
             [--plan plan.json] [--net|--no-net] [--out-dir D] [--config F] [--data-dir D]
-    python3 ltjs.py check-url [--plan plan.json] [--from <current tab URL>] [--config F] <url>
+            [--with-guard] [--brief]
+    python3 ltjs.py adapter <host>
+    python3 ltjs.py check-url [--plan plan.json] --from <current tab URL> [--config F] <url>
     python3 ltjs.py check-upload [--config F] [--data-dir D] <path>
 
-render prints {"path", "sha256", "form", "bytes", ...}. Exit codes: render 0 written,
+render prints {"path", "sha256", "form", "bytes", ...}; --with-guard adds the guard's own
+metadata as "guard_script", and --brief prints one short line per file instead. Exit codes: render 0 written,
 1 refused (upload check), 2 usage, missing script, bad plan or unsafe output folder, 4
 model_answer.js while model_answer.read is false. check-url 0 allowed, 1 forbidden, 2 error
 (also forbids). check-upload 0 allowed, 1 refused, 2 error.
 
 check-url maps URL page numbers to flow positions through the plan's own map (route numbers
-count content pages only, and a Background page at /run/background has none). With --from it
-also refuses a move that would pass a checkpoint page or the stop on the way, in either
+count content pages only, and a Background page at /run/background has none). It also refuses
+a move from the --from URL that would pass a checkpoint page or the stop on the way, in either
 direction. A plan from a capture without route_source, or a plan without the route_source
 key (built before measured routes), maps no route: every page URL fails with
-recapture-needed. Two pages on one route make it a bad plan.
+recapture-needed. Two pages on one route, or no stop_before_page key, make it a bad plan.
 
 Rendered files go to a folder only this user can open: --out-dir, else browser.js_tmp_dir,
 else ``<OS temp>/lt-suite-js-<uid>`` (``lt-suite-js`` where there are no uids). The folder
@@ -61,21 +65,18 @@ if __name__ == "__main__" and not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import argparse  # noqa: E402
-import base64  # noqa: E402
-import gzip  # noqa: E402
-import hashlib  # noqa: E402
 import json  # noqa: E402
 import os  # noqa: E402
 import re  # noqa: E402
-import secrets  # noqa: E402
 import stat  # noqa: E402
-import tempfile  # noqa: E402
-from typing import Any, Mapping  # noqa: E402
+from functools import lru_cache  # noqa: E402
+from typing import TYPE_CHECKING, Any, Mapping  # noqa: E402
 from urllib.parse import parse_qs, urlsplit  # noqa: E402
 
-from ltcore import config as config_mod  # noqa: E402
-from ltcore import store as store_mod  # noqa: E402
 from ltcore import __version__  # noqa: E402
+
+if TYPE_CHECKING:  # config, store, hashlib, gzip and the like load on first use, so start-up stays short
+    from ltcore import config as config_mod
 
 NEEDS = ["browser/lt_guard.js", "browser/lt_net.js", "browser/guard.js", "browser/cache_status.js"]
 
@@ -89,8 +90,8 @@ MAX_UPLOAD = 8 * 1024 * 1024
 MAGIC = {b"\x89PNG\r\n\x1a\n": "image/png", b"\xff\xd8\xff": "image/jpeg"}
 NAME_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_-]{0,63}$")
 ARG_KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,63}$")
-RUN_RE = re.compile(r"^/i/([^/]+)/student/courses/(\d+)/runs/(\d+)/run/(.*)$")
-PAGE_RE = re.compile(r"^page/([1-9]\d*)$")
+RUN_RE = re.compile(r"^/i/([^/]+)/student/courses/(\d+)/runs/(\d+)/run/(.*)$", re.ASCII)
+PAGE_RE = re.compile(r"^page/([1-9]\d*)$", re.ASCII)
 PREVIEW_RE = re.compile(r"/preview(/|$)", re.I)
 FILL_NAMES = {"fill_lib", "confirm_dialog", "upload", "check_answer"}
 FILL_PREFIXES = ("_fill-", "_verify-", "_check-", "_replace-", "_calibrate-")
@@ -103,7 +104,7 @@ CACHEABLE_BROWSER_NAMES = frozenset({
 STATUS_NAMES = ("guard", "capture", "fetch_media", "fill_runner", "confirm_dialog", "upload",
                 "model_answer", "ping")
 # Characters of lt-suite entries kept in Lt's localStorage. Lt writes there too, so this stays
-# far below the origin's quota; every shipped body together is about 270,000 characters.
+# far below the origin's quota; the 9 scripts the skills render total about 350,000 characters.
 CACHE_BUDGET = 512 * 1024
 FETCH_MS = 8000                 # the loader's deadline for one body server request
 MAX_SERVED = 1024 * 1024        # longest gzip base64 text the loader accepts from the server
@@ -130,8 +131,8 @@ EXIT_OK, EXIT_REFUSED, EXIT_USAGE, EXIT_MODEL_ANSWER = 0, 1, 2, 4
 # and current(). Captures without it numbered URLs by content ordinal, and nothing in them
 # reliably marks a Background page, so every such capture's routes are refused.
 ROUTE_SOURCES = frozenset({"datakey+location"})
-RECAPTURE = ("Re-capture the module with the current lt-module-capture (one read-only capture "
-             "call with --arg module_only=true), then rebuild the plan.")
+RECAPTURE = ("Re-capture the module with the current lt-module-capture (run capture.py --module-only; "
+             "by the tool route, render capture with --arg module_only=true), then rebuild the plan.")
 LEGACY_CAPTURE = (
     "this capture predates measured routes (no route_source). It numbered /run/page/<n> by "
     "content ordinal, which points one page late after a Background page and can land past a "
@@ -139,6 +140,58 @@ LEGACY_CAPTURE = (
 LEGACY_PLAN = (
     "this plan has no route_source key, so it was built before measured routes and its "
     "/run/page/<n> URLs may point one page late, past a Checkpoint. " + RECAPTURE)
+
+
+# One host's verb mapping, printed by ``adapter <host>`` so an agent reads only its own.
+_LT_CHROME = """lt-chrome
+tab: list_pages, then select_page on the existing Lt tab. No tool opens a tab.
+navigate: navigate_page type="url" handleBeforeUnload="dismiss". Never pass initScript. Tab did not move: a save is pending; verify in a new tab.
+eval_file: evaluate_script with sourcePath=<path>, format="function". Render with --form function --no-stub.
+upload: page JavaScript through eval_file.
+screenshot: take_screenshot filePath=<file>.
+Both paths must be absolute. Never add an input tool."""
+_INLINE = """Inline protocol (render --cache sends a loader; the page cache or body server holds the code):
+1. Render with --cache, run the file's exact text, read the receipt.
+2. On need:"payload", render again with --stub instead of --cache; keep form, arguments, plan and net flags. For a large payload add --chunk-bytes 20000, run each chunk in order, and compare its {i,len,sha16} receipt with the printed one. Stop on any mismatch and render a fresh set.
+3. Run the stub at the top-level path. Its receipt is the target's receipt.
+4. Start every later call at step 1. A miss ran nothing.
+Fill, verify, check and probe: the loader is calls[].rendered in scripts.json (calibrate: scripts_calibrate.json). On a miss, run that call's runner_payload.chunks in order, then runner_payload.path once. check and check-verify print the same under payload.
+reason: not-cached, storage-blocked, cache-corrupt (entry removed), not-cacheable (generated code), server-unreachable, server-timeout, server-http-<status>, server-mismatch, server-too-large; policy-<reason> names the plan policy. All continue at step 2.
+fatal stub-no-decompression: render --stub --no-compress. Never drop the SHA-256 check or type page code by hand."""
+ADAPTER_TEXT = {
+    "claude-in-chrome": """Claude in Chrome
+tab: tabs_context_mcp; pick the existing Lt tab.
+navigate: navigate.
+eval_file: javascript_tool with the rendered text. Render with --form expression --cache.
+upload: page JavaScript through eval_file.
+screenshot: computer, action screenshot only. Never computer clicks or typing, form_input or find in the Lt tab.
+Strings truncate near 950 characters and objects past 4 levels. An un-awaited promise returns {}; keep the top-level await.
+""" + _INLINE,
+    "lt-chrome": _LT_CHROME,
+    "antigravity": _LT_CHROME + "\nAntigravity: each tool call stops after 180 s.",
+    "playwright-mcp": """Playwright MCP 0.0.83 with --extension
+tab: browser_tabs list, then select.
+navigate: browser_navigate.
+eval_file: browser_evaluate with the rendered function text (its filename parameter is an output file). Render with --form function --cache.
+upload: page JavaScript through eval_file.
+screenshot: browser_take_screenshot.
+Use no other tool except browser_wait_for.
+""" + _INLINE,
+    "manual-paste": """Manual paste
+tab, navigate, screenshot: the user does them; navigate only after check-url exits 0.
+eval_file: the user pastes the rendered text into the DevTools console and returns the JSON. Render with --form expression --cache.
+upload: check-upload first; then the user uploads the image.
+Wait for each receipt.
+""" + _INLINE,
+}
+for _host in ("chrome-devtools-mcp", "codex", "gemini", "copilot", "vscode", "cursor"):
+    ADAPTER_TEXT[_host] = _LT_CHROME
+for _host in ADAPTER_TEXT:
+    ADAPTER_TEXT[_host] += """
+Verify in a new tab: check-url exit 0, ask the user to open that page in a new tab, select it, guard next. Reloading the filling tab can cancel its save.
+One run at a time, no parallel requests; never enumerate courses or runs."""
+ADAPTER_TEXT["auto"] = ("Use the first your host offers: claude-in-chrome, lt-chrome, playwright-mcp, manual-paste.\n"
+                        "Then run: ltjs.py adapter <that name>")
 
 
 class RenderRefused(Exception):
@@ -201,6 +254,7 @@ def default_form(cfg: "config_mod.Config | None") -> tuple[str, bool]:
 
 def default_js_dir() -> Path:
     """``<OS temp>/lt-suite-js-<uid>``; ``lt-suite-js`` on systems without uids."""
+    import tempfile
     uid = os.getuid() if hasattr(os, "getuid") else None
     return Path(tempfile.gettempdir()) / ("lt-suite-js" if uid is None else f"lt-suite-js-{uid}")
 
@@ -256,6 +310,12 @@ def _no(reason: str, idx: int | None = None) -> dict:
     return {"allowed": False, "reason": reason, "page_index": idx}
 
 
+def hide_login(text: str) -> str:
+    """``text`` with everything between a URL scheme and its last ``@`` hidden. Printed results
+    reach the host's logs, and credentials never do."""
+    return re.sub(r"(\w+://|https?:).*@", r"\1***@", text, flags=re.I | re.S)
+
+
 def make_origin(scheme: str, host: str, port: int | None) -> str:
     host = host.lower()
     if ":" in host:
@@ -272,11 +332,11 @@ def normalize_origin(value: str) -> str:
         u = urlsplit(value.strip())
         port = u.port
     except ValueError as exc:
-        raise PlanError(f"origin {value!r} is not a URL: {exc}") from None
+        raise PlanError(hide_login(f"origin {value!r} is not a URL: {exc}")) from None
     scheme = u.scheme.lower()
     if scheme not in ("http", "https") or not u.hostname or u.username or u.password \
             or u.path not in ("", "/") or u.query or u.fragment:
-        raise PlanError(f"origin {value!r} must look like https://host[:port] with no path")
+        raise PlanError(hide_login(f"origin {value!r} must look like https://host[:port] with no path"))
     return make_origin(scheme, u.hostname, port)
 
 
@@ -441,7 +501,7 @@ def decide(url: str, policy: Mapping[str, Any], from_url: str | None = None) -> 
 
 def load_plan(path: str | os.PathLike) -> dict:
     try:
-        with open(path, encoding="utf-8") as fh:
+        with open(path, encoding="utf-8-sig") as fh:
             doc = json.load(fh)
     except OSError as exc:
         raise PlanError(f"{path}: cannot read: {exc.strerror or exc}") from None
@@ -455,7 +515,7 @@ def load_plan(path: str | os.PathLike) -> dict:
 def _int(v: Any, what: str, *, minimum: int = 0) -> int:
     if isinstance(v, bool):
         raise PlanError(f"{what} must be an integer, got {v!r}")
-    if isinstance(v, str) and v.isdigit():
+    if isinstance(v, str) and v.isascii() and v.isdigit():
         v = int(v)
     if not isinstance(v, int) or v < minimum:
         raise PlanError(f"{what} must be an integer >= {minimum}, got {v!r}")
@@ -469,7 +529,7 @@ def _route(v: str, what: str) -> str:
     r = r.rstrip("/")
     if not r or any(c.isspace() for c in r):
         raise PlanError(f"{what}: {v!r} is not a route")
-    m = re.match(r"^(page|checkpoint)/0*(\d+)$", r)
+    m = re.match(r"^(page|checkpoint)/0*(\d+)$", r, re.ASCII)
     return f"{m.group(1)}/{int(m.group(2))}" if m else r
 
 
@@ -542,7 +602,9 @@ def policy_from_plan(plan: Mapping[str, Any] | None, origin: str | None = None,
     for k in ("course_id", "run_id"):
         v = plan.get(k, lesson.get(k))
         pol[k] = None if v is None else _int(v, k)
-    sb = plan.get("stop_before_page")
+    if "stop_before_page" not in plan:  # null says no stop was found; no key says nobody looked
+        raise PlanError("the plan has no stop_before_page key, so its checkpoints are unmapped. Rebuild the plan.")
+    sb = plan["stop_before_page"]
     pol["stop_before_page"] = None if sb is None else _int(sb, "stop_before_page", minimum=1)
 
     never = plan.get("never_navigated")
@@ -662,6 +724,19 @@ def policy_from_plan(plan: Mapping[str, Any] | None, origin: str | None = None,
     return pol
 
 
+def _shown(url: Any) -> str:
+    """``url`` as scheme, host and path: user info, query and fragment can hold credentials."""
+    try:
+        u = urlsplit(url)
+        if u.scheme.lower() in ("http", "https") and u.hostname:
+            if "@" in u.path + u.query + u.fragment:  # a raw / ? or # in a password ends the host early
+                return f"{u.scheme}://***"
+            return f"{u.scheme}://{u.netloc.rpartition('@')[2]}{u.path}"
+    except (ValueError, TypeError, AttributeError):
+        pass
+    return "<not an http(s) URL>"
+
+
 def check_url(url: str, plan: Mapping[str, Any] | None, *, origin: str | None = None,
               instance: str | None = None, from_url: str | None = None) -> tuple[int, dict]:
     """(exit code, result). 0 allowed, 1 forbidden, 2 error (bad plan, bad --from URL or no
@@ -672,12 +747,12 @@ def check_url(url: str, plan: Mapping[str, Any] | None, *, origin: str | None = 
     except PlanError as exc:
         return EXIT_USAGE, {"allowed": False, "reason": "bad-plan", "error": str(exc), "page_index": None}
     r = decide(url, pol, from_url)
-    r["url"] = url
+    r["url"] = _shown(url)
     if r["reason"] == "no-origin":
         r["error"] = "lt.origin is not set and the plan has no origin"
         return EXIT_USAGE, r
     if r["reason"] == "bad-from-url":
-        r["error"] = f"--from {from_url!r} is not a URL"
+        r["error"] = f"--from {_shown(from_url)} is not a URL; pass the tab's current URL"
         return EXIT_USAGE, r
     if r["reason"] == "recapture-needed":
         r["error"] = pol["route_refusal"]
@@ -738,9 +813,43 @@ def check_upload(path: str | os.PathLike, data_dir: str | os.PathLike, *,
     if mime is None:
         res["reason"] = "not a PNG or JPEG file (magic bytes)"
         return EXIT_REFUSED, res, None
+    import hashlib
     res.update({"ok": True, "reason": "ok", "bytes": len(data), "type": mime,
                 "sha256": hashlib.sha256(data).hexdigest()})
     return EXIT_OK, res, data
+
+
+def upload_binding(panel: Any, module: str | os.PathLike, answers: str | os.PathLike | None, store,
+                   name: str | None = None) -> dict:
+    """upload.js arguments from the capture: the run, and the single-attempt flag when approvals.json
+    holds the user's approval of this item's current draft and that draft names the image ``name``.
+    Raises RenderRefused otherwise."""
+    from ltcore import approvals
+    try:
+        mod, ans = (json.loads(Path(p).read_text(encoding="utf-8-sig")) if p else {} for p in (module, answers))
+        found = [i for p in mod["pages"] for i in p["items"] if str(i["panel_key"]) == str(panel)]
+        singles = {i["item_id"] for i in found if i.get("attempts") == "single"}
+        out = {"run_id": mod["run_id"]}
+        if not found:
+            raise approvals.ApprovalError(f"panel {panel!r} is not in {module}")
+        if singles:
+            drafts = [a for a in ans.get("items", []) if a["item_id"] in singles]
+            got = approvals.check(mod, {**ans, "items": drafts}, store.approvals_path(mod["module_id"]))
+            if any("draft_digest" not in got.get(i, {}) for i in singles):
+                raise approvals.ApprovalError(f"{', '.join(sorted(singles))}: single-attempt; ask the user, record "
+                                              "the reply with emit_fill.py approve, and pass --answers")
+            # asset_refs holds file names or paths, no digest, so the name is what an approval can bind.
+            named = {Path(str(ref)).name for a in drafts for ref in a.get("asset_refs") or []}
+            if name is not None and name not in named:
+                raise approvals.ApprovalError(f"the approved draft names {', '.join(sorted(named)) or 'no image'} in "
+                                              f"asset_refs, not {name}; upload that file, or change asset_refs and "
+                                              "ask the user again")
+            out["single_attempt_approved"] = True
+        return out
+    except approvals.ApprovalError as exc:
+        raise RenderRefused(EXIT_REFUSED, f"upload refused: {exc}") from None
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise RenderRefused(EXIT_USAGE, f"--module or --answers is unreadable: {exc!r}") from None
 
 
 # --------------------------------------------------------------------------- render
@@ -835,8 +944,12 @@ def policy_by_hash(policy: Mapping[str, Any] | None) -> bool:
     return len(policy_text(policy)) > POLICY_INLINE_MAX
 
 
+@lru_cache(maxsize=4)
 def _payload(inner: str, compress: bool = True) -> tuple[str, str]:
     """Encode rendered bytes without changing their contents before the integrity check."""
+    import base64
+    import gzip
+    import hashlib
     raw = inner.encode("utf-8")
     packed = gzip.compress(raw, compresslevel=9, mtime=0) if compress else raw
     return base64.b64encode(packed).decode("ascii"), hashlib.sha256(raw).hexdigest()
@@ -993,6 +1106,7 @@ def _form_text(fn: str, form: str) -> str:
 
 def chunk_text(payload: str, want: str, i: int, form: str) -> str:
     """Append one verified chunk in order and return its measured transfer receipt."""
+    import hashlib
     digest = hashlib.sha256(payload.encode("ascii")).hexdigest()
     fn = "\n".join([
         "async () => {",
@@ -1095,8 +1209,27 @@ def render_fill_call(target: str, *, args: Mapping[str, Any], **options) -> dict
     return info
 
 
+def _delete_old(folder: Path) -> None:
+    """Delete rendered files older than a day: fill files hold drafted answers."""
+    import time
+    private_dir(folder)
+    with os.scandir(folder) as entries:
+        for e in entries:
+            try:
+                if (re.fullmatch(r".+-[0-9a-f]{8}-[0-9a-f]{8}\.js", e.name) and e.is_file(follow_symlinks=False)
+                        and time.time() - e.stat(follow_symlinks=False).st_mtime > 86400):
+                    os.unlink(e.path)
+            except OSError:
+                pass
+
+
+WRITTEN: list[Path] = []   # every file _write created in this process, so a caller can delete its own
+
+
 def _write(out_dir: Path, name: str, text: str) -> tuple[Path, str]:
     """Write a new file ``<name>-<sha8>-<random8>.js`` with mode 0600; never follow or reuse."""
+    import hashlib
+    import secrets
     data = text.encode("utf-8")
     digest = hashlib.sha256(data).hexdigest()
     private_dir(out_dir)
@@ -1104,9 +1237,11 @@ def _write(out_dir: Path, name: str, text: str) -> tuple[Path, str]:
              | getattr(os, "O_BINARY", 0))
     for _ in range(8):
         path = out_dir / f"{_safe_name(name)}-{digest[:8]}-{secrets.token_hex(4)}.js"
+        WRITTEN.append(path)   # before the file exists: a signal can end the process at any line
         try:
             fd = os.open(path, flags, 0o600)
         except FileExistsError:
+            WRITTEN.pop()
             continue
         try:
             with os.fdopen(fd, "wb") as fh:
@@ -1135,7 +1270,7 @@ def body_server(cfg: "config_mod.Config | None") -> str:
 
 def bodies_dir(cfg: "config_mod.Config | None", data_dir: str | os.PathLike | None = None) -> Path:
     """``<data>/js-bodies``: the folder the body server reads."""
-    root = Path(data_dir) if data_dir is not None else store_mod.Store(cfg).data_dir
+    root = Path(data_dir) if data_dir is not None else _store(cfg).data_dir
     return Path(os.path.abspath(os.path.expanduser(str(root)))) / BODY_DIR
 
 
@@ -1176,6 +1311,7 @@ def publish(directory: Path, b64: str, want: str) -> Path:
 
 def status_expect(names: list[str], *, form: str, cfg: "config_mod.Config | None") -> dict[str, str]:
     """{name: body sha256} for cache_status: what each name's loader in ``form`` asks for."""
+    import hashlib
     out: dict[str, str] = {}
     for n in names:
         if n == "model_answer" and cfg is not None and cfg.get("model_answer.read", True) is False:
@@ -1197,6 +1333,7 @@ def render(target: str, *, form: str | None = None, stub: bool | None = None,
            plan: Mapping[str, Any] | str | os.PathLike | None = None,
            cfg: "config_mod.Config | None" = None, out_dir: str | os.PathLike | None = None,
            file: str | os.PathLike | None = None, data_dir: str | os.PathLike | None = None,
+           module: str | os.PathLike | None = None, answers: str | os.PathLike | None = None,
            cwd: str | os.PathLike | None = None, compress: bool = True,
            cache: bool = False, chunk_bytes: int | None = None) -> dict:
     """Render ``target`` to ``<out_dir>/<name>-<sha8>.js`` and describe the file.
@@ -1232,14 +1369,21 @@ def render(target: str, *, form: str | None = None, stub: bool | None = None,
     for k in a:
         if not ARG_KEY_RE.match(str(k)):
             raise RenderRefused(EXIT_USAGE, f"argument name {k!r} must be letters, digits and _")
+    if "single_attempt_approved" in a:
+        raise RenderRefused(EXIT_USAGE, "single_attempt_approved comes only from a recorded approval: "
+                                        "pass --module and --answers")
     if file is not None:
         if data_dir is None:
-            data_dir = store_mod.Store(cfg).data_dir
+            data_dir = _store(cfg).data_dir
         code, res, data = check_upload(file, data_dir, cwd=cwd)
         if code != EXIT_OK or data is None:
             raise RenderRefused(EXIT_REFUSED, f"upload refused: {res.get('reason')} ({res.get('path')})")
+        import base64
         a["file"] = {"name": Path(res["path"]).name, "type": res["type"], "bytes": res["bytes"],
                      "sha256": res["sha256"], "b64": base64.b64encode(data).decode("ascii")}
+    if module is not None:
+        a.update(upload_binding(a.get("panel"), module, answers, _store(cfg, data_dir=data_dir),
+                                Path(file).name if file is not None else None))
     if isinstance(plan, (str, os.PathLike)):
         plan = load_plan(plan)
     origin = cfg.get("lt.origin", "") if cfg is not None else ""
@@ -1269,6 +1413,8 @@ def render(target: str, *, form: str | None = None, stub: bool | None = None,
                          compress=compress, cache=cache, chunked=chunk_bytes is not None,
                          cacheable=cacheable, server=server or None)
     directory = out_dir_for(cfg, out_dir)
+    if directory == out_dir_for(cfg):  # Files under another --out-dir belong to a run.
+        _delete_old(directory)
     body_hash = None
     chunks = []
     if stub:
@@ -1306,7 +1452,7 @@ def _parse_args(a: argparse.Namespace) -> dict:
     out: dict[str, Any] = {}
     if a.args_file:
         try:
-            with open(a.args_file, encoding="utf-8") as fh:
+            with open(a.args_file, encoding="utf-8-sig") as fh:
                 doc = json.load(fh)
         except (OSError, ValueError) as exc:
             raise RenderRefused(EXIT_USAGE, f"--args-file {a.args_file}: {exc}") from None
@@ -1326,10 +1472,19 @@ def _parse_args(a: argparse.Namespace) -> dict:
             out[k] = json.loads(v)
         except ValueError as exc:
             raise RenderRefused(EXIT_USAGE, f"--arg-json {k}: not JSON: {exc}") from None
+    if out.get("transport") == "return":
+        raise RenderRefused(EXIT_REFUSED, "transport=return hands the submitted answers to the caller; "
+                                          "only capture.py uses it")
     return out
 
 
+def _store(cfg: "config_mod.Config | None", **options):
+    from ltcore import store
+    return store.Store(cfg, **options)
+
+
 def _load_cfg(path: str | None, *, required: bool = True) -> "config_mod.Config | None":
+    from ltcore import config as config_mod
     try:
         return config_mod.load(path)
     except config_mod.ConfigError as exc:
@@ -1340,6 +1495,15 @@ def _load_cfg(path: str | None, *, required: bool = True) -> "config_mod.Config 
 
 def _emit(obj: dict) -> None:
     print(json.dumps(obj, ensure_ascii=False))
+
+
+def _brief(info: dict, verb: str = "eval_file") -> None:
+    """One line per file to run, in run order: ``<name> <path> <sha256, 12 hex> <next verb>``."""
+    for c in info["chunks"]:
+        print(f"chunk {c['i']} {c['path']} len={c['len']} sha16={c['sha16']} {verb}")
+    print(f"{info['name']} {info['path']} {info['sha256'][:12]} {verb}")
+    if info.get("body_server_error"):
+        print(f"ltjs render: body server off: {info['body_server_error']}", file=sys.stderr)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -1364,17 +1528,23 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--arg-json", action="append", metavar="K=JSON", help="JSON argument")
     r.add_argument("--args-file", help="JSON object of arguments")
     r.add_argument("--file", help="PNG or JPEG inside the data folder to embed (upload)")
+    r.add_argument("--module", help="module.json of the run (upload)")
+    r.add_argument("--answers", help="answers.json with the approval of a single-attempt item (upload)")
     r.add_argument("--plan", help="fill plan; bakes the navigation rules into the guard")
     r.add_argument("--net", dest="net", action="store_true", default=None, help="prepend lt_net.js")
     r.add_argument("--no-net", dest="net", action="store_false")
     r.add_argument("--out-dir", help="default browser.js_tmp_dir, else <OS temp>/lt-suite-js")
     r.add_argument("--config", help="config file")
+    r.add_argument("--with-guard", action="store_true",
+                   help="also write the guard, with the same plan, form and flags, to run first")
+    r.add_argument("--brief", action="store_true",
+                   help="print '<name> <path> <sha12> <next verb>' per file instead of JSON")
     r.add_argument("--data-dir", help="data folder (for --file, and js-bodies/ with browser.body_server)")
 
     c = sub.add_parser("check-url", help="may the agent navigate to this URL?")
     c.add_argument("url")
     c.add_argument("--plan", help="fill plan (without one every page URL is forbidden)")
-    c.add_argument("--from", dest="from_url", metavar="URL",
+    c.add_argument("--from", dest="from_url", metavar="URL", required=True,
                    help="the tab's current URL; refuses a move past a checkpoint page or the stop")
     c.add_argument("--config", help="config file")
 
@@ -1383,16 +1553,28 @@ def main(argv: list[str] | None = None) -> int:
     u.add_argument("--config", help="config file")
     u.add_argument("--data-dir", help="data folder")
 
+    d = sub.add_parser("adapter", help="print one browser host's verb mapping")
+    d.add_argument("host", choices=sorted(ADAPTER_TEXT))
+
     a = ap.parse_args(argv)
+
+    if a.cmd == "adapter":
+        print(ADAPTER_TEXT[a.host])
+        return EXIT_OK
 
     if a.cmd == "render":
         try:
+            if a.with_guard and resolve_target(a.target)[1] == "guard":
+                raise RenderRefused(EXIT_USAGE, "--with-guard needs a page script other than guard")
             cfg = _load_cfg(a.config)
-            data_dir = (store_mod.Store(cfg, data_dir=a.data_dir).data_dir
+            data_dir = (_store(cfg, data_dir=a.data_dir).data_dir
                         if a.file or a.data_dir else None)
-            info = render(a.target, form=a.form, stub=a.stub, args=_parse_args(a), net=a.net,
-                          plan=a.plan, cfg=cfg, out_dir=a.out_dir, file=a.file, data_dir=data_dir,
-                          compress=a.compress, cache=a.cache, chunk_bytes=a.chunk_bytes)
+            same = dict(form=a.form, stub=a.stub, plan=a.plan, cfg=cfg, out_dir=a.out_dir,
+                        data_dir=data_dir, compress=a.compress, cache=a.cache, chunk_bytes=a.chunk_bytes)
+            info = render(a.target, args=_parse_args(a), net=a.net, file=a.file, module=a.module,
+                          answers=a.answers, **same)
+            if a.with_guard:
+                info["guard_script"] = render("guard", **same)
         except RenderRefused as exc:
             print(f"ltjs render: {exc}", file=sys.stderr)
             return exc.code
@@ -1402,7 +1584,13 @@ def main(argv: list[str] | None = None) -> int:
         except OSError as exc:
             print(f"ltjs render: {exc}", file=sys.stderr)
             return EXIT_USAGE
-        _emit(info)
+        if not a.brief:
+            _emit(info)
+        elif a.with_guard:
+            _brief(info["guard_script"])
+            _brief(info, "eval_file-if-guard-ok")
+        else:
+            _brief(info)
         return EXIT_OK
 
     if a.cmd == "check-url":
@@ -1411,13 +1599,13 @@ def main(argv: list[str] | None = None) -> int:
             try:
                 plan = load_plan(a.plan)
             except PlanError as exc:
-                _emit({"allowed": False, "reason": "bad-plan", "error": str(exc), "url": a.url})
+                _emit({"allowed": False, "reason": "bad-plan", "error": str(exc), "url": _shown(a.url)})
                 print(f"ltjs check-url: {exc}", file=sys.stderr)
                 return EXIT_USAGE
         try:
             cfg = _load_cfg(a.config)
         except RenderRefused as exc:
-            _emit({"allowed": False, "reason": "bad-config", "error": str(exc), "url": a.url})
+            _emit({"allowed": False, "reason": "bad-config", "error": str(exc), "url": _shown(a.url)})
             print(f"ltjs check-url: {exc}", file=sys.stderr)
             return EXIT_USAGE
         origin = cfg.get("lt.origin", "") if cfg is not None else ""
@@ -1435,7 +1623,7 @@ def main(argv: list[str] | None = None) -> int:
         except RenderRefused as exc:
             print(f"ltjs check-upload: {exc}", file=sys.stderr)
             return EXIT_USAGE
-        data_dir = store_mod.Store(cfg, data_dir=a.data_dir).data_dir
+        data_dir = _store(cfg, data_dir=a.data_dir).data_dir
         code, res, _ = check_upload(a.path, data_dir)
         res["data_dir"] = str(data_dir)
         _emit(res)

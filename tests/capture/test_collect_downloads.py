@@ -92,6 +92,15 @@ def test_an_existing_incoming_module_is_kept_and_the_new_one_numbered(tmp_path, 
     assert json.loads((incoming(tmp_path) / f"module-{MID}.1.json").read_text(encoding="utf-8"))["v"] == "second"
 
 
+def test_a_new_copy_is_numbered_above_the_highest_one_left(tmp_path, dl):
+    # A stamp by path frees the low numbers; the stamp by id takes the highest as newest.
+    put(incoming(tmp_path) / f"module-{MID}.1.json", {"module_id": MID, "v": "older"})
+    put(dl / f"module-{MID}.json", {"module_id": MID, "v": "newest"})
+    r = run(tmp_path, MID, "--downloads-dir", str(dl))
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert json.loads((incoming(tmp_path) / f"module-{MID}.2.json").read_text(encoding="utf-8"))["v"] == "newest"
+
+
 def test_a_reference_is_written_once(tmp_path, dl):
     cap = tmp_path / "data" / "captures"
     put(cap / f"reference-{MID}.json", {"module_id": MID, "v": "original"})
@@ -271,3 +280,16 @@ def test_collection_reports_pending_keys_for_resumable_downloads(tmp_path, dl):
     result = run(tmp_path, MID, '--downloads-dir', str(dl))
     assert result.returncode == 0, result.stdout + result.stderr
     assert 'page 3: pending_keys=u31' in result.stdout
+
+
+def test_transfer_works_without_fchmod(tmp_path, monkeypatch):
+    # Python 3.11 and 3.12 on Windows have no os.fchmod.
+    import importlib.util
+    path = Path(__file__).resolve().parents[2] / "skills/lt-module-capture/scripts/collect_downloads.py"
+    spec = importlib.util.spec_from_file_location("collect_under_test", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    monkeypatch.delattr(mod.os, "fchmod", raising=False)
+    (tmp_path / "a").write_bytes(b"x")
+    mod.transfer(tmp_path / "a", tmp_path / "in" / "a", "move", False)
+    assert (tmp_path / "in" / "a").read_bytes() == b"x"

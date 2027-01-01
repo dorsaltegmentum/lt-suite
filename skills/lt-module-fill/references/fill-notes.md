@@ -3,8 +3,9 @@
 `fill-notes.json` holds what only the operator saw during a fill run.
 `make_fill_report.py` reads it with `receipts.json` and writes `fill-report.json`.
 The schema is `scripts/_shared/schemas/fill-notes.schema.json`.
-`emit_fill.py payload` writes a template to `<run>/fill-notes.json` when the run has none.
-Edit that file as the run goes; never move a note to another file.
+`fill.py` creates it, sets `approval_mode` and builds the report, so a normal fill needs no edit.
+Edit it only for an exception: an item without a receipt, a waiver, a connection event, a
+time that differs. Never move a note to another file.
 
 ## A full example
 
@@ -32,13 +33,12 @@ Edit that file as the run goes; never move a note to another file.
 
 | Key | Rule |
 |---|---|
-| `approval_mode` | Required: `manual`, `auto` or `skip-all`, as the browser tool was supervised. The template leaves it null. |
+| `approval_mode` | Required: `manual`, `auto` or `skip-all`, as the browser tool was supervised. `fill.py --approval-mode` writes it and refuses a second value. |
 | `started_at`, `ended_at` | Optional. The defaults are the earliest bound payload `generated_at` (with no bound payload, the earliest payload in the run folder; the first receipt only when the run folder holds none) and the last receipt. A value that differs needs `times_reason`. A receipt observed before its own payload's `generated_at` refuses whatever the notes say. |
 | `times_reason` | Why a time differs. The report keeps it in `run_notes`. |
 | `items` | `{item_id: note}`. See below. |
 | `connection_events` | `{at, kind, detail}`. `kind` is one of `worker-idle`, `modal-block`, `navigation-timeout`, `screenshot-timeout`, `content-filter-block`. |
 | `user_decisions` | Waivers, each with its `approval_id` from `approvals.json`. |
-| `selector_events` | Selector ledger rows: `selector`, `item_type`, `outcome` (`hit` or `miss`), `recorded_at`. |
 | `boundary_reached`, `pages_filled`, `never_navigated` | Optional overrides of the plan's values. |
 | `run_notes` | Free text, one string per note. Every other key is refused. |
 
@@ -71,3 +71,17 @@ python3 "$SKILL_DIR/scripts/make_fill_report.py" --module <module.json> --answer
 It runs every report check, prints each problem at once, and writes nothing. Exit 0 means
 the report would be built; exit 3 lists the problems. Before the fill, every planned item
 shows as missing a receipt or a note.
+
+## Receipts and refusals
+
+- `record` binds each receipt to its payload. A missing or ambiguous payload refuses and lists the
+  candidates: pass `--payload <file inside the run folder>`.
+- A conflicting row for the same item and time refuses. Use `record --supersede` to correct rows
+  from the same verify receipt; otherwise record a new fresh-load verify.
+- An item without a receipt or a note stops the report with exit 3. A rejected report goes to
+  `fill-report.rejected.json`. Rebuild the report after every `emit_fill.py check`.
+- `emit_fill.py repin` accepts a changed `answers.json` only when every payload job whose latest receipt
+  binds that payload is unchanged. Jobs never written may change. Any other changed job needs a new
+  payload, fill and fresh-load verify. Repin each later folder with `--payload <its fill-payload.json>`.
+- Only `passed-single-approval`, `approval-manual-at-boundary` and `write-past-first-door` accept a
+  waiver: a `user_decisions` entry with its `approval_id` from `approvals.json`.

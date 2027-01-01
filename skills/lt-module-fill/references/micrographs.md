@@ -5,7 +5,7 @@ Use an `upload-and-annotate` panel for an annotated copy of the student's own mi
 The student captures one field from the slide viewer named by their course.
 Capture by hand or use the viewer's own export.
 
-Do not bulk-download tiles. The old `grab_slide_tiles.js` does not ship.
+Do not bulk-download tiles.
 
 ## Annotate offline
 
@@ -23,13 +23,6 @@ python3 "$SKILL_DIR/scripts/annotate_micrograph.py" --help-rules
 ```
 
 An empty naming-rule list adds no label style rules.
-
-The configuration also supplies `annotate.casing`, `annotate.ink`,
-`annotate.margin_fill` and `annotate.font_path`.
-
-The annotation script uses an existing `annotate.font_path` first.
-Otherwise it resolves the configured sans font through `ltcore.fonts`.
-Pillow's default font is the final fallback and emits a warning.
 
 Keep the marks inside the uploaded image.
 Lt's separate annotation overlay has no tested write path.
@@ -50,13 +43,18 @@ Keep that approval separate from the later mechanical confirmation.
 Render the upload script:
 
 ```bash
-python3 "$SKILL_DIR/scripts/_shared/ltcore/ltjs.py" render upload --arg panel=<key> --file <png>
+python3 "$SKILL_DIR/scripts/_shared/ltcore/ltjs.py" render upload --arg panel=<key> --file <png> --module <module.json> --answers <answers.json>
 ```
+
+A single-attempt item also needs its recorded approval (`emit_fill.py approve`), and `--file` must carry a
+file name from the approved draft's `asset_refs`. Approvals bind that name, not the image's bytes.
+The script refuses a read-only or locked panel, and a single-attempt one without that approval.
 
 Run the generated file through your browser tool's evaluate-file action.
 
 `$SKILL_DIR/scripts/browser/upload.js` sets the panel's own file input from embedded bytes.
 It clears `input.value` first and dispatches `change`. It never clicks.
+With no dialog the upload may still be running: keep that tab on the page and verify in a new tab.
 
 ## Accept one replacement dialog per upload
 
@@ -72,26 +70,14 @@ python3 "$SKILL_DIR/scripts/_shared/ltcore/ltjs.py" render confirm_dialog --args
 
 Run the generated file through your browser tool's evaluate-file action.
 
-The confirmation script reads the one visible dialog node and clicks in that node only.
-It checks the raw text against the deny list first, then the body text against the accept list.
-It refuses two or more visible dialogs, two OK buttons, and a dialog with no pending upload for
-the panel. Each accepted dialog binds one recorded upload. It never accepts dialogs in a loop.
-
-Lt dialogs share markup and button labels.
-Position, CSS classes and button order cannot identify a harmless replacement.
+The script accepts one dialog bound to that upload and refuses any other. Never loop it.
+Save its receipt and record it: `emit_fill.py record --module <module.json> --dialog <receipt>`.
 
 | Trap | Required action |
 |---|---|
 | A second dialog is open after the first is accepted. | Stop and report it. A dialog with no pending upload is refused, so it waits for the user. |
-| Setting the same file twice may produce no `change` event. | Clear `input.value` before setting the file. `upload.js` performs this step. |
 | Equal-size replacements preserve `presentedRatio`. | Verify replacement with `imageKey`. The ratio cannot distinguish images with equal dimensions. |
 | A dialog is unrecognised or commit-shaped. | Stop confirmation and report it. Never broaden matching from button labels alone. |
-
-The wait after the click is 6,000 ms. The receipt names the one request after the click that
-carried the uploaded file (a body part of exactly its size). Once `emit_fill.py record --dialog
-<receipt>` has calibrated the origin from such a request answered 2xx, the wait is the
-matching request plus a quiet window; a failed or 202 answer, or a request still open at the
-cap, reports `error` or `unconfirmed`.
 
 Read the upload result back and verify persistence from a fresh load.
 Do not infer success from a closed dialog or unchanged image dimensions.

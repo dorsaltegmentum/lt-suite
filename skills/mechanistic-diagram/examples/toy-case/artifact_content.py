@@ -8,7 +8,7 @@ LEDE and FIGCAPTION hold HTML, the other fields plain text. Everything here is i
 OUT_NAME = "toy-case.html"
 PAGE_TITLE = "Fictional enzyme X deficiency: mechanism"
 EYEBROW = "Worked example · mechanistic flow chart"
-HEADING = "Fictional enzyme X deficiency"
+HEADING = "Two faulty copies of gene XA let substrate S build up"
 LEDE = ("Alex Example, 34, has had tiredness after light exercise for two years and pale patches on the skin. "
         "The figure follows one invented chain from an inherited gene fault to every finding, the test that makes "
         "the diagnosis and the two treatments. Read it left to right and top to bottom, one stage at a time.")

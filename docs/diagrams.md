@@ -6,6 +6,16 @@
 
 The diagram skill produces editable draw.io files and SVG, PDF, PNG and HTML outputs.
 
+## Quick route
+
+`engine/quick.py CASE.txt` is the default. It reads one text file and writes an SVG, a one-page A4 PDF and a PNG.
+
+It needs Chrome, Edge or Chromium. The page loads nothing from the network, and the case text is data.
+
+The bundled elkjs places the boxes and arrows. Text under 7 pt is a failed check that names a stage to split after.
+
+Use a case folder for a time course, an illustration, a draw.io file or an interactive page.
+
 ## Case folders
 
 A case folder supplies `case.json` and Python files such as `content.py`, `layout.py` and `artifact_content.py`.

@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 dorsaltegmentum
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """ltcore.validate as a command and as a library: exit codes, schema inference,
-legacy fields, the model-answer setting and a missing jsonschema."""
+legacy fields, the model-answer setting and running without jsonschema."""
 from __future__ import annotations
 
 import json
@@ -75,6 +75,59 @@ def test_cli_exit_3_cases(run_py, tmp_path):
     assert r.returncode == 3 and "cannot load schema" in r.stderr
 
 
+def test_cli_module_that_is_not_an_object_is_exit_3(run_py, tmp_path):
+    listed = tmp_path / "module-list.json"
+    listed.write_text("[]", encoding="utf-8", newline="\n")
+    r = run_py("-m", "ltcore.validate", str(EX / "answers.example.json"), "--module", str(listed))
+    assert r.returncode == 3 and "not a JSON object" in r.stderr and "Traceback" not in r.stderr
+
+
+def test_fill_report_bound_to_answers_that_are_not_an_object_is_a_rail_error(tmp_path):
+    (tmp_path / "answers.json").write_text("[]", encoding="utf-8", newline="\n")
+    doc = json.loads((EX / "fill-report.example.json").read_text(encoding="utf-8"))
+    doc["source_answers"]["path"] = "answers.json"
+    module = json.loads((EX / "module.example.json").read_text(encoding="utf-8"))
+    res = validate.validate_doc(doc, "fill-report", module=module, base_dir=tmp_path)
+    assert res.exit_code == 1 and any("source_answers.sha256" in e for e in res.rail_errors)
+
+
+def test_help_names_every_inferred_prefix():
+    for prefix, _ in validate.SCHEMA_BY_PREFIX:
+        assert f"{prefix}*.json" in validate.__doc__, prefix
+
+
+def test_byte_order_mark_is_accepted(tmp_path):
+    raw = b"\xef\xbb\xbf" + (EX / "module.example.json").read_bytes()
+    (tmp_path / "module.example.json").write_bytes(raw)
+    assert validate.validate_file(tmp_path / "module.example.json").exit_code == 0
+
+
+@pytest.mark.parametrize("rel", ["z" * 400 + ".json", "~no-such-user/module.json"])
+@pytest.mark.parametrize("name, field", [("answers", "source_module"), ("fill-report", "source_answers")])
+def test_unusable_source_path_is_a_rail_error(name, field, rel):
+    doc = json.loads((EX / f"{name}.example.json").read_text(encoding="utf-8"))
+    doc[field]["path"] = rel
+    res = validate.validate_doc(doc, name, base_dir=EX)
+    assert res.exit_code == 1 and any("does not resolve" in e for e in res.rail_errors)
+
+
+def test_every_date_time_field_in_the_schemas_is_checked():
+    def names(node):
+        if isinstance(node, dict):
+            for key, sub in node.get("properties", {}).items():
+                if sub.get("format") == "date-time":
+                    yield key
+            for sub in node.values():
+                yield from names(sub)
+        elif isinstance(node, list):
+            for sub in node:
+                yield from names(sub)
+    found = {n for p in SCHEMAS.glob("*.schema.json")
+             for n in names(json.loads(p.read_text(encoding="utf-8")))}
+    assert "reconciled_at" in found
+    assert {n for n in found if len(validate.scan_timestamps({n: "yesterday"})) != 1} == set()
+
+
 def test_cli_schema_fail_is_exit_2(run_py, tmp_path):
     d = json.loads((EX / "module.example.json").read_text(encoding="utf-8"))
     del d["pages"]
@@ -84,12 +137,19 @@ def test_cli_schema_fail_is_exit_2(run_py, tmp_path):
     assert r.returncode == 2 and "SCHEMA FAIL" in r.stdout and "'pages' is a required" in r.stdout
 
 
-def test_missing_jsonschema_exits_3(run_py):
+def test_missing_jsonschema_exits_0(run_py):
     code = ("import sys; sys.modules['jsonschema'] = None\n"
             "from ltcore import validate\n"
             f"sys.exit(validate.main([{str(EX / 'module.example.json')!r}]))\n")
     r = run_py("-c", code)
-    assert r.returncode == 3 and "jsonschema" in r.stderr, r.stdout + r.stderr
+    assert r.returncode == 0, r.stdout + r.stderr
+
+
+def test_cli_unsupported_keyword_is_exit_3(run_py, tmp_path):
+    (tmp_path / "module.schema.json").write_text('{"multipleOf": 2}', encoding="utf-8", newline="\n")
+    r = run_py("-m", "ltcore.validate", str(EX / "module.example.json"), "--schemas-dir",
+               str(tmp_path))
+    assert r.returncode == 3 and "unsupported keyword 'multipleOf'" in r.stderr, r.stdout + r.stderr
 
 
 def test_import_needs_no_jsonschema(run_py):

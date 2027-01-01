@@ -525,6 +525,30 @@ def test_T25_cli_output_and_exit_contract(tmp_path, repo_root, run_py):
     assert __import__('ltcore.validate', fromlist=['infer_schema']).infer_schema('page-kinds-c1-r109.json') == 'page-kinds.schema.json'
 
 
+def test_classify_prints_one_line_per_page_and_json_on_request(tmp_path, repo_root, run_py):
+    put(tmp_path / 'sheets')
+    doc = module()
+    doc['pages'][0]['title'] = 'Quiz\npage 9  not-rat'
+    mod = tmp_path / 'module.json'
+    mod.write_text(json.dumps(doc), encoding='utf-8', newline='\n')
+    cfg = tmp_path / 'cfg.toml'
+    cfg.write_text('[rat]\nanswers_dir = "sheets"\ntrat = "ask"\n', encoding='utf-8', newline='\n')
+    cli = repo_root / 'skills/lt-module-answer/scripts/page_kinds.py'
+    args = [cli, 'classify', '--config', cfg, '--data-dir', tmp_path / 'data', '--module', mod]
+    short, full = run_py(*args), run_py(*args, '--json')
+    assert short.returncode == full.returncode == 1, short.stderr + full.stderr
+    pages = json.loads(full.stdout)['pages']
+    lines = short.stdout.splitlines()
+    assert len(lines) == len(pages) and 'digest' not in short.stdout and 'sha256' not in short.stdout
+    for line, page in zip(lines, pages):
+        assert line.startswith(f"page {page['page_index']}  {page['decision']}  ")
+        assert json.dumps(page['title']) in line and f"items={page['item_count']}" in line
+        assert ('ask: ' + page['question'] in line) if page.get('question') else 'ask: ' not in line
+    for extra in ([], ['classify']):
+        helped = run_py(cli, *extra, '--help').stdout
+        assert 'Exit: 0 decided, 1 open questions, 2 no candidate page, 3 invalid input' in ' '.join(helped.split())
+
+
 def test_T2_open_time_symlink_swap(tmp_path, monkeypatch):
     root = tmp_path / 'sheets'
     path = put(root)

@@ -40,6 +40,7 @@ import tempfile
 import time
 import traceback
 from pathlib import Path
+from urllib.parse import urlsplit
 
 if sys.version_info < (3, 8):
     sys.exit("lt-suite setup needs Python 3.8 or newer to start. Install Python 3.11 "
@@ -61,33 +62,34 @@ _req_spec.loader.exec_module(_req_module)
 requirement_applies = _req_module.requirement_applies
 MIN_PYTHON = (3, 11)
 GUARD_ENV = "LT_SUITE_BOOTSTRAPPED"
-MCP_PACKAGE = "chrome-devtools-mcp@1.12.0"
 # BEGIN generated lt-chrome host data from packaging/plugin.toml and shared/schemas/config.schema.json
-CHROME_HOST_DATA = {'browser_keys': ['adapter', 'body_server', 'chromium', 'chromium_user_data_dir', 'devtools_socket', 'devtools_url', 'js_tmp_dir', 'lib_mode', 'lib_port', 'sink_port', 'transport'], 'enabled': ['list_pages', 'select_page', 'navigate_page', 'evaluate_script', 'take_screenshot', 'wait_for'], 'disabled': ['new_page', 'click', 'click_at', 'drag', 'fill', 'fill_form', 'hover', 'press_key', 'type_text', 'upload_file', 'handle_dialog'], 'integrity': 'sha512-lAGpH0zXT1ZdaPefP1KK/MvxwihOlu7VGQ7p4wbhD9OhN17vUC4KWk/ImUYR9DE4s+7r4r0ySV4xr2OkTa7ZMA==', 'node_gate': {'min_major': 20, '20': 19, '22': 12}, 'version': '0.2.4', 'fixed_args': ['--no-usage-statistics', '--no-performance-crux', '--no-category-input', '--no-category-network', '--no-category-memory', '--no-category-performance', '--no-category-emulation', '--redact-network-headers']}
+CHROME_HOST_DATA = {'browser_keys': ['adapter', 'body_server', 'chromium', 'chromium_user_data_dir', 'devtools_socket', 'devtools_url', 'js_tmp_dir', 'lib_mode', 'lib_port', 'sink_port', 'transport'], 'enabled': ['list_pages', 'select_page', 'navigate_page', 'evaluate_script', 'take_screenshot'], 'disabled': ['new_page', 'click', 'click_at', 'drag', 'fill', 'fill_form', 'hover', 'press_key', 'type_text', 'upload_file', 'handle_dialog'], 'node_gate': {'min_major': 20, '20': 19, '22': 12}, 'version': '0.2.4'}
 # END generated lt-chrome host data
 KNOWN_SKILLS = ("lt-suite-setup", "lt-module-capture", "lt-module-answer",
                 "lt-module-fill", "lt-module-export", "mechanistic-diagram")
 
 # Distribution name (as written in requirements.txt) -> import name. Same table as
-# ltcore.DIST_TO_IMPORT; tests/setup/test_setup_bootstrap.py keeps them equal. It is
+# ltcore.DIST_TO_IMPORT; tests/setup/test_setup.py keeps them equal. It is
 # repeated here because ltcore cannot be imported on Python older than 3.11.
 DIST_TO_IMPORT = {
-    "jsonschema": "jsonschema",
     "rpds-py": "rpds",
     "pillow": "PIL",
     "numpy": "numpy",
     "fonttools": "fontTools",
     "reportlab": "reportlab",
     "pypdfium2": "pypdfium2",
-    "scipy": "scipy",
     "pikepdf": "pikepdf",
     "pymupdf": "fitz",
     "opencv-python-headless": "cv2",
     "scikit-learn": "sklearn",
 }
 
-# (program, needed for, install hint). "export" programs are needed by
-# lt-module-export and mechanistic-diagram; "optional" ones add features.
+# This exact line marks a requirements.txt that is empty on purpose. Any other empty
+# manifest counts as damaged.
+NO_PACKAGES = "# No required packages."
+
+# (program, needed for, install hint). "export" programs are needed by lt-module-export and
+# the full route of mechanistic-diagram; "optional" ones add features.
 BINARIES = (
     ("rsvg-convert", "export", "apt install librsvg2-bin | brew install librsvg"),
     ("pdfinfo", "export", "apt install poppler-utils | brew install poppler"),
@@ -99,7 +101,19 @@ BINARIES = (
     ("potrace", "optional", "apt install potrace | brew install potrace (diagram icons)"),
     ("drawio", "optional", "https://github.com/jgraph/drawio-desktop/releases (draw.io export)"),
 )
-PARTS = ("python", "packages", "binaries", "fonts", "palettes", "config", "data", "browser")
+# The fix on a FAIL line whose check names no closer one.
+FIXES = {
+    "python": "install Python 3.11 or newer, then run setup.py bootstrap",
+    "packages": "reinstall lt-suite, then run setup.py bootstrap",
+    "binaries": "install the program named here",
+    "fonts": "set the first font key named here to an installed family with setup.py set, empty a stale _path key "
+             "named here, or run setup.py fetch-font <id>; a missing bundled font means an incomplete folder: reinstall lt-suite",
+    "palettes": "choose other palettes: setup.py set style.palettes '[\"<id>\"]', setup.py set style.print_palette <id>",
+    "config": "correct the key or line named here in the config file",
+    "data": "make the folder writable, or name another one in paths.data_dir",
+    "browser": "correct the browser key named here in the config file, then restart the agent session",
+}
+PARTS = tuple(FIXES)
 
 
 # --------------------------------------------------------------------- small helpers
@@ -138,6 +152,18 @@ def run(argv, timeout=60, env=None, cwd=None):
         return 124, "", "timed out after %s s" % timeout
     except OSError as exc:
         return 126, "", str(exc)
+
+
+def bootstrap_command(data=None, config=None, skills_dir=None, python=None, with_optional=False):
+    """The bootstrap command line that repeats the caller's own selections."""
+    argv = [sys.executable, Path(__file__).resolve(), "bootstrap"]
+    for flag, value in (("--data-dir", data), ("--config", config), ("--skills-dir", skills_dir),
+                        ("--python", python)):
+        if value:
+            argv += [flag, Path(value).absolute() if flag != "--python" else value]
+    if with_optional:
+        argv.append("--with-optional")
+    return quote_command(argv)
 
 
 def tail(text, lines=8):
@@ -203,7 +229,7 @@ def read_toml_value(path, table, key):
     """Read one string value from a TOML file. Uses tomllib on 3.11+, a line scan on
     older Pythons (enough for ``[paths] data_dir = "..."``). Returns None when absent."""
     try:
-        text = Path(path).read_text(encoding="utf-8")
+        text = Path(path).read_bytes().decode("utf-8-sig")
     except (OSError, UnicodeDecodeError):
         return None
     try:
@@ -436,7 +462,7 @@ def parse_requirements(path):
                 optional.append(s.lstrip("# ").strip())
             continue
         required.append(s.split("#", 1)[0].strip())
-    if not required:
+    if not required and NO_PACKAGES not in (row.strip() for row in rows):
         raise ValueError("requirements manifest %s has no required dependencies" % path)
     return required, optional
 
@@ -489,12 +515,14 @@ def collect_requirements(skills_dir):
 
 def network_targets(environ):
     """host, port pairs to try: the proxy when one is set, else the package index."""
-    for var in ("HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy", "HTTP_PROXY", "http_proxy"):
-        val = environ.get(var)
-        if val:
-            m = re.match(r"^(?:[a-z0-9+.-]+://)?(?:[^@/]*@)?([^:/]+)(?::(\d+))?", val, re.I)
-            if m:
-                return [(m.group(1), int(m.group(2) or 3128))]
+    for var in ("HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"):
+        val = environ.get(var, "")
+        try:
+            url = urlsplit(val if "://" in val else "http://" + val)
+            if url.hostname:
+                return [(url.hostname, url.port or 3128)]
+        except ValueError:
+            continue
     return [("pypi.org", 443)]
 
 
@@ -509,20 +537,25 @@ def have_network(environ=None, timeout=5.0):
     return False
 
 
-def _modules_missing(venv_py, import_names):
-    """Import names the venv cannot find."""
-    if not import_names:
+def _modules_missing(venv_py, wanted):
+    """Import names from {import name: (distribution, pinned version or None)} that the venv
+    cannot find or holds in another version. -I keeps the working folder off sys.path."""
+    if not wanted:
         return []
-    code = ("import importlib.util, json, sys\n"
-            "print(json.dumps([m for m in %s if importlib.util.find_spec(m) is None]))"
-            % json.dumps(list(import_names)))
-    rc, out, _e = run([venv_py, "-c", code], timeout=60)
+    code = """import importlib.metadata, importlib.util, json, sys
+def ready(name, dist, pin):
+    try:
+        return importlib.util.find_spec(name) and pin in (None, importlib.metadata.version(dist))
+    except importlib.metadata.PackageNotFoundError:
+        return pin is None
+print(json.dumps([n for n, (d, p) in json.loads(sys.argv[1]).items() if not ready(n, d, p)]))"""
+    rc, out, _e = run([venv_py, "-I", "-c", code, json.dumps(wanted)], timeout=60)
     if rc != 0:
-        return list(import_names)
+        return list(wanted)
     try:
         return json.loads(out.strip().splitlines()[-1])
     except (ValueError, IndexError):
-        return list(import_names)
+        return list(wanted)
 
 
 def cmd_bootstrap(a):
@@ -579,8 +612,9 @@ def cmd_bootstrap(a):
     if a.dry_run:
         _emit(plan, a.json)
         return 0
+    progress = err if a.json else say
     if note:
-        say(note)
+        progress(note)
     venv_py = venv_python_path(data)
     existing = python_info([venv_py]) if venv_py.is_file() else None
     if existing is None or existing[0] < MIN_PYTHON:
@@ -597,21 +631,24 @@ def cmd_bootstrap(a):
             err("error: could not create the environment with: " + quote_command(cmd))
             err(tail(e or out))
             return 1
-        say("created %s with Python %d.%d.%d" % (venv, ver[0], ver[1], ver[2]))
+        progress("created %s with Python %d.%d.%d" % (venv, ver[0], ver[1], ver[2]))
     else:
-        say("reusing %s (Python %d.%d.%d)" % (venv, existing[0][0], existing[0][1], existing[0][2]))
+        ver = existing[0]
     plan["venv_python"] = str(venv_py)
     for c in conflicts:
-        say("note: conflicting pins: " + c)
+        progress("note: conflicting pins: " + c)
     reqfile = venv / "lt-suite-requirements.txt"
     with reqfile.open("w", encoding="utf-8", newline="\n") as stream:
         stream.write("\n".join(required) + ("\n" if required else ""))
-    want = {dist_name(r): DIST_TO_IMPORT.get(dist_name(r), dist_name(r).replace("-", "_"))
-            for r in required if requirement_applies(r, ver)}
-    missing = _modules_missing(str(venv_py), sorted(set(want.values())))
+    want = {}
+    for r in required:
+        if requirement_applies(r, ver):
+            pin = re.match(r"[^\s;]+==([^\s;]+)", r)
+            want[import_name(dist_name(r))] = (dist_name(r), pin.group(1) if pin else None)
+    missing = _modules_missing(str(venv_py), want)
     plan["missing_before"] = missing
     if not missing:
-        say("all %d packages are already installed in the environment." % len(want))
+        progress("ready: %s has all %d required packages" % (venv, len(want)))
         plan["installed"] = []
         _emit(plan, a.json, quiet=True)
         return 0
@@ -619,8 +656,8 @@ def cmd_bootstrap(a):
     if want_net == "auto":
         want_net = "yes" if have_network(env) else "no"
     if want_net == "no":
-        rerun = quote_command([sys.executable, Path(__file__).resolve(), "bootstrap",
-                               "--data-dir", data])
+        rerun = bootstrap_command(data, skills_dir=a.skills_dir, python=py_flag,
+                                  with_optional=a.with_optional)
         err("No network is reachable from this shell, so the packages (%s) were not installed."
             % ", ".join(missing))
         err("Run this one command in a normal terminal, then continue here:")
@@ -632,19 +669,17 @@ def cmd_bootstrap(a):
     else:
         cmd = [str(venv_py), "-m", "pip", "install", "--disable-pip-version-check",
                "--require-hashes", "--only-binary", ":all:", "-r", str(reqfile)]
-    say("installing: " + quote_command(cmd))
     rc, out, e = run(cmd, timeout=1800)
     if rc != 0:
-        err("error: the install failed (exit %d)." % rc)
+        err("error: the install failed (exit %d): %s" % (rc, quote_command(cmd)))
         err(tail(e or out, 14))
         return 1
-    still = _modules_missing(str(venv_py), sorted(set(want.values())))
+    still = _modules_missing(str(venv_py), want)
     plan["installed"] = [m for m in missing if m not in still]
     if still:
         err("error: still missing after the install: " + ", ".join(still))
         return 1
-    say("installed %d package group(s) into %s" % (len(plan["installed"]), venv))
-    say("Entry scripts now re-run themselves inside this environment when a package is missing.")
+    progress("installed %d packages into %s" % (len(plan["installed"]), venv))
     _emit(plan, a.json, quiet=True)
     return 0
 
@@ -674,7 +709,7 @@ def cmd_locate(a):
         "python": "%d.%d.%d" % sys.version_info[:3],
         "venv_exists": bool(venv_py and venv_py.is_file()),
         "platform_config_file": str(pm.config_file()),
-        "tools": {n: bool(shutil.which(n)) for n in ("uv", "node", "npx", "rsvg-convert")},
+        "tools": {n: bool(shutil.which(n)) for n in ("uv", "node", "rsvg-convert")},
     }
     if a.json:
         say(json.dumps(rep, indent=1))
@@ -728,7 +763,7 @@ def read_answers(src):
         text = sys.stdin.read()
     else:
         try:
-            text = Path(src).read_text(encoding="utf-8")
+            text = Path(src).read_bytes().decode("utf-8-sig")
         except OSError as exc:
             raise ValueError("%s: cannot read: %s" % (src, exc.strerror or exc))
     try:
@@ -783,6 +818,8 @@ def cmd_write(a):
                     t.setdefault(k, v)
         if a.merge and loc.target.is_file():
             doc = deep_merge(config.read_toml(loc.target), doc)
+        if a.data_dir:
+            doc = deep_merge(doc, {"paths": {"data_dir": os.path.abspath(os.path.expanduser(a.data_dir))}})
         config.build(doc, config.Location(loc.target, loc.source, loc.target, loc.target_source))
         if a.stdout:
             sys.stdout.write(config.render(doc))
@@ -794,7 +831,7 @@ def cmd_write(a):
     say("wrote %s" % out)
     try:
         cfg = config.load(out)
-        st = store.Store(cfg).ensure()
+        st = store.Store(cfg, data_dir=a.data_dir).ensure()
         say("data folder %s  [%s]" % (st.data_dir, st.data_source))
     except Exception as exc:  # the config is written; a folder problem is reported by doctor
         err("note: could not prepare the data folder: %s" % exc)
@@ -927,7 +964,7 @@ def cmd_ping(a):
         say(json.dumps(info))
         return 0
     try:
-        reply = json.loads(Path(a.reply_file).read_text(encoding="utf-8") if a.reply_file else a.reply)
+        reply = json.loads(Path(a.reply_file).read_bytes().decode("utf-8-sig") if a.reply_file else a.reply)
     except (ValueError, OSError, TypeError):
         err("error: the reply is not JSON. Paste the JSON the browser tool returned, unchanged.")
         return 1
@@ -954,7 +991,9 @@ def cmd_ping(a):
     actual = reply.get("origin")
     if not isinstance(actual, str) or not actual:
         problems.append("the reply has no origin; run the rendered ping in the Lt tab again")
-    elif expected and actual.rstrip("/") != expected.rstrip("/"):
+    elif not expected:
+        problems.append("lt.origin is not set, so the tab's origin %s cannot be checked; set it first" % actual)
+    elif actual.rstrip("/") != expected.rstrip("/"):
         problems.append("the tab's origin %s differs from lt.origin %s" % (actual, expected))
     if problems:
         for p in problems:
@@ -963,13 +1002,9 @@ def cmd_ping(a):
     say("PASS ping: origin %s, path kind %s, Lt client present"
         % (reply.get("origin"), reply.get("path_kind", "?")))
     if a.record_dir:
-        from ltcore import config as config_mod
-        loc = config_mod.locate(a.config)
-        if loc.path is None or not loc.exists:
-            err("note: no config file yet, so %s was not recorded; write the config first" % a.record_dir)
-            return 0
-        doc = deep_merge(config_mod.read_toml(loc.path), {"browser": {"js_tmp_dir": a.record_dir}})
-        config_mod.write(doc, loc.path, force=True)
+        loc = config.locate(a.config)
+        doc = deep_merge(config.read_toml(loc.path), {"browser": {"js_tmp_dir": a.record_dir}})
+        config.write(doc, loc.path, force=True)
         say("recorded browser.js_tmp_dir = %s in %s" % (json.dumps(a.record_dir), loc.path))
     return 0
 
@@ -977,11 +1012,13 @@ def cmd_ping(a):
 # ---------------------------------------------------------------------------- doctor
 
 class Result(object):
-    def __init__(self, part, status, text):
-        self.part, self.status, self.text = part, status, text
+    def __init__(self, part, status, text, fix="", optional=False):
+        self.part, self.status, self.text, self.fix = part, status, text, fix or FIXES.get(part, "")
+        self.optional = optional  # --require never turns it into a FAIL
 
     def as_dict(self):
-        return {"part": self.part, "status": self.status, "detail": self.text}
+        row = {"part": self.part, "status": self.status, "detail": self.text}
+        return dict(row, fix=self.fix) if self.status == "FAIL" else row
 
 
 def required_distributions(skills_dir):
@@ -1007,8 +1044,8 @@ def check_python(ctx):
     state = "inside the setup environment" if inside else (
         "setup environment built" if venv_py.is_file() else "no setup environment")
     if v < MIN_PYTHON:
-        return [Result("python", "FAIL", "%s is older than 3.11. Run: %s" % (
-            where, quote_command([sys.executable, Path(__file__).resolve(), "bootstrap"])))]
+        return [Result("python", "FAIL", "%s is older than 3.11" % where,
+                       "run " + bootstrap_command(ctx["data"]))]
     return [Result("python", "PASS", "%s (%s)" % (where, state))]
 
 
@@ -1021,15 +1058,16 @@ def check_packages(ctx):
     out = []
     miss_own = [n for n in sorted(set(own)) if importlib.util.find_spec(import_name(n)) is None]
     miss_other = [n for n in sorted(set(other)) if importlib.util.find_spec(import_name(n)) is None]
-    hint = "run: " + quote_command([sys.executable, Path(__file__).resolve(), "bootstrap"])
+    other_dir = skills_dir if Path(skills_dir).resolve() != SKILL_DIR.parent.resolve() else None
+    hint = "run " + bootstrap_command(ctx["data"], skills_dir=other_dir)
     if miss_own:
-        out.append(Result("packages", "FAIL", "setup needs %s; %s" % (", ".join(miss_own), hint)))
+        out.append(Result("packages", "FAIL", "setup needs %s" % ", ".join(miss_own), hint))
     elif own:
         out.append(Result("packages", "PASS", "setup packages present: %s" % ", ".join(sorted(set(own)))))
     else:
         out.append(Result("packages", "PASS", "setup needs no third-party packages"))
     if miss_other:
-        out.append(Result("packages", "WARN", "other skills need %s; %s" % (", ".join(miss_other), hint)))
+        out.append(Result("packages", "WARN", "other skills need %s; %s" % (", ".join(miss_other), hint), hint))
     elif other:
         out.append(Result("packages", "PASS", "other skills' packages present: %s"
                           % ", ".join(sorted(set(other)))))
@@ -1047,17 +1085,19 @@ def check_binaries(ctx):
         if path:
             out.append(Result("binaries", "PASS", "%s at %s" % (name, path)))
         elif need == "export":
-            out.append(Result("binaries", "WARN", "%s not found; lt-module-export and "
-                              "mechanistic-diagram need it (%s)" % (name, hint)))
+            out.append(Result("binaries", "WARN", "%s not found; lt-module-export and the full route of "
+                              "mechanistic-diagram need it (%s)" % (name, hint), hint))
         else:
-            out.append(Result("binaries", "WARN", "%s not found; optional (%s)" % (name, hint)))
+            out.append(Result("binaries", "WARN", "%s not found; optional (%s)" % (name, hint), hint, optional=True))
     return out
 
 
 def check_data(ctx):
     data, src = ctx["data"], ctx["data_src"]
     ok, detail = probe_dir(data)
-    out = [Result("data", "PASS" if ok else "FAIL", "%s [%s]: %s" % (data, src, detail))]
+    out = [Result("data", "PASS" if ok else "FAIL", "%s [%s]: %s" % (data, src, detail),
+                  # "env LT_SUITE_DATA" and "flag --data-dir" win over the config.
+                  "" if src == "default" else "make the folder writable, or change " + src.split()[-1])]
     return out
 
 
@@ -1066,17 +1106,21 @@ def check_config(ctx):
     try:
         cfg = config.load(ctx["config"])
     except config.ConfigError as exc:
-        return [Result("config", "FAIL", str(exc).replace("\n", " "))]
+        loc = config.locate(ctx["config"])
+        fix = "" if loc.exists else "check the path, or run setup.py write --answers <answers.json> --config <path>"
+        return [Result("config", "FAIL", str(exc).replace("\n", " "), fix)]
     out = []
     if cfg.path is None:
         out.append(Result("config", "WARN", "no config file; built-in defaults apply. "
-                          "Run the setup flow to write one."))
+                          "Run the setup flow to write one.",
+                          "run setup.py write --answers <answers.json>"))
     else:
         out.append(Result("config", "PASS", "%s (%s) is valid" % (cfg.path, cfg.source)))
     for w in cfg.warnings:
         out.append(Result("config", "WARN", w))
     if not cfg.get("lt.origin", ""):
-        out.append(Result("config", "WARN", "lt.origin is not set; capture and fill need it"))
+        out.append(Result("config", "WARN", "lt.origin is not set; capture and fill need it",
+                          "run setup.py set lt.origin https://<host>"))
     out.append(Result("config", "PASS", "fill.check_answer.enabled = %s" % str(cfg.get("fill.check_answer.enabled")).lower()))
     ctx["cfg"] = cfg
     return out
@@ -1085,13 +1129,13 @@ def check_config(ctx):
 def check_fonts(ctx):
     sys.path.insert(0, str(SCRIPTS_DIR))
     import _catalog
-    return [Result("fonts", s, t) for s, t in _catalog.check_fonts(ctx.get("cfg"))]
+    return [Result("fonts", *row) for row in _catalog.check_fonts(ctx.get("cfg"))]
 
 
 def check_palettes(ctx):
     sys.path.insert(0, str(SCRIPTS_DIR))
     import _catalog
-    return [Result("palettes", s, t) for s, t in _catalog.check_palettes(ctx.get("cfg"))]
+    return [Result("palettes", *row) for row in _catalog.check_palettes(ctx.get("cfg"))]
 
 
 def chrome_launcher():
@@ -1105,7 +1149,7 @@ def chrome_plan(config_path=None):
     env = dict(os.environ)
     if config_path:
         env["LT_SUITE_CONFIG"] = str(config_path)
-    rc, output, _ = run([node, chrome_launcher(), "--plan", "--redact"], env=env)
+    rc, output, _ = run([node, chrome_launcher(), "--plan"], env=env)
     if rc:
         raise ValueError("lt-chrome plan failed; reinstall lt-suite and check Node.js")
     try:
@@ -1147,6 +1191,8 @@ def cmd_lt_chrome(a):
                 name.unlink()
         say(str(target))
         return 0
+    if not target.is_file():
+        err("note: no launcher at %s yet; run setup.py lt-chrome install first" % target)
     server = {"command": "node", "args": [str(target)]}
     forward = ["LT_SUITE_CONFIG", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "APPDATA", "LOCALAPPDATA"]
     if a.host == "codex":
@@ -1169,22 +1215,24 @@ def cmd_lt_chrome(a):
 def check_devtools_file(folder, browser):
     out = []
     folder = Path(folder)
+    restart = "restart %s and turn on remote debugging at chrome://inspect/#remote-debugging" % browser
     if not folder.is_dir():
         out.append(Result("browser", "WARN", 'folder %s not found: choose browser.chromium = "other" and set '
-                          'browser.chromium_user_data_dir (Snap and Flatpak keep profiles elsewhere)' % folder))
+                          'browser.chromium_user_data_dir (Snap and Flatpak keep profiles elsewhere)' % folder,
+                          'set browser.chromium_user_data_dir to the folder above the Profile Path at chrome://version'))
     try:
         lines = (folder / "DevToolsActivePort").read_text(encoding="utf-8").splitlines()
     except FileNotFoundError:
         text = ("no DevToolsActivePort in %s: start %s, open chrome://inspect/#remote-debugging "
                 "and turn on remote debugging" % (folder, browser))
-        out.append(Result("browser", "WARN", text))
+        out.append(Result("browser", "WARN", text, restart))
         return out
     except (OSError, UnicodeError):
-        return out + [Result("browser", "FAIL", "DevToolsActivePort in %s cannot be read" % folder)]
+        return out + [Result("browser", "FAIL", "DevToolsActivePort in %s cannot be read" % folder, restart)]
     if len(lines) < 2 or not re.fullmatch(r"/devtools/browser/[A-Za-z0-9-]{1,64}", lines[1]):
-        out.append(Result("browser", "FAIL", "DevToolsActivePort in %s has an unexpected second line" % folder))
+        out.append(Result("browser", "FAIL", "DevToolsActivePort in %s has an unexpected second line" % folder, restart))
     elif not re.fullmatch(r"[0-9]{1,5}", lines[0]) or not 1 <= int(lines[0]) <= 65535:
-        out.append(Result("browser", "FAIL", "DevToolsActivePort in %s has an invalid port" % folder))
+        out.append(Result("browser", "FAIL", "DevToolsActivePort in %s has an invalid port" % folder, restart))
     else:
         out.append(Result("browser", "PASS", "DevToolsActivePort found, port %d" % int(lines[0])))
     return out
@@ -1206,9 +1254,11 @@ def probe_devtools(url):
         loopback = (ws.scheme in ("ws", "wss") and ws.hostname in ("127.0.0.1", "::1")
                     and not ws.username and not ws.password)
         return Result("browser", "PASS" if loopback else "FAIL",
-                      "/json/version on port %d names a %s WebSocket" % (port, "loopback" if loopback else "non-loopback"))
+                      "/json/version on port %d names a %s WebSocket" % (port, "loopback" if loopback else "non-loopback"),
+                      "set browser.devtools_url to a browser that runs on this computer")
     except (OSError, ValueError, TypeError, AttributeError):
-        return Result("browser", "FAIL", "/json/version on port %d could not be checked" % port)
+        return Result("browser", "FAIL", "/json/version on port %d could not be checked" % port,
+                      "start the browser with --remote-debugging-port=%d and its own --user-data-dir" % port)
 
 
 def socket_problem(info: os.stat_result, socket_path: str) -> tuple[str, str] | None:
@@ -1257,26 +1307,28 @@ def check_browser(ctx):
     adapter = cfg.get("browser.adapter", "auto") if cfg is not None else "auto"
     from ltcore import paths
     out = []
-    def add(status, text):
-        out.append(Result("browser", status, text))
+    def add(status, text, fix=""):
+        out.append(Result("browser", status, text, fix))
+    node_fix = "install Node.js 22.12 or newer"
+    launcher_fix = "run setup.py lt-chrome install"
     config_path = ctx.get("config")
     try:
         plan = chrome_plan(config_path)
     except ValueError as exc:
-        add("WARN", str(exc))
+        add("WARN", str(exc), node_fix if "no node" in str(exc) else "reinstall lt-suite")
         plan = None
     if plan:
-        add("FAIL" if plan["action"] == "refuse" else "PASS", "lt-chrome plan: %s (config %s, %s)" %
-            (plan["action"], plan["config"], plan["config_source"]))
-        if plan["reason"]:
-            add("FAIL" if plan["action"] == "refuse" else "WARN", plan["reason"])
         version = plan["node_version"]
         major, minor = [int(v) for v in version.split(".")[:2]]
         gate = CHROME_HOST_DATA["node_gate"]
         old = major < gate["min_major"] or (str(major) in gate and minor < gate[str(major)])
-        add("FAIL" if old else "WARN" if major == 21 else "PASS",
-            "node %s%s" % (version, " is too old" if old else
-                " is outside chrome-devtools-mcp's supported range" if major == 21 else ""))
+        refused = plan["action"] == "refuse"
+        add("FAIL" if refused else "PASS", "lt-chrome plan: %s (config %s, %s)%s" %
+            (plan["action"], plan["config"], plan["config_source"], ": " + plan["reason"] if refused else ""),
+            node_fix if old else "")
+        if plan["reason"] and not refused:
+            add("WARN", plan["reason"])
+        add("FAIL" if old else "PASS", "node %s%s" % (version, " is too old" if old else ""), node_fix)
         if cfg is not None and getattr(cfg, "path", None) and plan["action"] != "refuse":
             for key, value in plan["browser"].items():
                 expected = cfg.get("browser." + key, "")
@@ -1293,57 +1345,43 @@ def check_browser(ctx):
                     # The launcher keeps "." and "//" segments; Path drops them, as lt-suite's own expand does.
                     value = str(Path(plan.get("socket_path") or paths.expand(value, Path(plan["config"]).parent)))
                 if value != expected:
-                    add("FAIL", "lt-chrome reads %s but lt-suite reads %s for browser.%s" % (value, expected, key))
+                    add("FAIL", "lt-chrome reads %s but lt-suite reads %s for browser.%s" % (value, expected, key),
+                        "rewrite it with setup.py set browser.%s <value>" % key)
     quiet = adapter in ("claude-in-chrome", "playwright-mcp", "manual-paste") or (plan and plan["action"] == "serve-none")
     if quiet:
         add("PASS", "adapter %s: lt-chrome serves no tools%s" % (adapter,
-            "; setup step 7 checks Claude in Chrome" if adapter == "claude-in-chrome" else ""))
+            "; setup's ping checks Claude in Chrome" if adapter == "claude-in-chrome" else ""))
     elif adapter == "auto":
-        add("PASS", "adapter auto: the agent picks Claude in Chrome, then lt-chrome (%s), then Playwright MCP, then manual paste" % MCP_PACKAGE)
-    npx = shutil.which("npx")
-    if not quiet or adapter == "playwright-mcp":
-        add("PASS" if npx else "WARN", "npx found at %s" % npx if npx else "npx not found; install Node.js with npm")
+        add("PASS", "adapter auto: the agent picks Claude in Chrome, then lt-chrome, then Playwright MCP, then manual paste")
+    if adapter == "playwright-mcp":
+        npx = shutil.which("npx")
+        add("PASS" if npx else "WARN", "npx found at %s" % npx if npx else "npx not found; install Node.js with npm",
+            "install Node.js with npm")
     starts = bool(plan and plan["action"] == "start" and not quiet)
     cache = Path(plan["cache_dir"]) if plan else Path(str(paths.cache_dir()))
     records = []
-    for pattern in ("last-start-*.json", "last-fallback-*.json"):
-        for file in sorted((cache / "lt-chrome").glob(pattern)):
-            try:
-                record = json.loads(file.read_text(encoding="utf-8"))
-            except (OSError, ValueError):
-                add("WARN", "lt-chrome start record cannot be read")
-                continue
-            records.append(record)
-            via, when = record.get("via", "unknown"), record.get("time", "unknown")
-            if record.get("action") == "fallback":
-                matches = starts and plan["browser"] == {"adapter":adapter, "chromium":"chrome", "chromium_user_data_dir":"",
-                                                         "devtools_url":"", "devtools_socket":""}
-                if matches:
-                    add("PASS", "lt-chrome started the 0.1.0 fallback via %s at %s; that matches your browser settings" % (via, when))
-                else:
-                    text = ("lt-chrome started the 0.1.0 fallback via %s at %s: that agent did not pass the plugin folder, "
-                            "so it ignored browser.adapter = %s and browser.chromium = %s and offers up to 15 tools. "
-                            "Run setup.py lt-chrome snippet --host <host>, or turn lt-chrome off in that agent." %
-                            (via, when, adapter, cfg.get("browser.chromium", "chrome") if cfg else "chrome"))
-                    if cfg is not None and cfg.get("browser.devtools_url", ""):
-                        text += " browser.devtools_url is set."
-                    if record.get("reason") == "no lt-chrome launcher under the plugin folder":
-                        text += "; the plugin folder lacks the launcher: reinstall lt-suite"
-                    add("WARN", text)
-            else:
-                route = record.get("route") or "unknown"
-                if record.get("action") == "refuse":
-                    add("WARN", "lt-chrome last start via %s at %s: refused on route %s: %s" % (via, when, route, record.get("reason") or "no reason recorded"))
-                else:
-                    add("PASS", "lt-chrome last start via %s at %s: %s, route %s" % (via, when, record.get("action"), route))
-                current = str(getattr(cfg, "path", None) or config_path or "")
-                if str(record.get("config") or "") != current:
-                    add("WARN", "lt-chrome last started with config %s, but lt-suite reads %s: the agent runs lt-chrome from another folder; set LT_SUITE_CONFIG or use the platform config" % (record.get("config"), current))
+    for file in sorted((cache / "lt-chrome").glob("last-start-*.json")):
+        try:
+            record = json.loads(file.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            add("WARN", "lt-chrome start record cannot be read")
+            continue
+        records.append(record)
+        via, when = record.get("via", "unknown"), record.get("time", "unknown")
+        route = record.get("route") or "unknown"
+        if record.get("action") == "refuse":
+            add("WARN", "lt-chrome last start via %s at %s: refused on route %s: %s" % (via, when, route, record.get("reason") or "no reason recorded"))
+        else:
+            add("PASS", "lt-chrome last start via %s at %s: %s, route %s" % (via, when, record.get("action"), route))
+        current = str(getattr(cfg, "path", None) or config_path or "")
+        if str(record.get("config") or "") != current:
+            add("WARN", "lt-chrome last started with config %s, but lt-suite reads %s: the agent runs lt-chrome from another folder; set LT_SUITE_CONFIG or use the platform config" % (record.get("config"), current))
     if starts and not records:
-        add("WARN", "lt-chrome has no start record: no agent session has started it yet, the agent could not run node, or the cache folder is not writable.")
+        add("WARN", "lt-chrome has no start record: no agent session has started it yet, the agent could not run node, "
+            "the agent did not pass the plugin folder (run setup.py lt-chrome install, then setup.py lt-chrome snippet --host <host>), "
+            "or the cache folder is not writable.",
+            "restart the agent session; if it starts no lt-chrome, " + launcher_fix)
     if starts:
-        folder = cache / "lt-chrome" / "run"
-        add("WARN" if plan["reason"] else "PASS", "%s cannot be written: lt-chrome's npx runs in the agent's working folder, as in 0.1.0" % folder if plan["reason"] else "npx working folder %s" % folder)
         if plan["route"] == "auto-connect":
             add("PASS", "auto-connect to %s, user data folder %s" % (plan["browser"]["chromium"], plan["profile_dir"]))
             out.extend(check_devtools_file(plan["profile_dir"], plan["browser"]["chromium"]))
@@ -1359,16 +1397,14 @@ def check_browser(ctx):
                 # The socket route's plan already read /json/version through the socket.
                 if ctx.get("probe_devtools") and plan["route"] != "socket":
                     out.append(probe_devtools(url))
-    if plan and any(r.get("action") == "fallback" for r in records):
-        stable = plan["chrome_stable_profile_dir"]
-        if not (starts and plan["profile_dir"] == stable):
-            out.extend(check_devtools_file(stable, "chrome"))
     socket_path = cfg.get("browser.devtools_socket", "") if cfg is not None else ""
     limit = 103 if sys.platform == "darwin" else 107
     if socket_path and not quiet and sys.platform == "win32":
-        add("FAIL", "browser.devtools_socket works on Linux and macOS only; lt-chrome refuses it here")
+        add("FAIL", "browser.devtools_socket works on Linux and macOS only; lt-chrome refuses it here",
+            "clear it with setup.py set browser.devtools_socket '\"\"'")
     elif socket_path and not quiet and len(os.fsencode(socket_path)) > limit:
-        add("FAIL", "browser.devtools_socket: %s is longer than a Unix socket path allows (%d bytes)" % (socket_path, limit))
+        add("FAIL", "browser.devtools_socket: %s is longer than a Unix socket path allows (%d bytes)" % (socket_path, limit),
+            "set browser.devtools_socket to a shorter path")
     elif socket_path and not quiet:
         import stat
         try:
@@ -1376,35 +1412,20 @@ def check_browser(ctx):
             mode = info.st_mode
         except FileNotFoundError:
             add("WARN", "browser.devtools_socket: no socket at %s; a sandboxed agent reaches the browser only after "
-                "the host socket proxy creates it and the sandbox mounts it" % socket_path)
+                "the host socket proxy creates it and the sandbox mounts it" % socket_path, "start the host socket proxy")
         except OSError:
             add("WARN", "browser.devtools_socket: %s cannot be checked" % socket_path)
         else:
             if stat.S_ISSOCK(mode):
                 problem = socket_problem(info, socket_path)
                 if problem:
-                    add(problem[0], "browser.devtools_socket: " + problem[1])
+                    add(problem[0], "browser.devtools_socket: " + problem[1],
+                        "move the socket to a folder only your account can change, then set browser.devtools_socket to it")
                 else:
                     add("PASS", "browser.devtools_socket %s is a socket" % socket_path)
             else:
-                add("FAIL", "browser.devtools_socket: %s is not a Unix socket" % socket_path)
-    prefetch = not quiet and (adapter in ("chrome-devtools-mcp", "antigravity") or ctx.get("prefetch_mcp"))
-    if prefetch and starts:
-        # The launcher's command contains the hardened npx prefix, without browser flags.
-        prefix = plan["argv"][:plan["argv"].index("-y") + 2]
-        env = dict(os.environ)
-        for key in plan["env_removed"]:
-            env.pop(key, None)
-        env.update(plan["env_set"])
-        rc, _, _ = run(prefix + ["--version"], env=env, timeout=240, cwd=plan["cwd"])
-        add("PASS" if rc == 0 else "WARN", "%s pre-fetched" % MCP_PACKAGE if rc == 0 else "could not pre-fetch %s" % MCP_PACKAGE)
-        npm = shutil.which("npm")
-        if npm:
-            rc, integrity, _ = run([npm, "view", MCP_PACKAGE, "dist.integrity"], env=env, cwd=plan["cwd"], timeout=30)
-            matches = rc == 0 and integrity.strip() == CHROME_HOST_DATA["integrity"]
-            add("PASS" if matches else "WARN", "registry integrity %s the pinned sha512" % ("matches" if matches else "differs from"))
-    elif not quiet:
-        add("PASS", "pre-fetch of %s skipped (use --prefetch-mcp)" % MCP_PACKAGE)
+                add("FAIL", "browser.devtools_socket: %s is not a Unix socket" % socket_path,
+                    "set browser.devtools_socket to the socket that the host socket proxy creates")
     stable_launcher = Path(str(paths.config_dir())) / "lt-chrome.cjs"
     if stable_launcher.is_file():
         node = shutil.which("node")
@@ -1414,24 +1435,24 @@ def check_browser(ctx):
                 pins = json.loads(output) if rc == 0 else {}
             except ValueError:
                 pins = {}
-            expected = {"browser_keys": CHROME_HOST_DATA["browser_keys"], "lt_suite_version": CHROME_HOST_DATA["version"], "package": MCP_PACKAGE,
-                        "fixed_args": CHROME_HOST_DATA["fixed_args"], "node_gate": CHROME_HOST_DATA["node_gate"]}
+            expected = {"browser_keys": CHROME_HOST_DATA["browser_keys"], "lt_suite_version": CHROME_HOST_DATA["version"], "node_gate": CHROME_HOST_DATA["node_gate"]}
             if pins != expected:
-                add("WARN", "stable launcher %s is %s; run setup.py lt-chrome install" % (stable_launcher, pins.get("lt_suite_version", "unknown version")))
+                add("WARN", "stable launcher %s is %s; run setup.py lt-chrome install" % (stable_launcher, pins.get("lt_suite_version", "unknown version")), launcher_fix)
     elif not quiet:
         # Host configs from setup.py lt-chrome snippet start this copy. Doctor cannot read
         # those host configs, so any configuration that serves lt-chrome tools gets the warning.
         add("WARN", "no stable launcher at %s; run setup.py lt-chrome install. Hosts set up with setup.py lt-chrome "
-            "snippet start this copy; plugin hosts do not need it" % stable_launcher)
+            "snippet start this copy; plugin hosts do not need it" % stable_launcher, launcher_fix)
     from ltcore import ltjs
     tmp = ltjs.out_dir_for(cfg)
+    tmp_fix = "set browser.js_tmp_dir to a folder that only your account can open"
     try:
         ltjs.private_dir(tmp)
     except ltjs.RenderRefused as exc:
-        out.append(Result("browser", "FAIL", str(exc)))
+        add("FAIL", str(exc), tmp_fix)
     else:
         ok, detail = probe_dir(tmp)
-        out.append(Result("browser", "PASS" if ok else "FAIL", "js_tmp_dir %s: %s" % (tmp, detail)))
+        add("PASS" if ok else "FAIL", "js_tmp_dir %s: %s" % (tmp, detail), tmp_fix)
     return out
 
 
@@ -1440,13 +1461,17 @@ def check_rat(ctx):
     try:
         cfg = config.load(ctx["config"])
         report = rat.roots(rat.policy_from_config(cfg))
-    except (config.ConfigError, rat.RatError):
-        return [Result("config", "FAIL", "RAT root configuration is invalid")]
+    except config.ConfigError:
+        return []  # check_config reports it
+    except rat.RatError:
+        return [Result("config", "FAIL", "RAT root configuration is invalid",
+                       "correct rat.answers_dir and rat.answers_dirs in the config")]
     rows = [Result("config", "PASS", "RAT reading: irat=%s trat=%s" %
                    (report["read"]["irat"], report["read"]["trat"]))]
     for root in report["roots"]:
         rows.append(Result("config", "PASS" if root["exists"] else "WARN",
-                           "%s: exists=%s files=%d" % (root["key"], root["exists"], root["files_seen"])))
+                           "%s: exists=%s files=%d" % (root["key"], root["exists"], root["files_seen"]),
+                           "create the folder, or correct %s in the config" % root["key"]))
     return rows
 
 
@@ -1462,7 +1487,7 @@ def cmd_doctor(a):
     import_ltcore(a.argv)
     skills_dir = Path(a.skills_dir) if a.skills_dir else SKILL_DIR.parent
     ctx = {"data": data, "data_src": src, "skills_dir": skills_dir, "config": a.config,
-           "prefetch_mcp": a.prefetch_mcp, "probe_devtools": a.probe_devtools}
+           "probe_devtools": a.probe_devtools}
     results = []
     for fn in (check_python, check_packages, check_binaries, check_data, check_config,
                check_fonts, check_palettes, check_browser, check_rat):
@@ -1480,7 +1505,7 @@ def _report(results, a):
     if "all" in require:
         require = set(PARTS)
     for r in results:
-        if r.status == "WARN" and r.part in require:
+        if r.status == "WARN" and r.part in require and not r.optional:
             r.status = "FAIL"
             r.text += " (required)"
     counts = {"PASS": 0, "WARN": 0, "FAIL": 0}
@@ -1489,9 +1514,10 @@ def _report(results, a):
     if a.json:
         say(json.dumps({"results": [r.as_dict() for r in results], "counts": counts}, indent=1))
     else:
-        for r in results:
-            say("%-4s %-9s %s" % (r.status, r.part, r.text))
         say("doctor: %d PASS, %d WARN, %d FAIL" % (counts["PASS"], counts["WARN"], counts["FAIL"]))
+        for r in results:
+            if a.verbose or r.status != "PASS":
+                say("%-4s %-9s %s%s" % (r.status, r.part, r.text, "; fix: " + r.fix if r.status == "FAIL" else ""))
     return 1 if counts["FAIL"] else 0
 
 
@@ -1561,14 +1587,14 @@ def build_parser():
     r = chrome.add_parser("snippet", parents=[common], help="print a settings-aware host config")
     r.add_argument("--host", required=True, choices=("codex", "cursor", "vscode", "copilot", "gemini-settings", "antigravity"))
 
-    p = sub.add_parser("doctor", parents=[common], help="check the install")
+    p = sub.add_parser("doctor", parents=[common], help="check the install",
+                       epilog="Exit codes: 0 no FAIL line, 1 a FAIL line, 2 usage error or crash")
     p.add_argument("--require", action="append", choices=PARTS + ("all",),
-                   help="turn WARN lines of this part into FAIL (repeatable)")
+                   help="turn WARN lines of this part into FAIL, except optional programs (repeatable)")
     p.add_argument("--skills-dir", help="folder that holds the installed skill folders")
     p.add_argument("--probe-devtools", action="store_true", help="probe the configured loopback /json/version endpoint")
-    p.add_argument("--prefetch-mcp", action="store_true",
-                   help="run npx -y %s --version now" % MCP_PACKAGE)
-    p.add_argument("--json", action="store_true")
+    p.add_argument("--verbose", action="store_true", help="also print the PASS lines")
+    p.add_argument("--json", action="store_true", help="print every result as JSON")
     return ap
 
 

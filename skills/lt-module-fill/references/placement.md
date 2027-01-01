@@ -8,15 +8,9 @@ Drafts may call the latter types `drag-and-drop-labeling` and `categorization`.
 `answers.json` supplies `label_placements` as `{label, target}` entries.
 `label` holds exact option text. `target` describes the destination.
 
-A draft at `schema_version: 1` may describe its mapping in `segments`.
-Read that prose and apply the same resolution checks.
-
 ## Read the live pools
 
-Never take a label index from the capture.
-
-The capture sorts label options alphabetically. Its positional `option_id` does not identify
-the live collection position used by `addAnswer`.
+Never take a label index from the capture: it sorts labels alphabetically.
 
 Probe the target page and read the top-level `pools` block:
 
@@ -26,12 +20,11 @@ Probe the target page and read the top-level `pools` block:
 | `pools[panel_key].categories` | Category strings in live array order. |
 | `pools[panel_key].anchors` | Location indices and stimulus coordinates. |
 
-Read `pools` rather than nested `evidence` fields.
-Browser tools can truncate deeply nested values, including label and anchor pools.
+Read `pools`, never nested `evidence` fields, which browser tools can truncate.
 
 `labelIndex` is the live array position whose string exactly equals the draft's `label`.
 
-If no exact match exists, skip that item and request a new capture.
+If no label matches exactly, or more than one does, skip that item and request a new capture.
 Do not choose a similar label or infer an index from option order.
 
 ## Resolve a location
@@ -70,7 +63,6 @@ Reading is enabled by default. Set `model_answer.read = false` to disable it.
 For location mappings, `modelAnswer.linkedLabels` supplies label and location indices.
 For categories, `modelAnswer.categoryAnswerItems` supplies category placements.
 
-Resolve uncertain placements against that evidence.
 After writing, read back `linkedLabels` or `categoryAnswerItems` and verify persistence from a fresh load.
 
 Lt feedback describes what the platform accepts. It does not become a cited research tier.
@@ -81,8 +73,7 @@ Check Answer exposes correctness feedback when the user presses it during review
 When rendered feedback exists, split the class list into words.
 Test exact membership of `correctAnswer` or `incorrectAnswer`.
 
-Never search by substring. `"labelLocation incorrectAnswer"` contains `"correctAnswer"`.
-A substring test once classified 11 incorrect placements as correct.
+Never search by substring: `incorrectAnswer` contains `correctAnswer`.
 
 ## Preserve cited disagreements
 
@@ -98,7 +89,7 @@ If the citation still supports the answer, keep that answer written.
 Do not clear or revert the answer to match Lt feedback.
 Never submit to resolve a disagreement.
 
-Record the disagreement only in `items[].lt_conflict` in `fill-report.json`:
+Record the disagreement under `items.<item_id>.lt_conflict` in `fill-notes.json`, then rebuild the report:
 
 | Field | Content |
 |---|---|
@@ -110,8 +101,4 @@ Record the disagreement only in `items[].lt_conflict` in `fill-report.json`:
 For multiple-choice conflicts, use `observed_via: "check-answer"`.
 Record that the model answer's selection was empty and feedback followed a user review click.
 
-Do not put Lt disagreements in `answers.conflicts`.
-That field holds conflicts between cited research tiers.
-
-A verified item may remain `filled` while Lt marks it incorrect.
-The conflict record must accompany the answer that remains written.
+Do not put Lt disagreements in `answers.conflicts`, which holds conflicts between research tiers.

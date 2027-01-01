@@ -911,8 +911,7 @@ def m_fill_receipt_naive_timestamp(d):
 
 def m_fill_filled_without_receipt_from_receipts(d):
     d["source_receipts"] = {"path": "runs/x/receipts.json", "sha256": "0" * 64}
-    for iid in ("i-upann-1", "i-table-1"):
-        fitem(d, iid)["receipt"] = _receipt(5, 5)
+    fitem(d, "i-text-1").pop("receipt")
     return d
 
 
@@ -1101,6 +1100,9 @@ CASES = [
     ("waiver for a rail no approval may waive", "fill-report", m_fill_waiver_of_an_unwaivable_rail, SCHEMA_FAIL, "user_decisions/0/rail", {}),
     ("per-item waiver naming no items", "fill-report", m_fill_item_waiver_without_items, SCHEMA_FAIL, "item_ids", {}),
     ("waiver resting on no recorded approval", "fill-report", m_fill_waiver_without_an_approval, RAIL_FAIL, "is not in the approvals file", {"approvals": "waivers"}),
+    ("waiver with no approvals file to check", "fill-report",
+     lambda d: dict(d, approval_mode="auto", user_decisions=[dict(_EX_WAIVER, rail="approval-manual-at-boundary")]),
+     RAIL_FAIL, "no approvals.json was named", {}),
     ("waiver resting on a single-attempt approval", "fill-report", m_fill_waiver_resting_on_a_single_attempt_approval, RAIL_FAIL, "not a waiver", {"approvals": "waivers"}),
     ("waiver resting on another rail's approval", "fill-report", m_fill_waiver_resting_on_another_rails_approval, RAIL_FAIL, "waives 'write-past-first-door', not 'approval-manual-at-boundary'", {"approvals": "waivers"}),
     ("waiver checked against another module's approvals", "fill-report", m_fill_waiver_from_another_modules_file, RAIL_FAIL, "the approvals file is for module 'c1-r104'", {"approvals": "fixture"}),
@@ -1154,9 +1156,6 @@ PASS_CASES = [
          dict(_EX_WAIVER, rail="write-past-first-door", item_ids=["i-cat-1"],
               approval_id=W_DOOR["approval_id"])]),
      {"module": mod_checkpoint_before_page4, "approvals": "waivers"}, "waived write-past-first-door for i-cat-1"),
-    ("a waiver without --approvals is checked for format only", "fill-report",
-     lambda d: dict(d, approval_mode="auto", user_decisions=[dict(_EX_WAIVER, rail="approval-manual-at-boundary")]),
-     {}, "checked for format only"),
     ("a single-attempt item that never stops the run", "fill-report",
      lambda d: dict(d, pages_filled=[3, 4]), {}, None),
 ]
@@ -1366,6 +1365,14 @@ def test_T20_informed_ordinary_mark_allows_an_ordinary_draft(tmp_path):
     ctx = validate._Ctx(base_dir=tmp_path, module=mod, page_kinds=record)
     assert validate.rails_rat_drafts(ans, ctx) == []
     assert not next(r for r in page_kinds.page_status(mod, record) if r['page_index'] == 2)['check_allowed']
+
+
+def test_T31_bound_answers_with_a_byte_order_mark_are_read(tmp_path):
+    mod = json.loads((REPO / 'tests/fixtures/modules/module-c1-r109.json').read_text(encoding="utf-8"))
+    (tmp_path / 'answers.json').write_text('{"items": [{"item_id": "p2-81", "status": "drafted"}]}', encoding="utf-8-sig", newline="\n")
+    ctx = validate._Ctx(base_dir=tmp_path, module=mod)
+    errors = validate.rails_rat_drafts({'source_answers': {'path': 'answers.json'}}, ctx)
+    assert any('rat-irat-drafted' in message for message in errors)
 
 
 def test_T31_custom_individual_marker_also_forbids_drafting(tmp_path):

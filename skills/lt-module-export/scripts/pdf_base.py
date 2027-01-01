@@ -30,8 +30,10 @@ kept for code written against the original template), ``to_pdf_markup``, ``plain
 """
 from __future__ import annotations
 
+import argparse
 import html
 import re
+import sys
 
 try:
     from reportlab.lib.colors import HexColor
@@ -215,7 +217,7 @@ def find_symbol_font(chars: set[str], cfg=None) -> str | None:
     for family in SYMBOL_FAMILIES:
         try:
             path = str(fonts.resolve("sans", cfg=cfg, family=family, fallback=False))
-            if fonts.pdf_embeddable(path)[0] and _readable(path) and all(ord(c) in _cmap(path) for c in chars):
+            if fonts.pdf_embeddable(path)[0] and _readable(path) and {ord(c) for c in chars} <= _cmap(path):
                 return path
         except (fonts.FontError, OSError):
             continue
@@ -444,24 +446,60 @@ def pdf_themes(cfg) -> tuple[list[tuple[str, str, dict]], list[str]]:
 
 
 # ------------------------------------------------------------------ markup
-INLINE = re.compile(r'(\*\*.+?\*\*|\*[^*]+?\*|`[^`]*`)')
+# A backslash before punctuation makes that character literal. Emphasis needs its markers
+# at word boundaries, so HLA-B*57:01 and 2**n keep their asterisks without a backslash.
+REF = r"\[\[[^\[\]]+\]\]"
+# Link targets accept one balanced parenthesis level for DOI addresses.
+TEXT, URL = r"(?:\\.|[^\[\]\\])+", r"https?://(?:[^()\s]|\([^()\s]*\))+"
+LINK = re.compile(rf"\[({TEXT})\]\(({URL})\)")
+UNIT = rf"{REF}|\[{TEXT}\]\({URL}\)"
+INLINE = re.compile(rf"""(\\[!-/:-@\[-`{{-~]
+    |`[^`]*`
+    |(?<![\w*])\*\*(?=\S)(?>{UNIT}|\\.|[^\\])+?(?<=\S)\*\*(?![\w*])
+    |(?<![\w*])\*(?=[^\s*])(?>{UNIT}|\\.|[^\\*])+?(?<=\S)\*(?![\w*])
+    |{UNIT})""", re.X)
+
+
+def spans(t: str):
+    """(kind, text) runs of the small Markdown subset; kind is "", "code", "b", "i", "ref"
+    or "link", and the text of a link is the whole link. Entities are decoded last, so a
+    decoded character is never a marker. The one reader behind the PDF and its QC, and the
+    inverse of ``export_module.literal``."""
+    for i, part in enumerate(INLINE.split(t)):
+        if i % 2 == 0:
+            yield "", html.unescape(part)
+        elif part[0] == "\\":
+            yield "", part[1]
+        elif part[0] == "`":
+            yield "code", html.unescape(part[1:-1])
+        elif part.startswith("[["):
+            yield "ref", html.unescape(part[2:-2])
+        elif part[0] == "[":
+            yield "link", part
+        elif part.startswith("**"):
+            yield "b", part[2:-2]
+        else:
+            yield "i", part[1:-1]
 
 
 def to_pdf_markup(t: str, theme: dict) -> str:
-    """The small Markdown subset (bold, italic, code) as ReportLab inline markup.
-    Recurses, so code nested inside bold is still code."""
+    """The small Markdown subset as ReportLab inline markup.
+    Recurses, so a link or code nested inside bold is still a link or code."""
     out = []
-    for part in INLINE.split(t):
-        if not part:
-            continue
-        if part.startswith("**") and part.endswith("**"):
-            out.append(f'<b>{to_pdf_markup(part[2:-2], theme)}</b>')
-        elif part.startswith("`") and part.endswith("`"):
-            inner = part[1:-1]
-            face = MONO if inner.isascii() else SANS_SB
-            out.append(f'<font face="{face}" color="{theme["peach"]}">{html.escape(inner)}</font>')
-        elif part.startswith("*") and part.endswith("*") and len(part) > 2:
-            out.append(f'<i>{to_pdf_markup(part[1:-1], theme)}</i>')
+    for kind, part in spans(t):
+        if kind == "code":
+            face = MONO if part.isascii() else SANS_SB
+            out.append(f'<font face="{face}" color="{theme["peach"]}">{html.escape(part)}</font>')
+        elif kind == "ref":
+            out.append(f"<i>{html.escape(part)}</i>")
+        elif kind == "link":
+            text, url = LINK.fullmatch(part).groups()
+            # A bare "&copy=" in an address is a parameter; only a closed entity is decoded.
+            url = re.sub(r"&#?\w+;", lambda m: html.unescape(m[0]), url)
+            out.append(f'<a href="{html.escape(url)}" color="{theme["blue"]}">'
+                       f"{to_pdf_markup(text, theme)}</a>")
+        elif kind:
+            out.append(f"<{kind}>{to_pdf_markup(part, theme)}</{kind}>")
         else:
             out.append(html.escape(part))
     return "".join(out)
@@ -469,9 +507,17 @@ def to_pdf_markup(t: str, theme: dict) -> str:
 
 def plain(t: str) -> str:
     """The same Markdown with its markers removed."""
-    t = re.sub(r'\*\*(.+?)\*\*', r'\1', t)
-    t = re.sub(r'\*([^*]+?)\*', r'\1', t)
-    return re.sub(r'`([^`]*)`', r'\1', t)
+    return "".join(plain(part) if kind in ("b", "i") else
+                   plain(LINK.fullmatch(part)[1]) if kind == "link" else part
+                   for kind, part in spans(t))
+
+
+class ArgumentParser(argparse.ArgumentParser):
+    """A usage error exits 3, the documented code, where argparse uses 2."""
+
+    def error(self, message):
+        self.print_usage(sys.stderr)
+        self.exit(3, f"{self.prog}: error: {message}\n")
 
 
 # ------------------------------------------------------------------ page

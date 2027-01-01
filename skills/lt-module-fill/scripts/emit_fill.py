@@ -7,7 +7,7 @@
                            [--anchors F] [--approvals F] [--replace --against F] [--include-rat]
     emit_fill.py scripts   [--out DIR] [--payload F] [--pages-per-call N] [--form expression|function]
                            [--stub | --no-stub] [--lib-mode inline|served] [--lib-url URL] [--no-render]
-    emit_fill.py approve   --module M --item ITEM --quote "<the user's words>"
+    emit_fill.py approve   --module M --answers A --item ITEM --quote "<the user's words>"
     emit_fill.py record    --module M --fill RECEIPT [RECEIPT ...] --verify RECEIPT [--payload F ...]
     emit_fill.py check     --module M [--answers A] [--fill RECEIPT ...] [--resume RECEIPT ...]
     emit_fill.py check-verify --module M --check RECEIPT [...]
@@ -16,7 +16,6 @@
     emit_fill.py repin     --module M --answers A [--payload F] [--anchors F]
     emit_fill.py calibrate --module M --answers A --item ITEM
     emit_fill.py dialog-args --module M --panel KEY
-    emit_fill.py save-model-answer --module M --from RESULT
     emit_fill.py serve     [--port N] [--allow-origin URL ...]
     emit_fill.py djb2 TEXT ...
 Every subcommand takes --config F and --data-dir D. DIR defaults to <data>/runs/<module_id>/fill-js.
@@ -90,13 +89,15 @@ is read, never written. A RAT sheet payload is never re-pinned. Exit 0 re-pinned
 refused (it names each job whose draft changed).
 
 approve: records the user's words for one single-attempt item in the run's approvals.json
-(ltcore.approvals) and prints the approval_id that answers.json's
-single_attempt_approval must carry. The agent asks the user first and passes the reply
-verbatim.
+(ltcore.approvals), prints the approval_id and writes it into that item of answers.json as
+single_attempt_approval; no other byte of the file changes. The agent asks the user first and
+passes the reply verbatim.
 
 Refused before any script exists (exit 3):
   * a single-attempt item without single_attempt_approval, or with an approval that is
     missing from approvals.json, names another item or module, or is not single-attempt
+  * a single-attempt item on a page filled from a RAT sheet, approved or not: the user enters it
+  * an approval from before draft_digest on an item this payload would write
   * answers for another module or run, or a draft whose question_digest no longer matches
   * a page-kinds.json classified against other answers.json bytes
   * replace mode on anything but text and table items
@@ -113,7 +114,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent / "_shared"))
 import ltcore  # noqa: E402
 ltcore.bootstrap([])
 from ltcore import approvals, config, store  # noqa: E402
-from ltcore.digest import question_digest  # noqa: E402
+from ltcore.digest import question_digest, write_atomic  # noqa: E402
 
 from ltcore import page_kinds, rat, validate
 
@@ -281,7 +282,7 @@ class ConfigRefusal(Refusal):
 
 def load(path: str | Path) -> dict:
     try:
-        return json.loads(Path(path).read_text(encoding="utf-8"))
+        return json.loads(Path(path).read_text(encoding="utf-8-sig"))
     except (OSError, json.JSONDecodeError) as e:
         raise Refusal(f"{path}: {e}")
 
@@ -326,7 +327,7 @@ def stale_page_kinds(path: Path, answers_sha256: str) -> str | None:
     path = Path(path)
     if not path.is_file():
         return None
-    fix = "run page_kinds.py classify --module <module.json> --answers <answers.json> --json"
+    fix = "run page_kinds.py classify --module <module.json> --answers <answers.json>"
     try:
         scan = json.loads(path.read_text(encoding="utf-8")).get("scan") or {}
         got = scan.get("answers_sha256")
@@ -459,6 +460,7 @@ def plan_fields(pl: dict, mod: dict) -> dict:
         "never_navigated_pages": sorted(never_pages),
         "report_pages": pl.get("report_pages") or [],
         "checkpoint_pages": pl.get("checkpoint_pages") or [],
+        "manual_mode_pages": pl.get("manual_mode_pages") or [],
         "flow_pages": pl.get("flow_pages") or [],
         "pages": [{"page_index": p.get("page_index"), "page_no": p.get("page_no"), "url": p.get("url")}
                   for p in pl["pages"]],
@@ -466,6 +468,16 @@ def plan_fields(pl: dict, mod: dict) -> dict:
 
 
 # ---- payload ----------------------------------------------------------------------------------
+def current_page_kinds(mod: dict, ans: dict, args, cfg) -> tuple[dict | None, str]:
+    """(page-kinds record or None, sha256 of answers.json), or a Refusal when the record is stale."""
+    answer_hash = sha256(Path(args.answers))
+    stale = stale_page_kinds(_open_store(args, cfg).run_dir(mod["module_id"]) / "page-kinds.json", answer_hash)
+    if stale:
+        raise Refusal(stale)
+    return page_kinds.load_current(mod, cfg, ans, data_dir=getattr(args, "data_dir", None),
+                                   answers_sha256=answer_hash), answer_hash
+
+
 def build_jobs(mod: dict, ans: dict, args, cfg, *, approvals_path: Path | None,
                only_items: set[str] | None = None) -> dict:
     """The whole payload as a dict. Raises Refusal on a run-level problem."""
@@ -485,13 +497,9 @@ def build_jobs(mod: dict, ans: dict, args, cfg, *, approvals_path: Path | None,
         for iid, rec in appr.items():
             notes.append(f"{iid}: single-attempt item approved by the user ({rec['approval_id']}); "
                          f"written through the model only, never submitted")
-    answer_hash = sha256(Path(args.answers))
-    stale = stale_page_kinds(_open_store(args, cfg).run_dir(mod["module_id"]) / "page-kinds.json", answer_hash)
-    if stale:
-        raise Refusal(stale)
-    record = page_kinds.load_current(mod, cfg, ans, data_dir=getattr(args, "data_dir", None), answers_sha256=answer_hash)
+    record, answer_hash = current_page_kinds(mod, ans, args, cfg)
     if record is None and any(page_kinds.is_candidate(p, rat.policy_from_config(cfg)) for p in mod["pages"]):
-        raise Refusal("rat-record-stale: run page_kinds.py classify --json")
+        raise Refusal("rat-record-stale: run page_kinds.py classify")
     pl = plan_fill.plan(mod, ans, bool(getattr(args, "include_rat", False)), cfg, record=record,
                         data_dir=getattr(args, "data_dir", None), answers_sha256=answer_hash)
     # The capture as it is: the plan check-url reads, and the submitted single-attempt items
@@ -504,7 +512,7 @@ def build_jobs(mod: dict, ans: dict, args, cfg, *, approvals_path: Path | None,
     single_keys: dict[int, list[str]] = {}
     for p in mod["pages"]:
         for it in p["items"]:
-            if it.get("attempts") == "single":
+            if it.get("attempts") != "multi":
                 single_keys.setdefault(p["page_index"], []).append(str(it["panel_key"]))
     # A submitted single-attempt item the plan passed: a script on its page or a later one
     # runs only while the item reads read-only.
@@ -512,7 +520,7 @@ def build_jobs(mod: dict, ans: dict, args, cfg, *, approvals_path: Path | None,
               for s in plan_out["boundary_map"].get("single_attempts_passed") or []]
 
     pages: dict[str, dict] = {}
-    todo, refused, not_emitted = [], [], []
+    todo, refused, not_emitted, unbound = [], [], [], []
     unchanged = 0
 
     def page_entry(p: dict) -> dict:
@@ -536,7 +544,7 @@ def build_jobs(mod: dict, ans: dict, args, cfg, *, approvals_path: Path | None,
             raise Refusal(f"{iid}: drafted but not in the capture")
         p, cap = caps[iid]
         idx = p["page_index"]
-        if cap.get("attempts") == "single" and iid not in appr:
+        if cap.get("attempts") != "multi" and iid not in appr:
             refused.append({"item": iid, "page": idx, "reason": "refused-single-attempt",
                             "detail": "single-attempt; answers.json carries no single_attempt_approval"})
             continue
@@ -562,6 +570,10 @@ def build_jobs(mod: dict, ans: dict, args, cfg, *, approvals_path: Path | None,
         if iid in appr:
             base["single_attempt_approved"] = True
             base["approval_id"] = appr[iid]["approval_id"]
+            if not appr[iid].get("draft_digest"):
+                unbound.append(f"{iid}: approval {base['approval_id']} has no draft_digest, so it names no "
+                               f"draft. If the item is already written, pass --exclude {iid}. Otherwise show "
+                               "the user the draft, ask for approval again and record it with `approve`")
         if typ in UPLOAD_TYPES:
             todo.append({"item": iid, "page": idx, "panel_key": str(cap["panel_key"]), "kind": "upload",
                          "asset_refs": a.get("asset_refs") or [],
@@ -680,6 +692,8 @@ def build_jobs(mod: dict, ans: dict, args, cfg, *, approvals_path: Path | None,
 
     # Sheet mappings live only in this process and the emitted payload/scripts.
     root_paths = dict(rat.effective_roots(rat.policy_from_config(cfg)))
+    if unbound:
+        raise Refusal("; ".join(unbound))
     answer_map = {a["item_id"]: a for a in ans.get("items", [])}
     for idx, status in sheet_pages.items():
         if only_pages is not None and idx not in only_pages:
@@ -714,8 +728,10 @@ def build_jobs(mod: dict, ans: dict, args, cfg, *, approvals_path: Path | None,
             iid = cap["item_id"]
             if iid in exclude or (only_items is not None and iid not in only_items):
                 continue
-            if cap.get("attempts") == "single" and iid not in appr:
-                refused.append({"item": iid, "page": idx, "reason": "refused-single-attempt"})
+            if cap.get("attempts") != "multi":
+                # An approval covers a draft, and the sheet's selection is no approved draft.
+                refused.append({"item": iid, "page": idx, "reason": "refused-single-attempt",
+                                "detail": plan_fill.SHEET_SINGLE})
                 continue
             if iid not in planned or not planned[iid][1]["fillable"]:
                 continue
@@ -732,8 +748,6 @@ def build_jobs(mod: dict, ans: dict, args, cfg, *, approvals_path: Path | None,
                    "type": cap["type"], "kind": "select", "want": selected,
                    "want_text": [cap["options"][k]["text"] for k in selected], "source": "rat-sheet",
                    "sheet": dict({k: ref[k] for k in ("root", "name", "sha256")}, question=number)}
-            if iid in appr:
-                job.update(single_attempt_approved=True, approval_id=appr[iid]["approval_id"])
             pg["jobs"].append(job)
 
     if getattr(args, "pages", None):
@@ -915,8 +929,9 @@ def _write_payload(pay: dict, dest: Path, cfg, force: bool) -> list[str]:
     return notes
 
 
-def cmd_payload(args, cfg) -> int:
-    mod, ans = load_module(args.module), load(args.answers)
+def check_answers(mod: dict, ans: dict, args, cfg, record=None) -> Path:
+    """Refuse answers.json on any problem a fill would meet; return the approvals path. `record`
+    is a fresh page-kinds record that is not on disk, for a caller that writes nothing."""
     ctx = validate._Ctx(base_dir=Path(args.answers).resolve().parent, module=mod,
                         module_path=Path(args.module).resolve())
     errors = validate.source_binding_errors(ans, ctx)
@@ -928,7 +943,27 @@ def cmd_payload(args, cfg) -> int:
     if errors:
         raise Refusal("; ".join(errors))
     st = _open_store(args, cfg)
-    pay = build_jobs(mod, ans, args, cfg, approvals_path=_approvals_path(args, st, mod))
+    apath = _approvals_path(args, st, mod)
+    try:
+        recorded = approvals.load(apath, mod["module_id"], missing_ok=True)
+    except approvals.ApprovalError as e:
+        raise Refusal("; ".join(e.problems))
+    kinds, answer_hash = ((record, sha256(Path(args.answers))) if record is not None
+                          else current_page_kinds(mod, ans, args, cfg))
+    res = validate.validate_doc(ans, "answers", module=mod, config_path=args.config, approvals=recorded,
+                                base_dir=Path(args.answers).resolve().parent,
+                                document_sha256=answer_hash, kinds=kinds,
+                                module_path=Path(args.module).resolve())
+    if res.exit_code:
+        raise Refusal("answers.json fails validation: "
+                      + "; ".join([res.fatal] if res.fatal else res.schema_errors + res.rail_errors))
+    return apath
+
+
+def cmd_payload(args, cfg) -> int:
+    mod, ans = load_module(args.module), load(args.answers)
+    apath, st = check_answers(mod, ans, args, cfg), _open_store(args, cfg)
+    pay = build_jobs(mod, ans, args, cfg, approvals_path=apath)
     out = Path(args.out) if args.out else st.fill_js_dir(mod["module_id"])
     out.mkdir(parents=True, exist_ok=True)
     dest = out / ("replace-payload.json" if pay["mode"] == "replace" else "fill-payload.json")
@@ -1140,6 +1175,7 @@ def save_wait(cfg, save_rec: dict | None) -> tuple[dict, list[str]]:
 def cfg_base(pay: dict, sw: dict) -> dict:
     return {"module_id": pay["module_id"], "run_id": pay["run_id"], "instance": pay.get("instance"),
             "course_id": pay.get("course_id"), "origin": pay.get("origin"), "mode": pay["mode"],
+            "background_page": background_page(pay),
             "save_wait": sw, "source_payload_sha256": pay.get("_source_payload_sha256"),
             "source_payload_sha16": (pay.get("_source_payload_sha256") or "")[:16]}
 
@@ -1158,7 +1194,7 @@ def cfg_page(pay: dict, sw: dict, page: str, pg: dict, ticket: str | None = None
     c = cfg_base(pay, sw)
     if ticket:
         c["ticket"] = ticket
-    c.update({"page": int(page), "title": pg.get("title"), "background_page": background_page(pay),
+    c.update({"page": int(page), "title": pg.get("title"),
               "single_attempt_keys": pg.get("single_attempt_keys", []),
               "single_attempt_locked": pg.get("single_attempt_locked", []),
               "todo": [{"item": t["item"], "kind": t["kind"]} for t in pg.get("todo", [])]})
@@ -1450,6 +1486,11 @@ def _module_dir(args, cfg) -> tuple[Path, Path]:
     return out, ppath
 
 
+def _print_manifest(man: dict, path: Path) -> None:
+    if any(c.get("runner_payload") for c in man["calls"]):
+        print(f"on need:'payload' (inline hosts): calls[].runner_payload in {path}")
+
+
 def cmd_scripts(args, cfg) -> int:
     out, ppath = _module_dir(args, cfg)
     pay = load(ppath)
@@ -1470,9 +1511,8 @@ def cmd_scripts(args, cfg) -> int:
                         stub=stub, render=not args.no_render, only_pages=parse_pages(args.pages))
     for c in man["calls"]:
         where = c["rendered"] or c["source"]
-        if c.get("runner_payload"):
-            print("runner payload: " + json.dumps(c["runner_payload"]))
         print(f"{c['kind']:<10} pages {','.join(map(str, c['pages'])):<10} {c['name']:<34} -> {where}")
+    _print_manifest(man, out / "scripts.json")
     for note in man["notes"]:
         print(f"note: {note}")
     if not args.no_render and man["calls"]:
@@ -1541,16 +1581,24 @@ def cmd_check(args,cfg):
         raise Refusal('check payload binding is stale')
     record=page_kinds.load_current(mod,cfg,ans,data_dir=args.data_dir,answers_sha256=sha256(apath))
     if record is None and any(page_kinds.is_candidate(p,rat.policy_from_config(cfg)) for p in mod['pages']):
-        raise Refusal('rat-record-stale: run page_kinds.py classify --json')
+        raise Refusal('rat-record-stale: run page_kinds.py classify')
     statuses={s['page_index']:s for s in page_kinds.page_status(mod,record,policy=rat.policy_from_config(cfg))}
     pl=plan_fill.plan(mod,ans,False,cfg,record=record,data_dir=args.data_dir,answers_sha256=sha256(apath))
     singles=(mod.get('commit_boundaries') or {}).get('single_attempt_items',[])
     pl['single_attempt_items']=singles
     written={}
     saved=st.run_dir(mid)/'fill-results.json'
-    for entry in load(saved).get('items',[]) if saved.exists() else []:
-        written[entry['item_id']]=entry
+    rows=load(saved).get('items',[]) if saved.exists() else []
+    for entry in rows:
+        old=written.get(entry['item_id'],{})
+        # A rerun that found the same content there does not undo this run's own write of it.
+        if not (entry.get('result')=='already-new' and old.get('result') in PASS_RESULTS
+                and entry.get('h') is not None and entry['h']==old.get('h')):
+            written[entry['item_id']]=entry
+    recorded={entry.get('receipt_sha256') for entry in rows}
     for path in args.fill or []:
+        if sha256(Path(path)) in recorded:   # read above, in the order of the calls
+            continue
         receipt=_receipt(path)
         if receipt.get('module')!=mid:
             raise Refusal('fill receipt module mismatch')
@@ -1721,6 +1769,41 @@ def record_check(args,cfg,mod,st):
 
 
 # ---- approve ----------------------------------------------------------------------------------
+def with_pointer(text: str, draft: dict, approval_id: str) -> str:
+    """The answers.json `text` with the approval pointer in the item equal to `draft`, in the
+    file's own layout. Refuses unless the result parses to exactly that one change."""
+    pointer = {"approved_by": "user", "approval_id": approval_id}
+    new, decoder = "", json.JSONDecoder()
+    for start in (m.start() for m in re.finditer(r"\{", text)):
+        try:
+            found, end = decoder.raw_decode(text, start)
+        except ValueError:
+            continue   # a brace inside a string
+        if found != draft:
+            continue
+        block = text[start:end]
+        lead = re.match(r"\{(\s*)", block)[1]                    # before a key of the item
+        tail = re.search(r"(\s*)\}$", block)[1]                  # before its closing brace
+        gap = re.match(r'\{\s*"[^"]*"\s*:(\s*)', block)[1]      # after a colon
+        inner = lead + lead[len(tail):]
+        value = (f'{{{inner}"approved_by":{gap}"user",{inner or gap}"approval_id":{gap}{json.dumps(approval_id)}{lead}}}')
+        old = re.search(r'"single_attempt_approval"\s*:\s*', block)
+        if old:
+            block = block[:old.end()] + value + block[decoder.raw_decode(block, old.end())[1]:]
+        else:
+            block = f'{block[:-1 - len(tail)]},{lead or gap}"single_attempt_approval":{gap}{value}{tail}}}'
+        new = text[:start] + block + text[end:]
+        break
+    want = json.loads(text)
+    for row in want["items"]:
+        if row == draft:
+            row["single_attempt_approval"] = pointer
+    if not new or json.loads(new) != want:
+        raise Refusal(f"the approval is recorded, but answers.json could not be edited; add to item "
+                      f"{draft.get('item_id')}: \"single_attempt_approval\": {json.dumps(pointer)}")
+    return new
+
+
 def cmd_approve(args, cfg) -> int:
     mod = load_module(args.module)
     st = _open_store(args, cfg)
@@ -1728,21 +1811,33 @@ def cmd_approve(args, cfg) -> int:
     it = items.get(args.item)
     if it is None:
         raise Refusal(f"{args.item} is not an item of {mod['module_id']}")
-    if it.get("attempts") != "single":
+    if it.get("attempts") == "multi":
         raise Refusal(f"{args.item} is not single-attempt in the capture; an approval for nothing is a "
                       f"mistake, not a no-op")
     if not (args.quote or "").strip():
         raise Refusal("--quote is empty: ask the user and pass the reply verbatim")
+    if not args.answers:
+        raise Refusal(f"{args.item}: an approval covers one draft; pass --answers <answers.json>")
+    ans, apath = load(args.answers), Path(args.answers).resolve()
+    text = apath.read_bytes().decode("utf-8-sig")
+    check_binding(mod, ans)
+    draft = next((a for a in ans.get("items", []) if a.get("item_id") == args.item), None)
+    if (draft or {}).get("skip_reason") == "rat-sheet":
+        raise Refusal(f"{args.item}: {plan_fill.SHEET_SINGLE}")
+    if draft is None or draft.get("status") != "drafted":
+        raise Refusal(f"{args.item} has no draft in {args.answers}; draft it, show the user, then approve")
     path = Path(args.approvals) if args.approvals else st.approvals_path(mod["module_id"])
     try:
         rec = approvals.append(path, mod["module_id"], args.item, args.quote, kind="single-attempt",
-                               recorded_at=args.recorded_at, question_digest=question_digest(mod))
+                               question_digest=question_digest(mod),
+                               draft_digest=approvals.draft_digest(draft))
     except approvals.ApprovalError as e:
         raise Refusal("; ".join(e.problems))
     print(rec["approval_id"])
-    print(f"recorded in {path}", file=sys.stderr)
-    print(f"answers.json item {args.item}: \"single_attempt_approval\": "
-          f"{{\"approved_by\": \"user\", \"approval_id\": \"{rec['approval_id']}\"}}", file=sys.stderr)
+    mode = apath.stat().st_mode
+    write_atomic(apath, with_pointer(text, draft, rec["approval_id"]))
+    apath.chmod(mode)
+    print(f"recorded in {path} and in item {args.item} of {apath}", file=sys.stderr)
     return 0
 
 
@@ -2134,6 +2229,12 @@ def calibrate_from(state: dict, pending: dict, fpath: Path, f: dict, vpath: Path
 
     c = call_check(f, vrows, {str(i) for i in ticket.get("items") or []})
     hard = list(c["vmiss"]) + c["failed"]
+    results = {r.get("result") for r in f.get("items") or [] if isinstance(r, dict)}
+    if ticket["kind"] == "cross_page" and results == {"already-new"}:
+        _history(state, "cross-page-inconclusive", "every item was on the page already")
+        msg.append("cross-page trial inconclusive (every item was on the page already); "
+                   "the next scripts emit another trial batch")
+        return msg
     if c["stray"]:
         hard.append("receipt items outside the ticket: " + ", ".join(c["stray"][:5]))
     if not c["written"]:
@@ -2307,7 +2408,10 @@ def cmd_record(args, cfg) -> int:
     nw = _append_unique(run_dir / "save-waits.json", "save_waits", waits,
                         lambda r: r["receipt_sha256"])
     _append_unique(run_dir / 'fill-results.json', 'items',
-        [{'item_id':r['item'], 'result':r.get('result'), 'receipt_sha256':sha256(p), **{k:r[k] for k in ('pool_h','index_state') if k in r}} for p,f in fills for r in f.get('items',[])],
+        # Every fill shares the verify's payload, so `jobs` of the last one serves all.
+        [{'item_id':r['item'], 'result':r.get('result'), 'receipt_sha256':sha256(p),
+          **({'h':str(expected_hash(jobs[r['item']]))} if r['item'] in jobs else {}),
+          **{k:r[k] for k in ('pool_h','index_state') if k in r}} for p,f in fills for r in f.get('items',[])],
         lambda r:(r['item_id'],r['receipt_sha256']))
     print(f"{run_dir / 'receipts.json'}: {nr} receipt(s) added; {run_dir / 'save-waits.json'}: {nw} wait(s) added")
     for line in kept:
@@ -2380,14 +2484,22 @@ def job_digest(page, job: dict) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
+def confirmed_by(receipts: list, payload_sha256: str) -> set[str] | None:
+    """The items whose latest receipt binds this payload, or None when no receipt ever did."""
+    binds = lambda r: (r.get("source_payload") or {}).get("sha256") == payload_sha256
+    latest = {r["item_id"]: r for r in sorted(receipts, key=lambda r: r["observed_at"])}
+    return {i for i, r in latest.items() if binds(r)} if any(map(binds, receipts)) else None
+
+
 def repin_changed(mod: dict, ans: dict, pay: dict, *, module_path, answers_path, cfg,
-                  data_dir=None, anchors=None, approvals=None) -> list[str]:
-    """The items of `pay` whose jobs no longer rebuild from `answers_path` to the same job
-    content: build_jobs on the current answers, the configured text cleaners, then
+                  data_dir=None, anchors=None, approvals=None, only=None) -> list[str]:
+    """The items of `pay`, or those in `only`, whose jobs no longer rebuild from `answers_path`
+    to the same job content: build_jobs on the current answers, the configured text cleaners, then
     job_digest() per job against the payload's own job. cmd_repin runs it before it records a
     repin; make_fill_report.py runs it again before it trusts one, because answers-repin.json
     is a file any agent can write. Raises Refusal when the jobs cannot be rebuilt at all."""
-    want = {j["item"]: job_digest(pk, j) for pk, pg in pay.get("pages", {}).items() for j in pg.get("jobs", [])}
+    want = {j["item"]: job_digest(pk, j) for pk, pg in pay.get("pages", {}).items() for j in pg.get("jobs", [])
+            if only is None or j["item"] in only}
     again = argparse.Namespace(module=str(module_path), answers=str(answers_path), data_dir=data_dir,
                                anchors=anchors, approvals=approvals, pages=None, exclude=[],
                                replace=False, against=None, include_rat=False)
@@ -2422,8 +2534,12 @@ def cmd_repin(args, cfg) -> int:
         return 2
     approvals = str(Path(args.approvals).resolve()) if getattr(args, "approvals", None) else None
     anchors = str(Path(args.anchors).resolve()) if args.anchors else None
+    # A job that no receipt confirms, or that a later payload replaced, claims nothing here.
+    rpath = st.run_dir(mid) / "receipts.json"
+    only = confirmed_by(load(rpath)["receipts"] if rpath.is_file() else [], sha256(ppath))
+    checked = len(jobs) if only is None else len(only)
     changed = repin_changed(mod, ans, pay, module_path=args.module, answers_path=args.answers, cfg=cfg,
-                            data_dir=args.data_dir, anchors=anchors, approvals=approvals)
+                            data_dir=args.data_dir, anchors=anchors, approvals=approvals, only=only)
     if changed:
         raise Refusal(f"{len(changed)} job(s) no longer rebuild to the payload's job content: "
                       f"{', '.join(changed)}. What they wrote, or where, differs from answers.json; "
@@ -2435,12 +2551,12 @@ def cmd_repin(args, cfg) -> int:
         "payload": {"path": str(ppath.resolve()), "sha256": sha256(ppath)},
         "from_answers_sha256": pinned,
         "to_answers": {"path": str(Path(args.answers).resolve()), "sha256": current},
-        "question_digest": digest, "jobs_checked": len(jobs),
+        "question_digest": digest, "jobs_checked": checked,
         # make_fill_report.py rebuilds every job again with these before it trusts the record.
         "anchors": anchors, "approvals": approvals, "recorded_at": now_utc()})
     write_json(dest, doc)
     print(f"{dest}: payload re-pinned from answers {str(pinned)[:16]} to {current[:16]}; "
-          f"{len(jobs)} job(s) rebuild to the same job content; answers.json was not written")
+          f"{checked} job(s) rebuild to the same job content; answers.json was not written")
     return 0
 
 
@@ -2465,9 +2581,8 @@ def cmd_calibrate(args, cfg) -> int:
                         render=not args.no_render, prefix="_calibrate", force_uncalibrated=True,
                         only_singles=True)
     for c in man["calls"]:
-        if c.get("runner_payload"):
-            print("runner payload: " + json.dumps(c["runner_payload"]))
         print(f"{c['kind']:<10} pages {','.join(map(str, c['pages'])):<6} {c['name']:<40} -> {c['rendered'] or c['source']}")
+    _print_manifest(man, out / "scripts_calibrate.json")
     for note in man["notes"]:
         print(f"note: {note}")
     page = next(k for k, v in pay["pages"].items() if v["jobs"])
@@ -2499,33 +2614,6 @@ def cmd_dialog_args(args, cfg) -> int:
     print(f"render: ltjs.py render confirm_dialog --args-file {dest}"
           + ("" if doc["calibration"] else f"  (no dialog calibration for {origin}: {doc['fallback_ms']} ms wait)"),
           file=sys.stderr)
-    return 0
-
-
-# ---- model answer ----------------------------------------------------------------------------------
-def cmd_save_model_answer(args, cfg) -> int:
-    if not cfg.get("model_answer.read"):
-        raise ConfigRefusal("model_answer.read is false in the config: Lt's model answer is not read or stored")
-    mod = load_module(args.module)
-    st = _open_store(args, cfg)
-    res = _receipt(getattr(args, "from"))
-    if res.get("ok") is not True or not isinstance(res.get("rows"), list):
-        raise Refusal(f"{getattr(args, 'from')}: not a model_answer.js result ({res.get('fatal')})")
-    answers: dict[str, dict] = {}
-    for row in res["rows"]:
-        if not (isinstance(row, list) and len(row) >= 4):
-            raise Refusal("a model-answer row is not [panel_key, page, kind, status, ...]")
-        key, page, kind, status = row[:4]
-        values = row[4:]
-        if kind == "text":
-            values = ["".join(values)] if values else []
-        answers[str(key)] = {"page": page, "kind": kind, "status": status, "values": values}
-    dest = Path(args.out) if args.out else st.model_answer_path(mod["module_id"])
-    doc = {"schema_version": 1, "module_id": mod["module_id"], "read_at": res.get("read_at") or now_utc(),
-           "source": "lt-model-answer", "answers": answers}
-    write_json(dest, doc)
-    ok = sum(1 for a in answers.values() if a["status"] == "ok")
-    print(f"{dest}: {len(answers)} panel(s), {ok} with a model answer")
     return 0
 
 
@@ -2621,7 +2709,10 @@ def main(argv=None) -> int:
     from ltcore.streams import configure_utf8
     configure_utf8()
 
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap = argparse.ArgumentParser(
+        description="Build the Lt fill scripts from answers.json and module.json, and record the run's receipts.",
+        epilog="Options: emit_fill.py <subcommand> --help. "
+               "Exit: 0 written, 2 nothing to emit, 3 input broken or refused, 4 refused by config.")
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("payload", help="answers.json + module.json -> fill-payload.json and plan.json")
     p.add_argument("--module", required=True)
@@ -2648,8 +2739,9 @@ def main(argv=None) -> int:
     s.add_argument("--lib-url", help="served mode: where `emit_fill.py serve` listens")
     _render_opts(s)
     _common(s)
-    for name,func in (("check",cmd_check),("check-verify",cmd_check_verify)):
-        c = sub.add_parser(name)
+    for name, text in (("check", "Check Answer scripts for verified multi-attempt items"),
+                       ("check-verify", "the fresh-load verify script for check receipts")):
+        c = sub.add_parser(name, help=text)
         c.add_argument("--module",required=True)
         c.add_argument("--out")
         if name=="check":
@@ -2666,9 +2758,9 @@ def main(argv=None) -> int:
     a = sub.add_parser("approve", help="record the user's approval of one single-attempt item")
     a.add_argument("--module", required=True)
     a.add_argument("--item", required=True)
+    a.add_argument("--answers", help="answers.json holding the draft the user approved (required)")
     a.add_argument("--quote", required=True, help="the user's reply, verbatim")
     a.add_argument("--approvals", help="default <data>/runs/<module_id>/approvals.json")
-    a.add_argument("--recorded-at", help=argparse.SUPPRESS)
     _common(a)
     r = sub.add_parser("record", help="fill and verify receipts -> receipts.json, save-waits.json, calibration")
     r.add_argument("--module", required=True)
@@ -2700,11 +2792,6 @@ def main(argv=None) -> int:
     d.add_argument("--panel", required=True, help="the panel key upload.js wrote")
     d.add_argument("--out", help="default <data>/runs/<module_id>/logs/dialog-args-<panel>.json")
     _common(d)
-    m = sub.add_parser("save-model-answer", help="store model_answer.js output as model-answer.json")
-    m.add_argument("--module", required=True)
-    m.add_argument("--from", required=True, help="the JSON model_answer.js returned")
-    m.add_argument("--out", help="default <data>/runs/<module_id>/model-answer.json")
-    _common(m)
     v = sub.add_parser("serve", help="served mode: fill_lib.js and probe_panels.js on 127.0.0.1")
     v.add_argument("--port", type=int)
     v.add_argument("--allow-origin", action="append", help="an origin besides lt.origin (repeatable)")
@@ -2722,12 +2809,12 @@ def main(argv=None) -> int:
         return {"check":cmd_check,"check-verify":cmd_check_verify,"payload": cmd_payload, "scripts": cmd_scripts, "approve": cmd_approve,
                 "record": cmd_record, "repin": cmd_repin, "calibrate": cmd_calibrate,
                 "dialog-args": cmd_dialog_args,
-                "save-model-answer": cmd_save_model_answer, "serve": cmd_serve,
+                "serve": cmd_serve,
                 "djb2": cmd_djb2}[args.cmd](args, cfg)
     except ConfigRefusal as e:
         print(f"REFUSED: {e}", file=sys.stderr)
         return 4
-    except Refusal as e:
+    except (Refusal, plan_fill.InventoryRefusal) as e:
         print(f"REFUSED: {e}", file=sys.stderr)
         return 3
     except (OSError, ValueError, KeyError, TypeError):

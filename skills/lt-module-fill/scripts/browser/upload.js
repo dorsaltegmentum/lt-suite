@@ -4,7 +4,8 @@
  * lt-module-fill: put one prepared image into one upload panel's own file input.
  *
  * This file is the body of an async function. Render it with
- * `ltjs.py render upload --arg panel=<panel_key> --file <png or jpeg>`; the renderer checks
+ * `ltjs.py render upload --arg panel=<panel_key> --file <png or jpeg> --module <module.json>
+ * --answers <answers.json>`; the renderer checks
  * the file (inside the data folder, at most 8 MB, PNG or JPEG) and embeds its bytes as
  * base64 with their sha256. Run the rendered file in the Lt tab with the
  * browser tool's evaluate-file action, on the page that holds the panel.
@@ -15,6 +16,8 @@
  *   2. Finds exactly one input[type=file] inside that root. Zero or several refuses: a
  *      wrong guess here writes an image into another student panel.
  *   3. Decodes the bytes and checks their sha256 against the embedded one.
+ *      Then refuses a read-only or locked panel, and a single-attempt one unless the render
+ *      carries single_attempt_approved, which ltjs.py sets only from approvals.json.
  *   4. Clears input.value (setting the same file twice fires no change event), builds a
  *      File through DataTransfer, sets input.files and dispatches `change`.
  *   5. Records a pending upload for this panel in the document (globalThis.__ltPendingUploads:
@@ -26,7 +29,7 @@
  * bytes: an output filter redacts a 64-hex value as base64.
  *
  * Arguments (__LT_ARGS__): panel; file = {name, type, b64, sha256}, or flat file_name,
- * file_type, file_b64, file_sha256.
+ * file_type, file_b64, file_sha256. From --module: run_id, single_attempt_approved.
  */
 'use strict';
 {
@@ -51,7 +54,9 @@ const ltUpload = async (rawArgs) => {
   const head = { panel: a.panel };
   const refuse = (reason, extra) => Object.assign({ ok: false, fatal: reason }, head, extra || {}, { set: false });
   const path = String((G.location && G.location.pathname) || '');
-  if (!/\/run\/page\/\d+\/?$/.test(path) || /\/preview(\/|$)/.test(path)) return refuse('not-a-run-page');
+  const at = path.match(/\/runs\/(\d+)\/run\/(?:page\/\d+|background)\/?$/);
+  if (!at || /\/preview(\/|$)/.test(path)) return refuse('not-a-run-page');
+  if ((rawArgs || {}).run_id != null && Number(rawArgs.run_id) !== Number(at[1])) return refuse('wrong-run');
   if (!a.panel) return refuse('no-panel-key');
   if (!a.b64 || !/^[0-9a-f]{64}$/.test(a.sha256)) return refuse('no-file-bytes');
   if (!/^image\/(png|jpeg)$/.test(a.type)) return refuse('not-png-or-jpeg', { type: a.type });
@@ -98,11 +103,18 @@ const ltUpload = async (rawArgs) => {
   const hex = Array.from(new Uint8Array(digest)).map(b => b.toString(16).padStart(2, '0')).join('');
   if (hex !== a.sha256) return refuse('bytes-hash-mismatch');
 
+  // The live panel must accept this write, read after the last wait.
+  const panel = A(dataOf(root)) || {}, state = A(panel.panelState) || {}, content = A(state.content) || {};
+  if (U(content.singleAttempt) !== false && rawArgs.single_attempt_approved !== true) return refuse('refused-single-attempt');
+  if ([panel, state, content].some(o => U(o.isReadOnly) === true)) return refuse('read-only-refused');
+  if (U((A(state.input) || {}).locked) === true) return refuse('locked-refused');
+
   // 4. Set the files and tell Lt. No click, anywhere.
   try { input.value = ''; } catch (e) { /* some engines refuse; change still fires for a new file */ }
   const dt = new G.DataTransfer();
   dt.items.add(new G.File([bytes], a.name, { type: a.type }));
   input.files = dt.files;
+  if (!input.files || input.files.length !== 1) return refuse('files-not-set');
   input.dispatchEvent(new G.Event('change', { bubbles: true }));
 
   // 5. The pending upload a confirmation dialog may answer.
@@ -116,7 +128,8 @@ const ltUpload = async (rawArgs) => {
   const dialogOpen = !!(dlg && typeof dlg.getClientRects === 'function' && dlg.getClientRects().length);
   return Object.assign({ ok: true }, head, {
     set: true, sha16: hex.slice(0, 16), bytes: bytes.length, files_set: input.files ? input.files.length : 0,
-    dialog_open: dialogOpen, next: dialogOpen ? 'confirm_dialog action=accept panel=' + a.panel : null
+    dialog_open: dialogOpen, next: dialogOpen ? 'confirm_dialog action=accept panel=' + a.panel
+      : 'the upload may still be running: keep this tab on this page and verify the panel from a fresh load in a new tab'
   });
 };
 

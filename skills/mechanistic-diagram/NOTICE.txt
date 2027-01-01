@@ -20,3 +20,4 @@ Bundled third-party files in this folder:
   scripts/_shared/palettes/overrides/catppuccin-frappe.toml: Catppuccin colour values, MIT licence, Copyright (c) 2021 Catppuccin
   scripts/_shared/palettes/overrides/catppuccin-latte.toml: Catppuccin colour values, MIT licence, Copyright (c) 2021 Catppuccin
   scripts/_shared/palettes/overrides/everforest-dark-medium.toml: Everforest colour values, MIT licence, Copyright (c) 2019 sainnhe
+  engine/elk.bundled.js: elkjs 0.12.2, used under GPL-3.0-or-later; Kiel University and others; source at https://github.com/kieler/elkjs

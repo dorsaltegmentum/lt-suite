@@ -10,9 +10,7 @@ old interpreter reaches the version message instead of a SyntaxError.
 """
 from __future__ import annotations
 
-import importlib.util
 import os
-import subprocess
 import sys
 
 from .streams import configure_utf8
@@ -32,14 +30,12 @@ VERSION_MESSAGE = (
 
 # Distribution name (as written in requirements.txt) -> import name.
 DIST_TO_IMPORT = {
-    "jsonschema": "jsonschema",
     "rpds-py": "rpds",
     "pillow": "PIL",
     "numpy": "numpy",
     "fonttools": "fontTools",
     "reportlab": "reportlab",
     "pypdfium2": "pypdfium2",
-    "scipy": "scipy",
     "pikepdf": "pikepdf",
     "pymupdf": "fitz",
     "opencv-python-headless": "cv2",
@@ -89,7 +85,10 @@ def missing_modules(modules=None):
     """Import names that cannot be found. ``None`` reads the skill's requirements.txt."""
     if modules is None:
         modules = [DIST_TO_IMPORT.get(n, n.replace("-", "_")) for n in _skill_requirements()]
-    return [m for m in modules if importlib.util.find_spec(m) is None]
+    if not modules:
+        return []
+    from importlib.util import find_spec  # slow to import, and most scripts need no package
+    return [m for m in modules if find_spec(m) is None]
 
 
 def venv_python(data_dir):
@@ -141,6 +140,7 @@ def bootstrap(modules=None, argv=None):
     env = dict(os.environ)
     env[_GUARD_ENV] = "1"
     if os.name == "nt":
+        import subprocess
         raise SystemExit(subprocess.call(args, env=env))
     sys.stdout.flush()
     sys.stderr.flush()

@@ -5,7 +5,7 @@
 Content checks compare source lines independently of the renderer's parsed tree.
 Layout checks flag stranded headings, empty bullets, markdown, and misplaced continuation labels.
 Layout checks also flag missing labels, paragraph breaks, and thin intermediate pages.
-Thin pages contain under 700 characters and images below 15% frame coverage.
+Thin pages fill under 40% of the frame although the next page's content would have fitted.
 Format checks verify PDF parsing, image counts, footers, and matching palette text.
 Draft PDFs carry page properties in Subject, which metadata checks verify.
 Finalised PDFs carry none, so QC runs before the final pass.
@@ -29,10 +29,14 @@ import module_pdf as B
 
 import argparse
 import hashlib
+import html
 import json
 import re
 
 FOOT = B.PW.MARGIN + 10 - 2
+LEAKS = {"**": r"\*\*", "[[": r"\[\[", "`": "`", "\\*": r"\\\*",
+         # A link needs its target: adjacent provenance tags can produce the same punctuation.
+         "](url": r"\]\(\s*(?:https?:|\.\./|\./)"}
 
 
 def squash(t):
@@ -43,17 +47,23 @@ def md_plain(t):
     return B.plain(t)
 
 
+def page_title(props, namespace):
+    """The title as ``module_pdf.render_page`` prints it, which reads no Markdown in it."""
+    return html.unescape(re.sub(rf"^{re.escape(namespace)}/", "", props["title"]))
+
+
 def wants(page, namespace="Lt"):
     """Collect expected content directly from source lines to detect renderer omissions."""
-    lines = Path(page).read_text(encoding="utf-8").split("\n")
+    lines = Path(page).read_text(encoding="utf-8-sig").split("\n")
     props, i = {}, 0
     while i < len(lines) and not lines[i].startswith("-"):
         m = B.PROP.match(lines[i])
         if m:
             props[m[1]] = m[2]
         i += 1
+    props = {"title": B.page_name(page), "type": "", **props}
     # Check other page properties through metadata because they appear outside the body.
-    W = [("title", md_plain(re.sub(rf"^{re.escape(namespace)}/", "", props["title"]))),
+    W = [("title", page_title(props, namespace)),
          ("type", md_plain(props["type"]))]
     head_line = in_props = False
     tdepth = None
@@ -171,19 +181,19 @@ def page_texts(pdf):
     return out
 
 
-def images_per_page(pdf):
-    """Count image objects and top-level forms once to avoid counting nested figures twice."""
+def page_fill(pdf):
+    """(images, height used) per page; top-level forms count once, without nested figures."""
     import pypdfium2.raw as pdfium_c
 
     res = []
     kinds = [pdfium_c.FPDF_PAGEOBJ_IMAGE, pdfium_c.FPDF_PAGEOBJ_FORM]
+    top = B.PW.MARGIN + 10 + B.AVAIL_H
     for i in range(len(pdf)):
-        objs = list(pdf[i].get_objects(filter=kinds, max_depth=1))
-        area = 0.0
-        for o in objs:
-            left, bottom, right, top = o.get_bounds()
-            area += (right - left) * (top - bottom)
-        res.append((len(objs), area))
+        objs = list(pdf[i].get_objects(
+            filter=[*kinds, pdfium_c.FPDF_PAGEOBJ_TEXT], max_depth=1))
+        bottoms = [o.get_bounds()[1] for o in objs]
+        res.append((sum(o.type in kinds for o in objs),
+                    top - min((y for y in bottoms if y >= FOOT), default=top)))
     return res
 
 
@@ -200,23 +210,21 @@ def audit(path, props, W, heads, n_images, title, stamp_property="lt-module", gl
     subs = glyph_subs or {}      # stand-ins the build used for characters no font had
     missing = [(k, v[:90]) for k, v in W if squash(B.PW.apply_subs(v, subs)) not in hay]
     bad = []
-    for leak in ("**", "[[", "`", "\\*"):
-        if leak in hay:
+    # Answer text may hold a marker itself, so only markers beyond the page's own text count.
+    shown = "\n".join(t for t, _, _ in pt)
+    source = "\n".join(v for k, v in W if k != "heading-full")
+    for leak, rx in LEAKS.items():
+        if len(re.findall(rx, shown)) > len(re.findall(rx, source)):
             bad.append(("literal markdown", leak))
-    # Require a link target because adjacent provenance tags can produce matching punctuation.
-    if re.search(r"\]\((?:https?:|\.\./|\./)", hay):
-        bad.append(("literal markdown", "](url"))
-    imgs = images_per_page(pdf)
-    total_imgs = sum(n for n, _ in imgs)
+    fill = page_fill(pdf)
+    total_imgs = sum(n for n, _ in fill)
     if total_imgs != n_images:
         bad.append(("image count", f"{total_imgs} in PDF vs {n_images} in page"))
-    chars, thin = [], []
-    frame = B.AVAIL_W * B.AVAIL_H
+    thin, notes = [], []
     for i, (t, foot, conts) in enumerate(pt):
         if conts and conts != [0]:
             bad.append(("continued label not first on page", i + 1, conts))
         body = [x.strip() for x in t.split("\n") if x.strip()]
-        chars.append(len("".join(body)))
         # Match heading suffixes because wrapped headings end on their final printed line.
         if i != len(pt) - 1 and body and len(body[-1]) >= 8 and any(
                 h.endswith(body[-1]) for h in heads):
@@ -224,9 +232,18 @@ def audit(path, props, W, heads, n_images, title, stamp_property="lt-module", gl
         for x in body:
             if re.fullmatch(r"[–○•⚠]\s*|\d+\.", x):
                 bad.append(("empty bullet", i + 1, x))
-        if i != len(pt) - 1 and chars[-1] < 700 and imgs[i][1] < 0.15 * frame:
-            thin.append((i + 1, chars[-1]))
-        if squash(B.PW.apply_subs(title, subs)) not in squash(foot) or str(i + 1) not in foot:
+        used = fill[i][1]
+        if i != len(pt) - 1 and used < 0.4 * B.AVAIL_H:
+            percent = round(100 * used / B.AVAIL_H)
+            if fill[i + 1][1] <= B.AVAIL_H - used:
+                thin.append((i + 1, percent))
+            else:
+                notes.append(f"page {i + 1} is {percent}% full: the next unit did not fit on it")
+        # A title wider than the page is cut, and its last character is then an ellipsis.
+        shown, dots, _ = squash(foot).partition(squash(B.PW.apply_subs("…", subs)))
+        want = squash(B.PW.apply_subs(title, subs))
+        if (want not in squash(foot) and not (dots and len(shown) > 40 and want.startswith(shown))
+                or str(i + 1) not in foot):
             bad.append(("footer", i + 1, foot.strip()[:60]))
     meta = pdf.get_metadata_dict()
     for k in (stamp_property, "lt-run", "lt-captured", "lt-exported", "lt-exported-by"):
@@ -234,18 +251,18 @@ def audit(path, props, W, heads, n_images, title, stamp_property="lt-module", gl
             bad.append(("metadata", k))
     n_pages = len(pdf)
     pdf.close()
-    return dict(pages=n_pages, chars=chars, images=imgs, missing=missing, bad=bad,
-                thin=thin, text_sha=hashlib.sha256(hay.encode()).hexdigest()[:16])
+    return dict(pages=n_pages, missing=missing, bad=bad, thin=thin, notes=notes,
+                text_sha=hashlib.sha256(hay.encode()).hexdigest()[:16])
 
 
 def check(page, out, report, render=None, namespace="Lt", stamp_property="lt-module") -> bool:
     """Audit each palette PDF, print results, and write .qc.json for later inspection."""
     page, out = Path(page), Path(out)
     props, W = wants(page, namespace=namespace)
-    n_images = sum(1 for x in page.read_text(encoding="utf-8").split("\n")
+    n_images = sum(1 for x in page.read_text(encoding="utf-8-sig").split("\n")
                    if (m := B.NODE.match(x)) and B.IMG.match(m[2] or ""))
     heads = heading_lines(page)
-    title = md_plain(re.sub(rf"^{re.escape(namespace)}/", "", props["title"]))
+    title = page_title(props, namespace)
     print(f"QC  {len(W)} content strings, {n_images} images, {len(report)} flavours")
     results = {}
     for fl, b in report.items():
@@ -266,6 +283,8 @@ def check(page, out, report, render=None, namespace="Lt", stamp_property="lt-mod
             print("      MISSING", x)
         for x in r["bad"]:
             print("      DEFECT ", x)
+        for x in r["notes"]:
+            print("      note:", x)
         if render:
             import pypdfium2 as pdfium
 
@@ -291,7 +310,7 @@ def main() -> int:
     from ltcore.streams import configure_utf8
     configure_utf8()
 
-    ap = argparse.ArgumentParser(description=__doc__,
+    ap = B.PW.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("page", type=Path)
     ap.add_argument("out", type=Path)

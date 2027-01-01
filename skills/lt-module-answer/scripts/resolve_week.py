@@ -116,6 +116,37 @@ def ilo_lines(num: str, title: str, path: Path | None, stopwords: set[str],
     return [f"{'*' if score else ' '} {index}: {text}" for score, index, text in hits[:limit]]
 
 
+def resolve(cfg, title, course="") -> dict:
+    """Match a module title to its week folders and outcome lines; raise on unusable settings."""
+    if not isinstance(title, str) or not isinstance(course, str):
+        raise ValueError("module lesson title and course_title must be strings")
+    root_value = cfg.get("curriculum.root")
+    root = Path(root_value) if root_value else None
+    if root is not None and not root.is_dir():
+        raise ValueError(f"curriculum.root is not a directory: {root} "
+                         f"(from {cfg.where('curriculum.root')})")
+    num = week_number(title, cfg.get("curriculum.week_number_pattern"))
+    skip = set(cfg.get("curriculum.skip_dirs"))
+    rat_roots = [p for _, p in rat.effective_roots(rat.policy_from_config(cfg))]
+    hits = find_week_dirs(num, root, cfg.get("curriculum.week_dir_pattern"), skip, rat_roots) \
+        if num and root else []
+    outcome_value = cfg.get("curriculum.learning_outcomes_file")
+    ilos = ilo_lines(num, title, Path(outcome_value) if outcome_value else None,
+                     {s.casefold() for s in cfg.get("curriculum.title_stopwords")}, rat_roots=rat_roots) if num else []
+    return {
+        "title": title, "course_title": course, "week_number": num,
+        "curriculum_root": root_value, "curriculum_root_from": cfg.where("curriculum.root"),
+        "learning_outcomes_file": outcome_value,
+        "learning_outcomes_from": cfg.where("curriculum.learning_outcomes_file"),
+        "matches": [survey(h, {e.lower() for e in cfg.get("curriculum.text_extensions")}, skip, rat_roots)
+                    for h in hits],
+        "rat_roots_excluded": sum(r.is_dir() and root is not None and rat.within(r, root) for r in rat_roots),
+        "ilo_hits": len(ilos), "ilo_sample": ilos,
+        "status": "ok" if len(hits) == 1 else "ambiguous" if hits else "none",
+        "lookup_disabled": root is None,
+    }
+
+
 def main(argv=None) -> int:
     from ltcore.streams import configure_utf8
     configure_utf8()
@@ -134,36 +165,10 @@ def main(argv=None) -> int:
         if args.module:
             if any(rat.within(args.module, root) for root in rat_roots):
                 raise ValueError("module path is inside a quarantined RAT root")
-            doc = json.loads(args.module.read_text(encoding="utf-8"))
+            doc = json.loads(args.module.read_text(encoding="utf-8-sig"))
             title = doc.get("lesson", {}).get("title", "")
             course = doc.get("lesson", {}).get("course_title", "")
-        if not isinstance(title, str) or not isinstance(course, str):
-            raise ValueError("module lesson title and course_title must be strings")
-        root_value = cfg.get("curriculum.root")
-        root = Path(root_value) if root_value else None
-        if root is not None and not root.is_dir():
-            raise ValueError(f"curriculum.root is not a directory: {root} "
-                             f"(from {cfg.where('curriculum.root')})")
-        num = week_number(title, cfg.get("curriculum.week_number_pattern"))
-        skip = set(cfg.get("curriculum.skip_dirs"))
-        rat_roots = [p for _, p in rat.effective_roots(rat.policy_from_config(cfg))]
-        hits = find_week_dirs(num, root, cfg.get("curriculum.week_dir_pattern"), skip, rat_roots) \
-            if num and root else []
-        outcome_value = cfg.get("curriculum.learning_outcomes_file")
-        ilos = ilo_lines(num, title, Path(outcome_value) if outcome_value else None,
-                         {s.casefold() for s in cfg.get("curriculum.title_stopwords")}, rat_roots=rat_roots) if num else []
-        result = {
-            "title": title, "course_title": course, "week_number": num,
-            "curriculum_root": root_value, "curriculum_root_from": cfg.where("curriculum.root"),
-            "learning_outcomes_file": outcome_value,
-            "learning_outcomes_from": cfg.where("curriculum.learning_outcomes_file"),
-            "matches": [survey(h, {e.lower() for e in cfg.get("curriculum.text_extensions")}, skip, rat_roots)
-                        for h in hits],
-            "rat_roots_excluded": sum(r.is_dir() and root is not None and rat.within(r, root) for r in rat_roots),
-            "ilo_hits": len(ilos), "ilo_sample": ilos,
-            "status": "ok" if len(hits) == 1 else "ambiguous" if hits else "none",
-            "lookup_disabled": root is None,
-        }
+        result = resolve(cfg, title, course)
     except (config.ConfigError, OSError, UnicodeError, ValueError, TypeError, AttributeError) as exc:
         print(f"resolver: {exc}", file=sys.stderr)
         return 3
@@ -171,19 +176,19 @@ def main(argv=None) -> int:
         print(json.dumps(result, indent=2, ensure_ascii=False))
     else:
         print(f"module: {title}")
-        print(f"week: {num or 'no configured week pattern matched'}")
-        print(f"curriculum.root: {root_value or '(unset; lookup disabled)'} "
-              f"(from {cfg.where('curriculum.root')})")
+        print(f"week: {result['week_number'] or 'no configured week pattern matched'}")
+        print(f"curriculum.root: {result['curriculum_root'] or '(unset; lookup disabled)'} "
+              f"(from {result['curriculum_root_from']})")
         for match in result["matches"]:
             print(f"match: {match['path']}; files: {match['total_files']}; "
                   f"by type: {match['files_by_ext']}")
             for subject in match["subjects"]:
                 print(f"  {subject['name']}: {subject['files']} files")
-        for line in ilos:
+        for line in result["ilo_sample"]:
             print(f"outcome: {line}")
-        if not hits:
+        if not result["matches"]:
             print("No candidate located. Ask for the Tier-1 folder; lookup failure is not source absence.")
-        elif len(hits) > 1:
+        elif len(result["matches"]) > 1:
             print("Multiple candidates. Ask the user to choose.")
         print("Confirm the Tier-1 folder before drafting.")
     return {"ok": 0, "none": 1, "ambiguous": 2}[result["status"]]

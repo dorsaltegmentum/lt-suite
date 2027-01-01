@@ -127,10 +127,10 @@ def palette_choices(cfg=None, top=4, also=ORIGINAL_PALETTES, ids=None, mode=None
 
 
 def check_palettes(cfg=None):
-    """Doctor lines for the palettes the config asks for: [(status, text)]."""
+    """Doctor lines for the palettes the config asks for: [(status, text)] or (status, text, fix)."""
     pal = palettes_module()
     if pal is None:
-        return [("FAIL", "ltcore.palettes is missing from this install; reinstall the skill")]
+        return [("FAIL", "ltcore.palettes is missing from this install", "reinstall lt-suite")]
     try:
         ids = list((cfg.get("style.palettes", []) if cfg is not None else []) or [])
         print_id = (cfg.get("style.print_palette", "") if cfg is not None else "") or ""
@@ -145,8 +145,7 @@ def check_palettes(cfg=None):
         try:
             th = pal.derive_theme(pid, cfg)
         except pal.PaletteError as exc:
-            out.append(("FAIL", "%s: %s. Choose another with: setup.py set style.palettes "
-                        "'[\"<id>\"]'" % (pid, exc)))
+            out.append(("FAIL", "%s: %s" % (pid, exc)))
             continue
         except Exception as exc:
             out.append(("FAIL", "%s: cannot be derived: %s" % (pid, exc)))
@@ -245,14 +244,16 @@ def fetch_plan(font_id):
 
 
 def check_fonts(cfg=None):
-    """Doctor lines for the sans and mono fonts: [(status, text)]."""
+    """Doctor lines for the sans and mono fonts: [(status, text)] or (status, text, fix)."""
     fonts = fonts_module()
     if fonts is None:
-        return [("FAIL", "ltcore.fonts is missing from this install; reinstall the skill")]
+        return [("FAIL", "ltcore.fonts is missing from this install", "reinstall lt-suite")]
     out = []
     for output, roles in (("pdf", ("sans", "mono")), ("diagram", ("sans", "mono")), ("labels", ("sans",))):
         for role in roles:
             title = f"{output} {role}"
+            key = fonts.output_key(role, cfg, output)
+            reads = f"; {title} reads {key}" + (f", {key}_path" if key == f"fonts.{role}" else "")
             try:
                 if output == "labels" and cfg and cfg.get("annotate.font_path"):
                     try:
@@ -263,16 +264,16 @@ def check_fonts(cfg=None):
                 else:
                     f = fonts.find(role, cfg, weight=400, output=output, os_fallback=output != "diagram")
                 status = "WARN" if f.fallback or f.os_fallback else "PASS"
-                out.append((status, f"{title}: {f.family} from {f.source}"))
+                out.append((status, f"{title}: {f.family} from {f.source}" + (reads if status == "WARN" else "")))
                 if f.variable and fonts.licence_class(f) != "modify":
-                    out.append(("WARN", f"{title}: variable font used as is; default weight may be used"))
+                    out.append(("WARN", f"{title}: variable font used as is; default weight may be used{reads}"))
                 if output == "diagram" and cfg and cfg.get("fonts.page_fonts") == "google":
                     entry = fonts.find_entry(f.family) or {}
                     urls = [v.get("url", "") for v in (entry.get("fetch") or {}).get("files", [])]
                     if not any("google/fonts" in u for u in urls):
                         out.append(("WARN", f"{title}: {f.family} is not Google-hosted; use fonts.page_fonts = local"))
             except Exception as exc:
-                out.append(("FAIL", f"{title} font does not resolve: {exc}"))
+                out.append(("FAIL", f"{title} font does not resolve: {exc}{reads}"))
     if cfg and cfg.get("annotate.font_path"):
         out.append(("WARN", "annotate.font_path wins over fonts.labels.sans; fonts.labels.sans also takes a family name"))
     return out

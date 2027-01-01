@@ -40,7 +40,7 @@ An evaluation reference follows a separate path to the grader. Drafting does not
 
 ## Contracts
 
-The six handoff schemas describe `module`, `answers`, `reference`, `run`, `fill-report` and `approvals`. A separate configuration schema validates TOML settings after loading.
+The nine handoff schemas describe `module`, `answers`, `reference`, `run`, `fill-notes`, `fill-report`, `approvals`, `page-kinds` and `reconciled`. A separate configuration schema validates TOML settings after loading.
 
 JSON Schema checks structure. Semantic rails check relationships such as question identity, provenance resolution, boundary exclusions and approval matching.
 

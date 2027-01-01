@@ -44,7 +44,7 @@ QDIGEST = fixture_doc()["approvals"][0]["question_digest"]
 
 
 def test_id_is_the_documented_hash():
-    want = "A-4f004ddd"
+    want = "A-c95ca116"
     assert approvals.approval_id("c1-r104", "p3-12", "Yes, write p3-12 as drafted.", T0,
                                  question_digest=QDIGEST) == want
     assert FIX_ID == want
@@ -160,21 +160,23 @@ def test_check_refuses_without_a_file(tmp_path):
 
 def test_check_waiver():
     doc = {"schema_version": 1, "module_id": "c1-r101", "approvals": []}
-    assert approvals.check_waiver(None, "c1-r101", "A-12345678", "write-past-first-door", None) == []
+    assert "no approvals.json was named" in approvals.check_waiver(
+        None, "c1-r101", "A-12345678", "write-past-first-door", None)[0]
     assert approvals.check_waiver(None, "c1-r101", "decision-1", "write-past-first-door", None)
     assert "is not in the approvals file" in approvals.check_waiver(
         doc, "c1-r101", "A-12345678", "write-past-first-door", None)[0]
 
 
 def test_cli_add_check_show(run_py, tmp_path):
-    ap = tmp_path / "approvals.json"
-    r = run_py("-m", "ltcore.approvals", "add", "--approvals", str(ap), "--module-id", "c1-r104",
-               "--item", "p3-12", "--quote", "Yes, write p3-12 as drafted.", "--recorded-at", T0,
-               "--question-digest", QDIGEST)
-    assert r.returncode == 0 and r.stdout.strip() == FIX_ID, r.stderr
-    mp, an = tmp_path / "module.json", tmp_path / "answers.json"
-    mp.write_text(json.dumps(module()), encoding="utf-8", newline="\n")
+    ap, mp, an = (tmp_path / n for n in ("approvals.json", "module.json", "answers.json"))
     an.write_text(json.dumps(answers(("p3-12", FIX_ID))), encoding="utf-8", newline="\n")
+    r = run_py("-m", "ltcore.approvals", "add", "--approvals", str(ap), "--module-id", "c1-r104",
+               "--item", "p3-12", "--quote", "Yes, write p3-12 as drafted.",
+               "--question-digest", QDIGEST, "--answers", str(an))
+    assert r.returncode == 0, r.stderr
+    aid = r.stdout.strip()
+    mp.write_text(json.dumps(module()), encoding="utf-8", newline="\n")
+    an.write_text(json.dumps(answers(("p3-12", aid))), encoding="utf-8", newline="\n")
     r = run_py("-m", "ltcore.approvals", "check", "--module", str(mp), "--answers", str(an),
                "--approvals", str(ap))
     assert r.returncode == 0 and "1 single-attempt approval(s)" in r.stdout, r.stderr

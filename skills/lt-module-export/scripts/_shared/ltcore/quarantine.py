@@ -67,7 +67,7 @@ def markdown_paths(directory: Path) -> list[Path]:
     for base, dirs, files in os.walk(directory, followlinks=False, onerror=fail):
         dirs[:] = sorted(name for name in dirs if not (Path(base) / name).is_symlink())
         out.extend(Path(base) / name for name in sorted(files)
-                   if name.endswith(".md") and not (Path(base) / name).is_symlink())
+                   if name.lower().endswith(".md") and not (Path(base) / name).is_symlink())
     return sorted(out)
 
 
@@ -81,7 +81,7 @@ def scan(directory: Path, triggers: list[dict] | None = None, *,
     stamp_regexes(stamp_property)  # Validate even when the graph has no pages.
     findings = []
     for path in markdown_paths(directory):
-        text = path.read_text(encoding="utf-8")
+        text = path.read_text(encoding="utf-8").removeprefix("\ufeff")
         module_id = parse_stamp(text, stamp_property)
         if module_id:
             findings.append({"path": str(path), "page": page_name_of(path, text),
@@ -136,7 +136,7 @@ def main(argv=None) -> int:
             paths = markdown_paths(graph)
             triggers = []
             if args.module:
-                module = json.loads(args.module.read_text(encoding="utf-8"))
+                module = json.loads(args.module.read_text(encoding="utf-8-sig"))
                 triggers = module_triggers(module, args.min_len, args.probe_len)
             findings = scan(graph, triggers, stamp_property=cfg.get("notes.stamp_property"))
             result = {"graph": graph_value, "graph_from": origin, "disabled": False,

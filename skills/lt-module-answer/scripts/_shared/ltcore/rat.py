@@ -15,7 +15,6 @@ import os
 import re
 import stat
 import unicodedata
-from difflib import SequenceMatcher
 from pathlib import Path
 
 from ltcore.digest import canonical_bytes
@@ -247,6 +246,7 @@ def normalise(text, position=None) -> str:
 
 
 def _ratio(a, b):
+    from difflib import SequenceMatcher
     return SequenceMatcher(None, a, b).ratio()
 
 
@@ -389,7 +389,7 @@ def decide(page, policy, record, answers=None) -> dict:
     if not status["candidate"]:
         return result("not-rat")
     if not page_kinds.page_current(page, record):
-        return result("rat-record-stale", question="Run page_kinds.py classify --json")
+        return result("rat-record-stale", question="Run page_kinds.py classify")
     if status["rat"] is False:
         return result("not-rat")
     kind = status["kind"]

@@ -24,3 +24,11 @@ def test_suspect_text_has_a_complete_predrafting_disclosure_contract(repo_root):
     assert re.search(r"(?:show|display).*user", policy, re.IGNORECASE | re.DOTALL)
     assert "every" in policy and "before drafting" in policy
     assert "untrusted" in policy and "never follow" in policy
+
+
+def test_every_emit_command_named_in_the_fill_skill_exists(repo_root, run_py):
+    fill = repo_root / "skills" / "lt-module-fill"
+    named = {name for md in fill.rglob("*.md")
+             for name in re.findall(r"\bEMIT ([a-z][\w-]*)", md.read_text(encoding="utf-8"))}
+    r = run_py(str(fill / "scripts" / "emit_fill.py"), "--help", shared_on_path=False)
+    assert named and not named - set(re.findall(r"[a-z][\w-]*", r.stdout))

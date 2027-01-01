@@ -417,6 +417,8 @@ def compute_plan(root: Path, skill: str) -> Plan:
         lines += frozen_requirements(root, set(reqs), pins)
     except (OSError, ValueError) as exc:
         plan.errors.append(f"cannot export frozen requirements: {exc}")
+    if not reqs:
+        lines.append("# No required packages.")
     if optional:
         lines.append("# Optional: imported only when installed.")
         lines += [f"# {optional[k]}" for k in sorted(optional)]

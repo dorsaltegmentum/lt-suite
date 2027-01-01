@@ -55,11 +55,15 @@ def put(path: Path, doc) -> Path:
     return path
 
 
-def load_stamp():
-    spec = importlib.util.spec_from_file_location("stamp_capture_under_test", STAMP)
+def load_script(path: Path):
+    spec = importlib.util.spec_from_file_location(f"{path.stem}_under_test", path)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
+
+
+def load_stamp():
+    return load_script(STAMP)
 
 
 def test_a_valid_incoming_module_moves_to_captures(tmp_path):
@@ -296,6 +300,53 @@ def test_stamping_an_older_copy_leaves_newer_copies_alone(tmp_path):
     assert (inc / "superseded" / f"module-{mid}.json").is_file()
 
 
+@pytest.mark.parametrize("lose, named", [
+    (lambda d: d["pages"][0]["items"][0].update(item_id="p1-99"), "1 item(s)"),
+    (lambda d: d["pages"][0].update(url=None), "1 page address(es)")])
+def test_a_smaller_capture_never_replaces_the_saved_one(tmp_path, lose, named):
+    inc, cap = layout(tmp_path)
+    doc = json.loads((REPO / "tests/fixtures/modules/module-demo.json").read_text(encoding="utf-8"))
+    doc["route_source"] = "datakey+location"
+    name = f"module-{doc['module_id']}.json"
+    put(cap / name, doc)
+    before = (cap / name).read_bytes()
+    smaller = json.loads(json.dumps(doc))
+    lose(smaller)
+    put(inc / name, smaller)
+    reference = put(inc / f"reference-{doc['module_id']}.json", {"module_id": doc["module_id"]})
+    r = run(tmp_path, doc["module_id"])
+    assert f"{reference} came with the smaller capture" in r.stderr
+    reference.unlink()
+    assert r.returncode == 1 and named in r.stderr, r.stdout + r.stderr
+    assert "stay on a content page" in r.stderr
+    assert str(cap / name) in r.stderr and str(inc / name) in r.stderr
+    assert (cap / name).read_bytes() == before and (inc / name).is_file()
+    (cap / name).rename(tmp_path / name)
+    assert run(tmp_path, doc["module_id"]).returncode == 0
+
+
+def test_a_question_that_moved_to_another_page_number_is_not_lost(tmp_path):
+    """Lt drops a committed Checkpoint from the run, and every later page number goes down by one."""
+    def doc(*ids):
+        return {"route_source": "datakey+location", "pages": [{"items": [{"item_id": i}]} for i in ids]}
+    refusal, new = load_script(STAMP).lost_refusal, tmp_path / "new.json"
+    saved = put(tmp_path / "saved.json", doc("p1-11", "p3-12", "p4-12"))
+    assert refusal(doc("p1-11", "p2-12", "p3-12"), new, saved) is None
+    assert '1 item(s) ["p4-12"]' in refusal(doc("p1-11", "p2-12"), new, saved)
+
+
+def test_a_recapture_may_correct_the_addresses_an_early_capture_guessed(tmp_path):
+    inc, cap = layout(tmp_path)
+    doc = json.loads((REPO / "tests/fixtures/modules/module-demo.json").read_text(encoding="utf-8"))
+    name = f"module-{doc['module_id']}.json"
+    put(cap / name, doc)
+    doc["route_source"] = "datakey+location"
+    doc["pages"][0]["url"] = None
+    put(inc / name, doc)
+    r = run(tmp_path, doc["module_id"])
+    assert r.returncode == 0, r.stderr
+
+
 def test_superseded_copies_never_overwrite_each_other(tmp_path):
     inc, cap = layout(tmp_path)
     mid = example()["module_id"]
@@ -418,3 +469,81 @@ def test_stamp_reports_pending_keys_by_page_without_saved_files(tmp_path):
                                lambda path: False, missing)
     assert stamp.pending_media_keys(missing) == [
         'page 4: pending_keys=30,u30', 'page 5: pending_keys=31']
+
+
+def test_a_refused_reference_never_prints_its_values(tmp_path):
+    # Schema messages quote the offending value, which in a reference is the student's answer.
+    inc, _ = layout(tmp_path)
+    mid = example()['module_id']
+    ref = json.loads(REF_EXAMPLE.read_text(encoding='utf-8'))
+    ref['module_id'] = mid
+    ref['items'][0]['item_id'] = {'text': 'QUARANTINED-ANSWER'}
+    put(inc / f'module-{mid}.json', example())
+    put(inc / f'reference-{mid}.json', ref)
+    r = run(tmp_path, mid)
+    assert r.returncode == 2, r.stdout + r.stderr
+    assert 'QUARANTINED-ANSWER' not in r.stdout + r.stderr
+    assert '[items' in r.stdout, 'the failing location is still named'
+
+
+def test_success_prints_one_line_that_names_a_missing_reference(tmp_path):
+    inc, cap = layout(tmp_path)
+    mid = example()['module_id']
+    put(inc / f'module-{mid}.json', example())
+    (inc / 'media').mkdir()
+    (inc / 'media' / f'lt-{mid}-slide-grid-01.png').write_bytes(PNG)
+    r = run(tmp_path, mid)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert len(r.stdout.splitlines()) == 1, r.stdout
+    assert str(cap / f'module-{mid}.json') in r.stdout
+    assert 'reference: none' in r.stdout
+
+
+def test_a_lone_surrogate_does_not_crash_the_stamp(tmp_path):
+    inc, cap = layout(tmp_path)
+    doc = example()
+    mid = doc['module_id']
+    doc['lesson']['title'] = 'cut \ud83d here'
+    put(inc / f'module-{mid}.json', doc)
+    r = run(tmp_path, mid)
+    assert r.returncode == 0, r.stdout + r.stderr
+    saved = json.loads((cap / f'module-{mid}.json').read_text(encoding='utf-8'))
+    assert saved['lesson']['title'] == 'cut ? here'
+
+
+def test_a_copy_that_fails_part_way_leaves_no_file(tmp_path, monkeypatch):
+    # Without hard links the copy goes to the final name; a full disk must not leave a stub.
+    stamp = load_stamp()
+    src = tmp_path / 'a.png'
+    src.write_bytes(PNG)
+
+    def no_link(*a):
+        raise PermissionError('no hard links')
+
+    def full(fin, fout):
+        fout.write(b'part')
+        raise OSError('disk full')
+    monkeypatch.setattr(stamp.os, 'link', no_link)
+    monkeypatch.setattr(stamp.shutil, 'copyfileobj', full)
+    with pytest.raises(OSError, match='disk full'):
+        stamp.publish(src, tmp_path / 'b.png', move=True)
+    assert src.is_file() and not (tmp_path / 'b.png').exists()
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX file modes")
+@pytest.mark.parametrize("script", ["sink", "stamp"])
+def test_files_are_private_without_hard_links(tmp_path, monkeypatch, script):
+    def no_link(*a):
+        raise PermissionError("no hard links")
+    monkeypatch.setattr(os, "link", no_link)
+    out = tmp_path / "reference.json"
+    old = os.umask(0o022)
+    try:
+        if script == "sink":
+            load_script(SCRIPTS / "sink.py").publish_bytes(out, b"{}")
+        else:
+            load_stamp().publish_bytes(b"{}", out)
+    finally:
+        os.umask(old)
+    assert out.read_bytes() == b"{}"
+    assert out.stat().st_mode & 0o777 == 0o600

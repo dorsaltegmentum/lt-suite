@@ -108,7 +108,6 @@ def eligibility(item, page, plan, status, *, written=False, verified=False, cali
 
 
 def pool_for(item):
-    constraints = item.get('constraints') or {}
     return [o['text'] for o in item.get('options', [])]
 
 

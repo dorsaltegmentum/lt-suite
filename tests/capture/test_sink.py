@@ -82,7 +82,7 @@ class Sink:
             time.sleep(0.05)
         else:
             raise AssertionError("sink never came up")
-        self.token = self.token_file.read_text(encoding="utf-8").strip()
+        self.token = self.token_file.read_text(encoding="utf-8").split()[0]
 
     def request(self, method, path, body=b"", *, origin=ORIGIN, token=None, ctype="application/json",
                 host=None, headers=None):
@@ -234,6 +234,14 @@ def test_an_existing_module_is_kept_and_new_copies_are_numbered(sink):
     assert json.loads((sink.incoming / f"module-{MID}.2.json").read_text(encoding="utf-8"))["v"] == 3
 
 
+def test_a_new_copy_is_numbered_above_the_highest_one_left(sink):
+    # A stamp by path frees the low numbers; the stamp by id takes the highest as newest.
+    (sink.incoming / f"module-{MID}.1.json").write_text(doc(v=1), encoding="utf-8", newline="\n")
+    status, text, _ = sink.post(f"/module-{MID}", doc(v=2))
+    assert status == 200
+    assert json.loads(text)["file"] == f"module-{MID}.2.json"
+
+
 def test_a_reference_is_written_once(sink):
     assert sink.post(f"/reference-{MID}", doc(v=1))[0] == 200
     first = (sink.incoming / f"reference-{MID}.json").read_bytes()
@@ -315,7 +323,8 @@ def test_token_file_is_private_and_removed_on_stop(tmp_path):
 def test_print_args_reads_the_running_token(tmp_path):
     s = Sink(tmp_path)
     try:
-        r = subprocess.run([sys.executable, str(SINK), "--config", str(s.cfg), "--port", str(s.port),
+        # No --port here: the sink recorded the one it listens on.
+        r = subprocess.run([sys.executable, str(SINK), "--config", str(s.cfg),
                             "--token-file", str(s.token_file), "--print-args", "--module-only"],
                            capture_output=True, text=True, env=env_for(tmp_path), cwd=tmp_path, encoding="utf-8")
         assert r.returncode == 0, r.stderr
@@ -325,20 +334,36 @@ def test_print_args_reads_the_running_token(tmp_path):
         s.stop()
 
 
+def test_print_args_exits_3_when_the_sink_was_killed(tmp_path):
+    s = Sink(tmp_path)
+    s.proc.kill()
+    s.proc.wait(timeout=5)
+    assert s.token_file.is_file(), "a killed sink leaves its token file"
+    r = subprocess.run([sys.executable, str(SINK), "--config", str(s.cfg),
+                        "--token-file", str(s.token_file), "--print-args"],
+                       capture_output=True, text=True, env=env_for(tmp_path), cwd=tmp_path, timeout=30, encoding="utf-8")
+    assert r.returncode == 3, r.stdout
+    assert r.stdout == ""
+    assert f"no sink answers on 127.0.0.1:{s.port}" in r.stderr
+
+
 def test_print_args_carries_capture_config_that_differs_from_the_defaults(tmp_path):
     cfg = tmp_path / "custom.toml"
     cfg.write_text(f'schema_version = 1\n[lt]\norigin = "{ORIGIN}"\n'
                    "[capture]\ndrop_text_patterns = ['^Copyright', '^All rights reserved']\n"
                    "[capture.timeouts]\npost_ms = 45000\n", encoding="utf-8", newline="\n")
-    token_file = tmp_path / "token"
-    token_file.write_text("t0ken\n", encoding="utf-8", newline="\n")
-    r = subprocess.run([sys.executable, str(SINK), "--config", str(cfg), "--port", "8731",
-                        "--token-file", str(token_file), "--print-args"],
-                       capture_output=True, text=True, env=env_for(tmp_path), cwd=tmp_path, timeout=30, encoding="utf-8")
+    s = Sink(tmp_path)
+    try:
+        r = subprocess.run([sys.executable, str(SINK), "--config", str(cfg),
+                            "--token-file", str(s.token_file), "--print-args"],
+                           capture_output=True, text=True, env=env_for(tmp_path), cwd=tmp_path, timeout=30, encoding="utf-8")
+    finally:
+        s.stop()
     assert r.returncode == 0, r.stderr
     import shlex
     argv = shlex.split(r.stdout)
-    assert argv[:6] == ["--arg", "transport=sink", "--arg", "sink=http://127.0.0.1:8731", "--arg", "token=t0ken"]
+    assert argv[:6] == ["--arg", "transport=sink", "--arg", f"sink=http://127.0.0.1:{s.port}",
+                        "--arg", f"token={s.token}"]
     k = argv.index("--arg-json")
     name, _, value = argv[k + 1].partition("=")
     assert name == "drop_text_patterns" and json.loads(value) == ["^Copyright", "^All rights reserved"]
@@ -476,3 +501,10 @@ def test_a_linked_incoming_folder_cannot_redirect_documents(sink):
     assert sink.post(f"/module-{MID}", doc())[0] == 500
     assert sink.post(f"/media/lt-{MID}-1.png", PNG, ctype="image/png")[0] == 500
     assert list(outside.iterdir()) == []
+
+
+def test_start_prints_one_line_with_one_copy_of_the_token(tmp_path):
+    s = Sink(tmp_path)
+    out = s.stop()
+    assert out.count(s.token) == 1
+    assert len(out.splitlines()) == 2, "one line at start, one at stop"

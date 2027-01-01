@@ -10,14 +10,77 @@ Versions follow [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Added
+
+- Add `capture.py`: one command captures the open run with its images and prints the report. `capture.py report` prints the overview of a saved module.
+- Add `fill.py`: `plan` prints the doors, the held items and every question without a browser. The fill command writes each planned page, confirms it from a fresh load and builds the report. One `fill.py` at a time works on a run.
+- Both commands reach the signed-in Chrome with the Python standard library alone. Exit codes: 0 done, 1 stopped or unconfirmed, 2 the user must act, 3 refused input, 4 Chrome cannot be reached. `references/tool-route.md` keeps the route through browser tools.
+- Add `draft.py`: `brief` runs the week lookup, the page classification and the notes scan, then prints what to ask first, the accepted writing rules and the questions. `build` writes a validated `answers.json`.
+- Add `engine/quick.py`, now the first route of the diagram skill: one text file gives an SVG, a one-page A4 PDF and a PNG. The bundled elkjs 0.12.2 places the boxes. Treatments stand in a panel of their own, and each step shows the letter of the drug that acts on it. The draw.io route moved to `references/full-route.md`.
+- Add label warnings to a diagram build: vague verbs, filler words, repeated labels and crowded stages.
+
 ### Changed
 
-- Update fonttools to 4.68.0 in `uv.lock` and the skill requirements.
-- Update pytest to 9.2.0 in `uv.lock`.
+- Require `--approval-mode` for a fill. `emit_fill.py approve` now writes the approval id into `answers.json`.
+- Require `--from` and a plan with `stop_before_page` in `ltjs.py check-url`.
+- Save a reference only when none exists and no fill is on record. Every other capture saves the module alone.
+- Leave a single-attempt item on a readiness test sheet to the user: the fill lists it and never writes it.
+- Count an answer that holds only an image as answered, and its panel as occupied.
+- Serve the lt-chrome tools in process, with 5 tools. npx, chrome-devtools-mcp and the static `examples/mcp/` entries for it are gone; a host that passes no plugin folder gets an error that names the setup commands.
+- Mark superscripts, subscripts and pictures in page text as `^`, `_` and `[picture]`. A module saved earlier with such text needs a new capture before a fill.
+- Cover the author's table cells with the question digest. A draft or filled run with such cells from an earlier version is refused: export filled runs before the update, and build open drafts again with new approvals.
+- Keep the saved module when a new capture lacks items or page addresses, and exit 1.
+- Validate handoff files with a standard-library JSON Schema checker.
+- Annotate micrographs with Pillow alone, and report an image without tissue.
+- Shorten the skill instructions and `AGENTS.md`; the 9 safety rules are unchanged.
+- Shorten output: doctor prints a summary plus WARN and FAIL lines with their fix, `page_kinds.py` one line per page, and `emit_fill.py scripts` the name of its manifest. `--verbose` and `--json` print the rest.
+- Delete rendered page scripts a day after they were written.
+- Fail a diagram build when two kinds of arrow share one line.
+- In the PDF, keep words whole in table columns, cut a long running title with an ellipsis and judge a thin page by its filled height.
+- Escape answer text in the notes page, so its source view shows backslashes.
+- Cache diagram font subsets, and skip PDF packages when an export has no PDFs.
+- Update fonttools to 4.68.0, pytest to 9.2.0, pypdfium2 to 5.16.1, numpy to 2.6.0 and reuse to 6.3.0.
+
+### Removed
+
+- Remove `jsonschema` from every skill, and numpy and scipy from the fill skill. CI still uses `jsonschema` for a parity test.
+- Remove the selector ledger with `build_ledger.py`, which no run fed.
+- Remove `emit_fill.py save-model-answer` and the `--recorded-at` option of both approval commands. Approvals take their time from the clock.
+- Move `digest.py --fix-pins` to `tools/fix_pins.py`.
 
 ### Fixed
 
+- Accept config, capture, answer and plan files with a UTF-8 BOM, and write config on filesystems without hard links.
+- Compare installed package versions with their pins on the next bootstrap, and fail `setup.py ping verify` while `lt.origin` is unset.
+- Number a new capture above the highest waiting copy, and create captures with mode 0600 everywhere.
+- Keep a capture when it holds a lone surrogate, and leave no stub after a failed copy.
+- Keep a failed save failed after a later save of the same key, and hold a key whose save was only accepted.
+- List the pictures that a capture did not save. A picture gets an image key only when it is the one figure of its panel.
+- Let lt-chrome scripts count as a user gesture, so that Chrome reports unsaved work before a navigation.
+- Keep a missing optional program a WARN under `setup.py doctor --require`, and name the font keys that were read.
+- Keep confirmed pages in the fill report after `emit_fill.py repin`.
+- Map the lines of an exported page to its items in `improve.py ingest`.
+- Read links, emphasis and entities in one pass in the PDF, and embed photos upright without metadata.
+- Refuse diagram routes that miss or cross their own box.
+- List only the PDFs built in the current export run.
 - Accept Dependabot's sign-off in the pull-request DCO check, only on pull requests that Dependabot opened.
+
+### Security
+
+- Bind an approval to the drafted answer and to its file: an edited draft needs a new approval. An item approved with an earlier version and not yet written must be asked for again.
+- Require approval, recorded before the write, for every attempted single-attempt item, and hold every item whose attempt flag is not literally `false`.
+- Refuse a fill report that claims `filled` or `verified` without a receipt, and an approval id that `approvals.json` does not hold.
+- Block commit controls of any element in the page guard, by visible text, label, tooltip or id.
+- Stop at a Checkpoint that Lt shows and the saved module lacks, and on a page of another run or site.
+- Stop `capture.py` and `fill.py` when the tab leaves the checked page or when the run is open under two sign-ins.
+- On Linux, refuse a DevTools port that another account of the computer answers, in both commands and in lt-chrome.
+- Escape page text in printed reports, so that it cannot pass for a line of the report.
+- Check page, lesson and course titles for text that addresses an agent, and refuse a captured id that is more than one plain word.
+- Escape Logseq macros in exported course text.
+- Refuse uploads into single-attempt, read-only and locked panels, into panels without an attempt flag, and an upload that the approved draft does not name.
+- Refuse every spelling of `reference.json` as a source, and non-ASCII digits in run URLs.
+- Refuse a payload whose answers fail the safety checks, and a fill plan whose checkpoint list was not measured.
+- Hide URL logins in `check-url` output and student answers in refused-reference messages.
 
 ## [0.2.4] - 2026-11-02
 

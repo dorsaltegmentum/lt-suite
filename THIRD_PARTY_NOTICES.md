@@ -85,29 +85,33 @@ Optional font files are excluded from the release; only the two Noto defaults ar
 - Nerd Fonts extraction source: [Nerd Fonts](https://github.com/ryanoasis/nerd-fonts); MIT for the patcher; Copyright (c) 2014 Ryan L McIntyre; extracted MDI and Font Awesome Extension glyphs retain the licences above; the carrier font is excluded.
 - JSON Schema: [Draft 2020-12](https://json-schema.org/draft/2020-12); the handoff schemas are lt-suite code under AGPL-3.0-or-later; `$schema` links reference the external specification without bundling its meta-schema or implementation.
 
+## Bundled layout library
+
+- elkjs 0.12.2: [elkjs](https://github.com/kieler/elkjs); upstream offers `EPL-2.0 OR GPL-3.0-or-later`; credit Kiel University and others. `skills/mechanistic-diagram/engine/elk.bundled.js` is the published `lib/elk.bundled.js`, unchanged. lt-suite takes the GPL-3.0-or-later option: GPL-3.0 section 13 allows linking with AGPL-3.0 code, and EPL-2.0 alone does not. The Java source it is generated from is in the [Eclipse Layout Kernel](https://github.com/eclipse-elk/elk).
+
 ## Python dependencies installed separately
 
 These packages retain their own licences and notices when installed.
 The release dependency groups list them in `pyproject.toml`.
 
-- jsonschema: [python-jsonschema](https://github.com/python-jsonschema/jsonschema); MIT; Copyright Julian Berman.
+- jsonschema, development: [python-jsonschema](https://github.com/python-jsonschema/jsonschema); MIT; Copyright Julian Berman.
 - Pillow: [Pillow](https://github.com/python-pillow/Pillow); MIT-CMU and bundled-component notices; credit Secret Labs AB, Fredrik Lundh, and Pillow contributors.
 - NumPy: [NumPy](https://github.com/numpy/numpy); BSD-3-Clause and bundled-component notices; credit NumPy Developers.
 - fontTools: [fonttools](https://github.com/fonttools/fonttools); MIT; credit Just van Rossum and fontTools contributors.
 - ReportLab: [ReportLab](https://www.reportlab.com/); BSD-3-Clause; credit ReportLab Inc.
 - pypdfium2: [pypdfium2](https://github.com/pypdfium2-team/pypdfium2); Apache-2.0 OR BSD-3-Clause for bindings; bundled PDFium and dependencies retain their own notices.
-- SciPy: [SciPy](https://github.com/scipy/scipy); BSD-3-Clause and bundled-component notices; credit SciPy Developers.
+- SciPy, optional through scikit-learn: [SciPy](https://github.com/scipy/scipy); BSD-3-Clause and bundled-component notices; credit SciPy Developers.
 - pikepdf, optional: [pikepdf](https://github.com/pikepdf/pikepdf); MPL-2.0; credit pikepdf contributors and qpdf upstream.
 - PyMuPDF, optional: [PyMuPDF](https://github.com/pymupdf/PyMuPDF); AGPL-3.0-or-later for the open-source edition; credit Artifex Software, Inc.
 - opencv-python-headless, optional: [opencv-python](https://github.com/opencv/opencv-python); MIT for packaging and Apache-2.0 for OpenCV; wheel-bundled FFmpeg uses LGPL-2.1-or-later and retains its own notices.
 - scikit-learn, optional: [scikit-learn](https://github.com/scikit-learn/scikit-learn); BSD-3-Clause; credit scikit-learn developers.
 - pytest, development: [pytest](https://github.com/pytest-dev/pytest); MIT; credit Holger Krekel and pytest contributors.
+- PyYAML, development: [PyYAML](https://github.com/yaml/pyyaml); MIT; credit Kirill Simonov, Ingy döt Net and contributors.
 - REUSE, development: [reuse-tool](https://github.com/fsfe/reuse-tool); GPL-3.0-or-later with upstream component notices; credit Free Software Foundation Europe and contributors.
 - skills-ref, development: [agentskills](https://github.com/agentskills/agentskills); Apache-2.0; credit Agent Skills contributors.
 
 ## Browser tools and system programs installed separately
 
-- chrome-devtools-mcp: [ChromeDevTools](https://github.com/ChromeDevTools/chrome-devtools-mcp); Apache-2.0; credit Google LLC and contributors.
 - Playwright MCP, optional adapter: [playwright-mcp](https://github.com/microsoft/playwright-mcp); Apache-2.0; credit Microsoft Corporation.
 - librsvg: [librsvg](https://gitlab.gnome.org/GNOME/librsvg); LGPL-2.1-or-later; credit librsvg contributors.
 - Poppler tools: [Poppler](https://poppler.freedesktop.org/); GPL-2.0-or-later with component-specific notices; credit Poppler contributors.

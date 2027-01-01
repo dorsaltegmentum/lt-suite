@@ -235,49 +235,7 @@
   },
   "selector_events": {
    "type": "array",
-   "description": "Resilience ledger entries produced by this run. Merge into state/ledger.json in the data directory (LT_SUITE_DATA).",
-   "items": {
-    "type": "object",
-    "additionalProperties": false,
-    "required": [
-     "selector",
-     "item_type",
-     "outcome",
-     "recorded_at"
-    ],
-    "properties": {
-     "selector": {
-      "type": "string"
-     },
-     "item_type": {
-      "type": "string"
-     },
-     "outcome": {
-      "type": "string",
-      "enum": [
-       "hit",
-       "miss"
-      ]
-     },
-     "recorded_at": {
-      "type": "string",
-      "format": "date-time"
-     },
-     "replaced_by": {
-      "type": [
-       "string",
-       "null"
-      ]
-     },
-     "death_date": {
-      "type": [
-       "string",
-       "null"
-      ],
-      "format": "date"
-     }
-    }
-   }
+   "description": "Retired: no script writes or reads it. Kept so that older files validate."
   },
   "connection_events": {
    "type": "array",

@@ -26,8 +26,8 @@
     Object.keys(data.nodes).forEach(function (id) { out[id] = []; inn[id] = []; });
     data.edges.forEach(function (e, i) {
       if (!(e.a in out) || !(e.b in out)) return;
-      out[e.a].push({id: e.b, kind: e.k, i: i});
-      inn[e.b].push({id: e.a, kind: e.k, i: i});
+      out[e.a].push({id: e.b, kind: e.k, i: i, label: e.label});
+      inn[e.b].push({id: e.a, kind: e.k, i: i, label: e.label});
     });
     return {out: out, inn: inn};
   }
@@ -96,6 +96,9 @@
     return V ? V[backward ? 1 : 0] : (backward ? 'linked from' : 'links to');
   }
 
+  /* the arrow's words with the label the figure prints on it */
+  function withLabel(words, label) { return label ? words + ' (' + label + ')' : words; }
+
   function stageRank(data) {
     var r = {};
     data.stages.forEach(function (s, i) { r[s.id] = i; });
@@ -130,8 +133,8 @@
             return onPath[l.i] && dist(map, l.id) !== undefined;
           }).sort(function (x, y) { return dist(map, x.id) - dist(map, y.id) || x.i - y.i; });
           return {id: id, links: links.map(function (l) {
-            return {kind: l.kind, other: l.id, verb: upstream ? verb(data, l.kind, id, l.id, false)
-                                                              : verb(data, l.kind, l.id, id, true)};
+            return {kind: l.kind, other: l.id, verb: withLabel(upstream ? verb(data, l.kind, id, l.id, false)
+                                                                        : verb(data, l.kind, l.id, id, true), l.label)};
           })};
         })};
       });
@@ -291,7 +294,7 @@
     return '';
   }
 
-  return {buildGraph: buildGraph, walk: walk, trace: trace, verb: verb, chain: chain, steps: steps,
+  return {buildGraph: buildGraph, walk: walk, trace: trace, verb: verb, withLabel: withLabel, chain: chain, steps: steps,
           presentView: presentView, traceView: traceView, depths: depths, quizOrder: quizOrder,
           quizProgress: quizProgress, focusRect: focusRect, extraState: extraState, readingCmp: readingCmp};
 });

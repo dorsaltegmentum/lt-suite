@@ -85,6 +85,21 @@
     "course_title": {
      "type": "string"
     },
+    "suspect_text": {
+     "type": "array",
+     "uniqueItems": true,
+     "description": "Reason codes when the lesson or course title holds text that addresses an agent.",
+     "items": {
+      "type": "string",
+      "enum": [
+       "instruction-override",
+       "agent-address",
+       "agent-imperative",
+       "tool-reference",
+       "commit-route"
+      ]
+     }
+    },
     "page_count": {
      "type": "integer",
      "minimum": 1,
@@ -136,9 +151,10 @@
     "single_attempt_items": {
      "type": "array",
      "items": {
-      "type": "string"
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_:.-]{1,80}$(?!\\n)"
      },
-     "description": "item_id values where content.singleAttempt === true."
+     "description": "item_id values where content.singleAttempt is not literally false."
     },
     "run_level_commit": {
      "type": "object",
@@ -176,7 +192,8 @@
         "type": "integer"
        },
        "item_id": {
-        "type": "string"
+        "type": "string",
+        "pattern": "^[A-Za-z0-9_:.-]{1,80}$(?!\\n)"
        },
        "reason": {
         "type": "string"
@@ -324,6 +341,21 @@
     "title": {
      "type": "string"
     },
+    "suspect_text": {
+     "type": "array",
+     "uniqueItems": true,
+     "description": "Reason codes when the page title holds text that addresses an agent.",
+     "items": {
+      "type": "string",
+      "enum": [
+       "instruction-override",
+       "agent-address",
+       "agent-imperative",
+       "tool-reference",
+       "commit-route"
+      ]
+     }
+    },
     "is_report_page": {
      "type": "boolean",
      "description": "Identify by page.model.attributes.reportInfoPanels. Its panels repeat panels of earlier pages, so items[] and the census leave them out."
@@ -416,7 +448,8 @@
    ],
    "properties": {
     "panel_key": {
-     "type": "string"
+     "type": "string",
+     "pattern": "^[A-Za-z0-9_:.-]{1,80}$(?!\\n)"
     },
     "plugin_key": {
      "type": "string",
@@ -575,10 +608,12 @@
    "properties": {
     "item_id": {
      "type": "string",
+     "pattern": "^[A-Za-z0-9_:.-]{1,80}$(?!\\n)",
      "minLength": 1
     },
     "panel_key": {
-     "type": "string"
+     "type": "string",
+     "pattern": "^[A-Za-z0-9_:.-]{1,80}$(?!\\n)"
     },
     "plugin_key": {
      "type": "string",
@@ -625,7 +660,7 @@
       "single",
       "multi"
      ],
-     "description": "single \u21d4 content.singleAttempt === true. A commit boundary."
+     "description": "multi \u21d4 content.singleAttempt === false. Anything else, absent included, is single: a commit boundary."
     },
     "assessment_type": {
      "type": "string",
@@ -855,6 +890,7 @@
       "string",
       "null"
      ],
+     "pattern": "^[A-Za-z0-9_:.-]{1,80}$(?!\\n)",
      "description": "Set when the item was found inside a subpage panel. Subpage children are absent from the parent page's allPanels. Capture must recurse to avoid losing them."
     },
     "ilo_refs": {
@@ -865,7 +901,7 @@
     },
     "capture_note": {
      "type": "string",
-     "description": "Required when type is 'unmapped'."
+     "description": "Required when type is 'unmapped'. Also set when content.singleAttempt is not a boolean."
     },
     "read_only": {
      "type": [
@@ -948,6 +984,7 @@
      "properties": {
       "item_id": {
        "type": "string",
+       "pattern": "^[A-Za-z0-9_:.-]{1,80}$(?!\\n)",
        "description": "The earlier item this panel re-displays."
       },
       "page_index": {

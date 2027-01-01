@@ -24,6 +24,12 @@ ROLE_NAME = {"risk": "Risk factor", "mech": "Mechanism", "anat": "Normal anatomy
 ROLES = ("risk", "mech", "sign", "inv", "dx", "tx", "anat")     # the roles every theme defines
 EDGE_KINDS = ("stim", "inh", "excl", "req")                      # the connector kinds every theme defines
 
+# Static figure tokens in canvas px. render.py, decor.py and drawio.py read them, so the SVG and the draw.io
+# master agree; core.py holds the same box and arrow values (tests/diagram/test_regress.py compares them).
+TYPE = {"title": 30, "group": 21, "subtitle": 19, "members": 17, "body": 14, "badge": 11}
+STROKE = {"node": 1.5, "node_bold": 2.2, "panel": 1.2}      # box, emphasised box, container and key panel
+RADIUS = {"panel": 12, "node": 7, "swatch": 6}               # draw.io's absolute arcSize is twice the radius
+
 EXCL_DASH = "1.6 3.4"     # "evidence argues against it": a dotted line (round caps), so it never reads as "blocks"
 # connector kind -> (dash, head): solid arrow, solid T-bar, dotted T-bar, dashed arrow ("depends on")
 EDGE_STYLE = {"stim": (False, "arrow"), "inh": (False, "tee"), "excl": (EXCL_DASH, "tee"), "req": (True, "arrow")}

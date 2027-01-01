@@ -7,8 +7,8 @@
  * is on by default; `model_answer.read = false` in the config turns it off, and then
  * ltjs.py refuses to render this file (exit 4). This file is the body of an async function.
  * Render it with `ltjs.py render model_answer --arg keys=<k1,k2> [--arg page=<n>]`, run it in the Lt tab
- * with the browser tool's evaluate-file action, and save the JSON it returns with
- * `emit_fill.py save-model-answer`, which writes <data>/runs/<module_id>/model-answer.json.
+ * with the browser tool's evaluate-file action, and save the JSON it returns unchanged under
+ * <data>/runs/<module_id>/logs/.
  *
  * It writes nothing, clicks nothing and reads no student answer. A panel key can repeat
  * across pages (the report page mirrors real panels), so report pages are skipped, and a
@@ -16,7 +16,7 @@
  *
  * The result is flat (rows of strings) because one browser tool truncates objects nested
  * deeper than four levels and single strings longer than about 950 characters; long text
- * comes back in chunks of 800 characters.
+ * comes back in chunks of 800 characters. A long table cell repeats its 'row,col: ' per chunk.
  * Row: [panel_key, page, kind, status, ...values]. kind: text, select, labels, categories,
  * table, unknown. status: ok, none (no model answer), empty, no-panel, ambiguous.
  */
@@ -43,6 +43,11 @@ const ltModelAnswer = async (args) => {
   const S = h => String(h ?? '')
     .replace(/<\s*br\s*\/?>/gi, '\n')
     .replace(/<\/\s*(p|div|li|tr|h[1-6])\s*>/gi, '\n')
+    // Marks for superscript, subscript and picture, the same in every copy of this cleaner. An empty one
+    // leaves nothing, and a space ends the mark where the next digit or letter would read as part of it.
+    .replace(/<img(?:[\s/][^>]*)?>/gi, '[picture]')
+    .replace(/<su([pb])(?:\s[^>]*)?>(?!(?:\s|&nbsp;|<[^>]*>)*<\/su\1\s*>)/gi, (_, m) => (/p/i.test(m) ? '^' : '_'))
+    .replace(/(?<=\d(?:<\/[^>]*>)*)<\/su[pb]\s*>(?=(?:<[^>]*>)*\d)|(?<=\p{L}(?:<\/[^>]*>)*)<\/su[pb]\s*>(?=(?:<[^>]*>)*\p{L})/giu, ' ')
     .replace(/<[^>]+>/g, '')
     .replace(/&nbsp;/gi, ' ').replace(/&amp;/gi, '&').replace(/&lt;/gi, '<')
     .replace(/&gt;/gi, '>').replace(/&quot;/gi, '"').replace(/&#39;/gi, "'")
@@ -120,7 +125,7 @@ const ltModelAnswer = async (args) => {
       grid.forEach((row, r) => {
         const ra = A(row) || {};
         let cs = models(ra.cells); if (!cs.length) cs = models(ra.columns);
-        cs.forEach((cell, ci) => { const t = S(U((A(cell) || {}).content)); if (t.length) out.push(r + ',' + ci + ': ' + t.slice(0, 780)); });
+        cs.forEach((cell, ci) => { const t = S(U((A(cell) || {}).content)); if (t.length) out.push(...chunks(t, 780).map(part => r + ',' + ci + ': ' + part)); });
       });
       rows.push([key, idx, 'table', out.length ? 'ok' : 'empty'].concat(out));
     } else {

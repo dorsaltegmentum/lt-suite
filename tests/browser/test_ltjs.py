@@ -17,6 +17,7 @@ Tests that execute JavaScript need node and run the output in tests/browser/harn
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shutil
@@ -61,7 +62,7 @@ def node(spec: dict, tmp_path: Path) -> dict:
     (f"{RUN}/page/4/", 4),
 ])
 def test_check_url_allows_planned_pages(run_py, url, idx):
-    r = cli(run_py, "check-url", "--plan", str(PLAN), url)
+    r = cli(run_py, "check-url", "--plan", str(PLAN), "--from", f"{RUN}/page/1", url)
     assert r.returncode == 0, r.stdout + r.stderr
     out = json.loads(r.stdout)
     assert out["allowed"] is True and out["page_index"] == idx
@@ -96,14 +97,14 @@ FORBIDDEN = [
 
 @pytest.mark.parametrize("url,reason", FORBIDDEN)
 def test_check_url_forbids_each_class(run_py, url, reason):
-    r = cli(run_py, "check-url", "--plan", str(PLAN), url)
+    r = cli(run_py, "check-url", "--plan", str(PLAN), "--from", f"{RUN}/page/1", url)
     assert r.returncode == 1, r.stdout + r.stderr
     out = json.loads(r.stdout)
     assert out["allowed"] is False and out["reason"] == reason
 
 
 def test_check_url_without_plan_forbids_every_page(run_py):
-    r = cli(run_py, "check-url", f"{RUN}/page/1")
+    r = cli(run_py, "check-url", "--from", f"{RUN}/page/1", f"{RUN}/page/1")
     assert r.returncode == 1
     assert json.loads(r.stdout)["reason"] == "no-plan"
 
@@ -114,9 +115,11 @@ def test_check_url_without_plan_forbids_every_page(run_py):
     ("[1, 2]", "JSON object"),
     ('{"origin": "https://lt.example.invalid", "stop_before_page": "x"}', "stop_before_page"),
     ('{"origin": "https://lt.example.invalid", "stop_before_page": true}', "stop_before_page"),
-    ('{"origin": "https://lt.example.invalid", "never_navigated": "complete"}', "never_navigated"),
-    ('{"origin": "https://lt.example.invalid", "never_navigated": [1.5]}', "never_navigated"),
-    ('{"origin": "https://lt.example.invalid", "pages": [{"page_index": "a"}]}', "page_index"),
+    ('{"origin": "https://lt.example.invalid", "stop_before_page": 4, "never_navigated": "complete"}', "never_navigated"),
+    ('{"origin": "https://lt.example.invalid", "stop_before_page": 4, "never_navigated": [1.5]}', "never_navigated"),
+    ('{"origin": "https://lt.example.invalid", "stop_before_page": 4, "pages": [{"page_index": "a"}]}', "page_index"),
+    ('{"origin": "https://lt.example.invalid", "pages": [{"page_index": 4, "page_no": 4}]}', "no stop_before_page key"),
+    ('{"origin": "https://lt.example.invalid", "boundary_map": {"doors": []}}', "no stop_before_page key"),
     ('{"origin": "https://lt.example.invalid/path"}', "origin"),
     ('{"origin": "https://lt.example.invalid", "instance": "../x"}', "instance"),
 ])
@@ -124,29 +127,47 @@ def test_check_url_bad_plan_is_exit_2(run_py, tmp_path, content, needle):
     p = tmp_path / "plan.json"
     if content is not None:
         p.write_text(content, encoding="utf-8", newline="\n")
-    r = cli(run_py, "check-url", "--plan", str(p), f"{RUN}/page/1")
+    r = cli(run_py, "check-url", "--plan", str(p), "--from", f"{RUN}/page/1", f"{RUN}/page/1")
     assert r.returncode == 2, r.stdout + r.stderr
     assert needle in (r.stdout + r.stderr)
+
+
+def test_check_url_needs_the_tabs_current_url(run_py):
+    # Without --from the crossing rule cannot run, so a move past a checkpoint would exit 0.
+    r = cli(run_py, "check-url", "--plan", str(PLAN), f"{RUN}/page/1")
+    assert r.returncode == 2 and "--from" in r.stderr and r.stdout == ""
+
+
+def test_check_url_start_up_loads_no_unused_module(run_py):
+    def loaded(*args):
+        r = run_py("-X", "importtime", *args)
+        assert r.returncode == 0, r.stderr
+        return {line.rpartition("|")[2].strip() for line in r.stderr.splitlines()}
+    # Python 3.14's argparse loads inspect by itself once a parser runs.
+    ours = loaded(str(SHARED / "ltcore" / "ltjs.py"), "check-url", "--plan", str(PLAN), "--from", f"{RUN}/page/1",
+                  f"{RUN}/page/2") - loaded("-c", "import argparse; argparse.ArgumentParser().parse_args([])")
+    assert "ltcore.config" in ours
+    assert not ours & {"subprocess", "importlib.util", "inspect", "hashlib", "ltcore.rat", "ltcore.store"}
 
 
 def test_check_url_plan_without_origin_needs_config(run_py, tmp_path):
     p = tmp_path / "plan.json"
     p.write_text(json.dumps({"route_source": MEASURED, "stop_before_page": 4, "pages": [
         {"page_index": i, "page_no": i} for i in (1, 2, 3, 4)]}), encoding="utf-8", newline="\n")
-    r = cli(run_py, "check-url", "--plan", str(p), f"{RUN}/page/1")
+    r = cli(run_py, "check-url", "--plan", str(p), "--from", f"{RUN}/page/1", f"{RUN}/page/1")
     assert r.returncode == 2 and "lt.origin" in r.stderr
     cfg = tmp_path / "c.toml"
     cfg.write_text(f'[lt]\norigin = "{ORIGIN}"\n', encoding="utf-8", newline="\n")
-    r = cli(run_py, "check-url", "--config", str(cfg), "--plan", str(p), f"{RUN}/page/1")
+    r = cli(run_py, "check-url", "--config", str(cfg), "--plan", str(p), "--from", f"{RUN}/page/1", f"{RUN}/page/1")
     assert r.returncode == 0, r.stdout + r.stderr
-    r = cli(run_py, "check-url", "--config", str(cfg), "--plan", str(p), f"{RUN}/page/4")
+    r = cli(run_py, "check-url", "--config", str(cfg), "--plan", str(p), "--from", f"{RUN}/page/1", f"{RUN}/page/4")
     assert r.returncode == 1 and json.loads(r.stdout)["reason"] == "at-or-past-stop"
 
 
 def test_check_url_config_origin_conflict_forbids(run_py, tmp_path):
     cfg = tmp_path / "c.toml"
     cfg.write_text('[lt]\norigin = "https://example.lt.app"\n', encoding="utf-8", newline="\n")
-    r = cli(run_py, "check-url", "--config", str(cfg), "--plan", str(PLAN), f"{RUN}/page/1")
+    r = cli(run_py, "check-url", "--config", str(cfg), "--plan", str(PLAN), "--from", f"{RUN}/page/1", f"{RUN}/page/1")
     assert r.returncode == 1
     assert json.loads(r.stdout)["reason"] == "origin-conflict"
 
@@ -164,7 +185,7 @@ def test_check_url_needs_the_plans_page_map():
     assert ltjs.check_url(f"{RUN}/page/2", plan)[1]["reason"] == "report-page"
     assert ltjs.check_url(f"{RUN}/page/3", plan)[1]["reason"] == "at-or-past-stop"
     assert ltjs.check_url(f"{RUN}/page/4", plan)[1]["reason"] == "page-not-in-plan"
-    plan = {"origin": ORIGIN, "route_source": MEASURED,
+    plan = {"origin": ORIGIN, "route_source": MEASURED, "stop_before_page": None,
             "pages": [{"page_index": 2, "page_no": 2}, {"page_index": 7, "page_no": 7}],
             "boundary_map": {"never_navigated": [{"route": "/run/page/2"}]}}
     assert ltjs.check_url(f"{RUN}/page/2", plan)[1]["reason"] == "never-navigated"
@@ -172,7 +193,7 @@ def test_check_url_needs_the_plans_page_map():
 
 
 def test_check_url_refuses_checkpoint_pages_from_every_plan_field():
-    base = {"origin": ORIGIN, "route_source": MEASURED,
+    base = {"origin": ORIGIN, "route_source": MEASURED, "stop_before_page": None,
             "pages": [{"page_index": i, "page_no": i} for i in range(1, 9)]}
     for extra in ({"checkpoint_pages": [4]},
                   {"boundary_map": {"doors": [{"class": "checkpoint-page", "page_index": 4}]}},
@@ -228,7 +249,8 @@ def test_check_url_from_stop_and_bad_input(run_py, tmp_path):
 # Background, 2 and 3 content, 4 a live checkpoint (K), 5 and 6 content, 7 the report page.
 BG_ROUTES = ((1, None, "background"), (2, 1, "page/1"), (3, 2, "page/2"), (5, 3, "page/3"), (6, 4, "page/4"))
 BACKGROUND_PLAN = {"origin": ORIGIN, "instance": "inst0001", "course_id": 1, "run_id": 101,
-                   "route_source": "datakey+location", "checkpoint_pages": [4], "report_pages": [7],
+                   "route_source": "datakey+location", "stop_before_page": None,
+                   "checkpoint_pages": [4], "report_pages": [7],
                    "flow_pages": [{"page_index": i, "page_no": n, "url": f"{RUN}/{r}"} for i, n, r in BG_ROUTES]
                    + [{"page_index": 4, "is_checkpoint": True}, {"page_index": 7, "is_report_page": True}]}
 # The same module as a capture without route_source recorded it: URLs by content ordinal.
@@ -277,10 +299,12 @@ def test_legacy_capture_with_a_background_page_gets_no_route_map(run_py, tmp_pat
     for rest in ("page/1", "page/3", "background"):
         code, r = ltjs.check_url(f"{RUN}/{rest}", LEGACY_BACKGROUND_PLAN)
         assert (code, r["reason"]) == (1, "recapture-needed"), rest
-        assert "Re-capture" in r["error"] and "module_only" in r["error"]
+        # capture.py has no --arg; only the tool route renders with it.
+        assert "Re-capture" in r["error"] and "capture.py --module-only" in r["error"]
+        assert "by the tool route, render capture with --arg module_only=true" in r["error"]
     p = tmp_path / "legacy.json"
     p.write_text(json.dumps(LEGACY_BACKGROUND_PLAN), encoding="utf-8", newline="\n")
-    r = cli(run_py, "check-url", "--plan", str(p), f"{RUN}/page/1")
+    r = cli(run_py, "check-url", "--plan", str(p), "--from", f"{RUN}/page/1", f"{RUN}/page/1")
     assert r.returncode == 1 and json.loads(r.stdout)["reason"] == "recapture-needed"
     assert "Re-capture the module" in r.stderr
 
@@ -313,9 +337,8 @@ def test_a_plan_built_before_route_source_is_refused(run_py, tmp_path, checkpoin
     assert pol["checkpoint_indexes"] == ([4] if checkpoint else []) and pol["report_indexes"] == [6]
     p = tmp_path / "plan.json"
     p.write_text(json.dumps(plan), encoding="utf-8", newline="\n")
-    for frm, to in (("page/2", "page/3"), (None, "page/3"), (None, "page/1"), (None, "background")):
-        args = ["check-url", "--plan", str(p)] + (["--from", f"{RUN}/{frm}"] if frm else []) + [f"{RUN}/{to}"]
-        r = cli(run_py, *args)
+    for frm, to in (("page/2", "page/3"), ("page/2", "page/1"), ("page/2", "background")):
+        r = cli(run_py, "check-url", "--plan", str(p), "--from", f"{RUN}/{frm}", f"{RUN}/{to}")
         assert r.returncode == 1, (frm, to, r.stdout + r.stderr)
         out = json.loads(r.stdout)
         assert out["reason"] == "recapture-needed" and out["page_index"] is None, (frm, to)
@@ -347,7 +370,7 @@ def test_rendered_guard_refuses_a_plan_built_before_route_source(tmp_path, check
     ([(5, 5, None)], "at most 4 numbered pages"),
 ])
 def test_conflicting_routes_are_a_bad_plan(pages, needle):
-    plan = {"origin": ORIGIN, "route_source": "datakey+location", "checkpoint_pages": [3],
+    plan = {"origin": ORIGIN, "route_source": "datakey+location", "stop_before_page": None, "checkpoint_pages": [3],
             "pages": [{"page_index": i, "page_no": n, "url": f"{RUN}/{r}" if r else None} for i, n, r in pages]}
     code, r = ltjs.check_url(f"{RUN}/page/1", plan)
     assert (code, r["reason"]) == (2, "bad-plan")
@@ -375,7 +398,7 @@ URL_TABLE = [u for u, _ in FORBIDDEN if "\\" not in u and " " not in u and ".." 
 @needs_node
 def test_python_and_guard_classify_agree(tmp_path):
     plans = [json.loads(PLAN.read_text(encoding="utf-8")), {"origin": ORIGIN, "stop_before_page": 3, "report_pages": [2]},
-             {"origin": ORIGIN}, None, CROSS_PLAN, BACKGROUND_PLAN, LEGACY_BACKGROUND_PLAN]
+             {"origin": ORIGIN, "stop_before_page": None}, None, CROSS_PLAN, BACKGROUND_PLAN, LEGACY_BACKGROUND_PLAN]
     for plan in plans:
         pol = ltjs.policy_from_plan(plan)
         py = [ltjs.classify(u, pol) for u in URL_TABLE]
@@ -690,6 +713,56 @@ def test_render_upload_embeds_checked_bytes(run_py, tmp_path, data_dir):
     assert r.returncode == 1 and "upload refused" in r.stderr
 
 
+def test_render_upload_takes_the_single_attempt_flag_only_from_a_recorded_approval(run_py, tmp_path, data_dir):
+    from ltcore import approvals
+    from ltcore.digest import question_digest
+    f = data_dir / "runs" / "m1" / "label.png"
+    f.write_bytes(PNG)
+    items = [{"item_id": "p1-7", "panel_key": "p7", "type": "upload-and-annotate", "attempts": "single"},
+             {"item_id": "p1-8", "panel_key": "p8", "type": "upload-and-annotate", "attempts": "multi"}]
+    mod = {"module_id": "m1", "run_id": 101, "pages": [{"page_index": 1, "items": items}]}
+    draft = {"item_id": "p1-7", "status": "drafted", "asset_refs": ["label.png"]}
+    (tmp_path / "module.json").write_text(json.dumps(mod), encoding="utf-8", newline="\n")
+
+    def answers(**extra):
+        doc = {"module_id": "m1", "items": [{**draft, **extra}]}
+        (tmp_path / "answers.json").write_text(json.dumps(doc), encoding="utf-8", newline="\n")
+
+    def up(panel, *args, f=f):
+        r = cli(run_py, "render", str(REPO / "skills/lt-module-fill/scripts/browser/upload.js"), "--no-stub",
+                "--arg", f"panel={panel}", "--file", str(f), "--data-dir", str(data_dir),
+                "--out-dir", str(tmp_path / "o"), *args, cwd=tmp_path)
+        text = Path(json.loads(r.stdout)["path"]).read_text(encoding="utf-8") if r.returncode == 0 else ""
+        return r.returncode, '"single_attempt_approved":true' in text.replace(" ", "").replace("\\", ""), r.stderr
+
+    bound = ("--module", "module.json", "--answers", "answers.json")
+    answers()
+    (tmp_path / "args.json").write_text('{"single_attempt_approved": true}', encoding="utf-8", newline="\n")
+    for given in (("--arg", "single_attempt_approved=true"), ("--arg-json", "single_attempt_approved=true"),
+                  ("--args-file", "args.json")):
+        rc, _, err = up("p7", *given)
+        assert rc == 2 and "approval" in err, given
+    assert up("p8", *bound)[:2] == (0, False)
+    assert up("p9", *bound)[0] == 1, "a panel outside the capture"
+    assert up("p7", *bound)[0] == 1, "no approval on the draft"
+
+    store = data_dir / "runs" / "m1" / "approvals.json"
+    say = {"question_digest": question_digest(mod), "recorded_at": "2000-01-01T00:00:00Z"}
+    unbound = approvals.append(store, "m1", "p1-7", "Yes, upload it.", **say)
+    answers(single_attempt_approval={"approved_by": "user", "approval_id": unbound["approval_id"]})
+    assert up("p7", *bound)[0] == 1, "an approval that names no draft"
+    rec = approvals.append(store, "m1", "p1-7", "Yes.", draft_digest=approvals.draft_digest(draft), **say)
+    ok = {"approved_by": "user", "approval_id": rec["approval_id"]}
+    answers(single_attempt_approval=ok)
+    assert up("p7", *bound)[:2] == (0, True)
+    other = f.with_name("other.png")
+    other.write_bytes(PNG)
+    rc, _, err = up("p7", *bound, f=other)
+    assert rc == 1 and "other.png" in err and "label.png" in err, "an image the approved draft does not name"
+    answers(single_attempt_approval=ok, asset_refs=["other.png"])
+    assert up("p7", *bound)[0] == 1, "the draft changed after the approval"
+
+
 def test_module_declares_its_shared_files():
     assert set(ltjs.NEEDS) == {"browser/lt_guard.js", "browser/lt_net.js", "browser/guard.js",
                                "browser/cache_status.js"}
@@ -759,7 +832,7 @@ def test_rendered_files_are_new_private_files(tmp_path):
 
 def test_check_url_checks_second_checkpoint_after_first_is_behind(run_py, tmp_path):
     # Checking only the first checkpoint incorrectly allows this move past flow index 7.
-    plan = {"origin": ORIGIN, "route_source": MEASURED, "checkpoint_pages": [3, 7], "flow_pages": [
+    plan = {"origin": ORIGIN, "route_source": MEASURED, "stop_before_page": None, "checkpoint_pages": [3, 7], "flow_pages": [
         {"page_index": i, "page_no": n} for i, n in ((1, 1), (4, 3), (5, 4), (8, 6))]}
     path = tmp_path / "two-checkpoints.json"
     path.write_text(json.dumps(plan), encoding="utf-8", newline="\n")
@@ -786,7 +859,7 @@ def test_check_render_opt_in_exit_five_and_net(tmp_path,name):
 
 
 def test_check_grants_depend_on_setting():
-    plan={'check_answer_keys':[[4,'K']]}
+    plan={'stop_before_page':None,'check_answer_keys':[[4,'K']]}
     assert 'check_answer_keys' not in ltjs.policy_from_plan(plan)
     assert ltjs.policy_from_plan(plan,check_answer_enabled=True)['check_answer_keys']==[[4,'K']]
 
@@ -828,7 +901,7 @@ def test_inline_body_hash_ignores_inputs_and_tracks_render_identity(tmp_path):
     source.write_text('return {ok:true};', encoding='utf-8', newline='\n')
     opts = {'out_dir': tmp_path / 'out', 'stub': True}
     a = ltjs.render(str(source), args={'token': 'first'}, **opts)
-    b = ltjs.render(str(source), args={'token': 'second'}, plan={'origin': ORIGIN}, **opts)
+    b = ltjs.render(str(source), args={'token': 'second'}, plan={'origin': ORIGIN, 'stop_before_page': None}, **opts)
     assert a['body_sha256'] == b['body_sha256']
     assert a['sha256'] != b['sha256']
     for changes in ({'form': 'function'}, {'net': True}):
@@ -890,3 +963,101 @@ def test_cached_runner_check_render_respects_disabled_policy(tmp_path):
     with pytest.raises(ltjs.RenderRefused, match='fill.check_answer.enabled is false'):
         ltjs.render(str(runner), cache=True, args={'method': 'check'},
                     cfg=config.load(), out_dir=tmp_path)
+
+
+# --------------------------------------------------------------------------- adapter, brief, start-up
+
+def test_adapter_prints_one_host_and_the_reference_stays_small(run_py):
+    r = cli(run_py, "adapter", "lt-chrome")
+    assert r.returncode == 0, r.stderr
+    assert "sourcePath" in r.stdout and 'handleBeforeUnload="dismiss"' in r.stdout
+    assert "javascript_tool" not in r.stdout and "browser_evaluate" not in r.stdout
+    assert cli(run_py, "adapter", "nobody").returncode == 2
+    assert set(ltjs.ADAPTER_FORM) <= set(ltjs.ADAPTER_TEXT)
+    for host in ("claude-in-chrome", "playwright-mcp", "manual-paste"):
+        assert "--chunk-bytes 20000" in ltjs.ADAPTER_TEXT[host]
+    assert (SHARED / "references" / "browser-adapters.md").stat().st_size <= 3500
+
+
+@pytest.mark.parametrize("host", sorted(set(ltjs.ADAPTER_TEXT) - {"auto"}))
+def test_adapter_text_says_how_to_verify_in_a_new_tab_and_keeps_the_working_limits(host):
+    # lt-chrome has no tool that opens a tab, and reloading the filling tab can cancel a save.
+    text = ltjs.ADAPTER_TEXT[host]
+    assert "ask the user to open that page in a new tab" in text and "new_page" not in text
+    assert "One run at a time, no parallel requests; never enumerate courses or runs" in text
+
+
+def test_render_deletes_old_rendered_files_from_its_own_folder_only(tmp_path):
+    from ltcore import config
+    own, other = tmp_path / "js", tmp_path / "other"
+    names = ("fill-p3-0123abcd-4567cdef.js", "notes.js", "fill-p3-0123abcd-4567cdef.js.bak")
+    for folder in (own, other):
+        folder.mkdir(mode=0o700)
+        for name in names:
+            (folder / name).write_text("x", encoding="utf-8", newline="\n")
+            os.utime(folder / name, (1, 1))
+    target = tmp_path / "keep.js"
+    target.write_text("x", encoding="utf-8", newline="\n")
+    os.utime(target, (1, 1))
+    link = own / "link-0123abcd-4567cdef.js"
+    try:
+        link.symlink_to(target)
+    except OSError:
+        link = None
+    toml = tmp_path / "c.toml"
+    toml.write_text(f"[browser]\njs_tmp_dir = {json.dumps(str(own))}\n", encoding="utf-8", newline="\n")
+    cfg = config.load(toml)
+    fresh = Path(ltjs.render("guard", cfg=cfg)["path"])
+    ltjs.render("guard", cfg=cfg)
+    ltjs.render("guard", cfg=cfg, out_dir=other)
+    assert not (own / names[0]).exists()
+    assert fresh.exists() and target.exists()
+    assert all((own / name).exists() for name in names[1:])
+    assert link is None or link.is_symlink()
+    assert all((other / name).exists() for name in names)
+
+
+@pytest.mark.parametrize("flags", [("--form", "function", "--no-stub"),
+                                   ("--form", "expression", "--cache"),
+                                   ("--form", "expression", "--chunk-bytes", "20000")])
+def test_with_guard_brief_prints_the_guard_first(run_py, tmp_path, flags):
+    r = cli(run_py, "render", "cache_status", *flags, "--with-guard", "--brief", "--plan", str(PLAN),
+            "--out-dir", str(tmp_path / "js"))
+    assert r.returncode == 0, r.stderr
+    rows = [x.split(" ") for x in r.stdout.splitlines()]
+    scripts = [x for x in rows if x[0] != "chunk"]
+    assert [x[0] for x in scripts] == ["guard", "cache_status"]
+    assert [x[3] for x in scripts] == ["eval_file", "eval_file-if-guard-ok"]
+    for x in scripts:
+        assert hashlib.sha256(Path(x[1]).read_bytes()).hexdigest()[:12] == x[2]
+    assert ("--chunk-bytes" in flags) == (rows[0][0] == "chunk")
+
+
+def test_with_guard_bakes_the_plan_into_both_files(run_py, tmp_path):
+    r = cli(run_py, "render", "cache_status", "--form", "function", "--no-stub", "--with-guard",
+            "--plan", str(PLAN), "--out-dir", str(tmp_path / "js"))
+    out = json.loads(r.stdout)
+    assert out["guard"] == out["guard_script"]["guard"] == "plan"
+    assert out["guard_script"]["name"] == "guard"
+
+
+def test_with_guard_refusals_write_nothing(run_py, tmp_path):
+    for target in ("guard", "no_such_script"):
+        r = cli(run_py, "render", target, "--with-guard", "--brief", "--out-dir", str(tmp_path / "js"))
+        assert r.returncode == 2 and r.stdout == ""
+    assert not (tmp_path / "js").exists()
+
+
+def test_url_numbers_are_ascii_digits_only():
+    pol = ltjs.policy_from_plan(json.loads(PLAN.read_text(encoding="utf-8")), ORIGIN)
+    assert ltjs.classify(f"{RUN}/page/2", pol)["allowed"] is True
+    assert ltjs.classify(f"{RUN}/page/2".replace("/runs/101/", "/runs/10\u0661/"), pol)["allowed"] is False
+    plan = {**json.loads(PLAN.read_text(encoding="utf-8")), "stop_before_page": "\u00b2"}
+    code, res = ltjs.check_url(f"{RUN}/page/1", plan, origin=ORIGIN)
+    assert (code, res["reason"]) == (2, "bad-plan")
+
+
+def test_import_loads_no_config_or_gzip(run_py):
+    r = run_py("-c", "import sys, ltcore.ltjs; print([m for m in ('ltcore.config', 'ltcore.store', 'gzip', "
+                     "'base64') if m in sys.modules])")
+    assert r.stdout.strip() == "[]", r.stdout + r.stderr

@@ -6,7 +6,8 @@
  * page. The rendered file is the body of an async function; the last line returns an OBJECT
  * (some browser tools truncate a returned string near 1,000 characters).
  *
- * __LT_ARGS__ (every key optional): transport ('sink' or 'download'), sink (loopback base
+ * __LT_ARGS__ (every key optional): transport ('sink', 'download', or 'return', which hands
+ * {receipt, files} to capture.py and is refused by `ltjs.py render`), sink (loopback base
  * URL from sink.py), token (sink.py session token), module_id (defaults to c<course>-r<run>
  * from the URL), post_ms (abort a sink POST after this many milliseconds), render_wait_ms
  * (how long to wait for Lt to paint a page; default the rendered policy's
@@ -93,7 +94,8 @@ const fetchLtMedia = async (opts) => {
   const tag = (key, role) => role === 'student-upload' ? `u${key}` : String(key);
   const selected = g.keys == null ? null : new Set((Array.isArray(g.keys) ? g.keys : String(g.keys).split(','))
     .map(k => String(k).trim()).filter(Boolean));
-  const transport = String(g.transport || LT_MEDIA_DEFAULTS.transport) === 'download' ? 'download' : 'sink';
+  const transport = g.transport === 'return' ? 'return'
+    : String(g.transport || LT_MEDIA_DEFAULTS.transport) === 'download' ? 'download' : 'sink';
   const sinkBase = String(g.sink || LT_MEDIA_DEFAULTS.sink).replace(/\/+$/, '');
   const token = String(g.token || '');
   const postMs = (n => (Number.isFinite(n) && n > 0 ? n : LT_MEDIA_DEFAULTS.post_ms))(Number(g.post_ms));
@@ -230,14 +232,14 @@ const fetchLtMedia = async (opts) => {
   const pause = Number.isFinite(Number(g.download_pause_ms)) && Number(g.download_pause_ms) > gap
     ? Number(g.download_pause_ms) : Math.max(2000, gap * 8);
   let authenticate;
-  const out = [], planned = [];
-  let revealed = 0, imgs = [];
+  const out = [], planned = [], files = [];
+  let returned = 0;
+  let imgs = [];
   try {
     if (transport === 'sink') {
       try { authenticate = await bounded(() => ltSinkSession(sinkBase, token, Math.min(postMs, remaining()))); }
       catch (e) { ensureTime(); return {ok: false, fatal: 'sink-unauthenticated'}; }
     }
-    const before = document.querySelectorAll('img').length;
     const height = document.body.scrollHeight;
     const scrollY0 = window.scrollY;
     try {
@@ -251,8 +253,6 @@ const fetchLtMedia = async (opts) => {
       stable = (n === last) ? stable + 1 : 0;
       last = n;
     }
-    revealed = document.querySelectorAll('img').length - before;
-
     imgs = Array.from(document.querySelectorAll('img'))
       .filter(n => n.currentSrc || n.src)
       .map(n => ({ node: n, src: n.currentSrc || n.src,
@@ -260,17 +260,14 @@ const fetchLtMedia = async (opts) => {
       .filter(x => !/^data:/.test(x.src));
 
     /* Records how a URL is built and leaves the URL out. Signed URLs act as credentials, and
-     * some browser tools mask long opaque strings in results anyway. Counting path segments
-     * and listing query-parameter NAMES is enough for the measurement. */
+     * some browser tools mask long opaque strings in results anyway. The
+     * origin and the query-parameter NAMES are enough to explain a blocked image. */
     const shape = u => {
       try {
         const p = new URL(u, location.href);
-        const segs = p.pathname.split('/').filter(Boolean);
-        return { same_origin: p.origin === location.origin, scheme: p.protocol,
-                 segments: segs.length, first_segment_len: (segs[0] || '').length,
-                 last_segment_len: (segs[segs.length - 1] || '').length,
+        return { same_origin: p.origin === location.origin,
                  query_keys: Array.from(p.searchParams.keys()).sort() };
-      } catch (e) { return { same_origin: false, scheme: null, segments: 0, query_keys: [] }; }
+      } catch (e) { return { same_origin: false, query_keys: [] }; }
     };
 
     const EXT = { 'image/png': '.png', 'image/jpeg': '.jpg', 'image/jpg': '.jpg',
@@ -278,11 +275,19 @@ const fetchLtMedia = async (opts) => {
 
     /* Matches each rendered <img> to a key and records how:
      *   by-key-in-url   the key appears unchanged inside src
-     *   by-position     its panel has exactly one key and this is the img for it
+     *   by-position     its panel has exactly one key and this is its one figure
      *   unpaired-*      no match; listed under its panel in the receipt */
     const keyInSrc = (key, src) => {
       const esc = String(key).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
       return new RegExp(`(^|[^A-Za-z0-9])${esc}([^A-Za-z0-9]|$)`).test(src);
+    };
+    /* The one picture of a panel, icons under 64 px aside. Of two figures nothing tells which one the key
+     * names, and a wrong picture would reach the drafting agent; the report then lists the key as missing. */
+    const figureOf = panel => {
+      const shown = imgs.filter(x => ownerPanelKey(x.node) === panel);
+      const large = shown.filter(x => !(x.w && x.h && Math.max(x.w, x.h) < 64));
+      const srcs = new Set((large.length ? large : shown).map(x => x.src));
+      return srcs.size === 1 ? [...srcs][0] : null;
     };
     const seenSrc = new Set();
     for (const im of imgs) {
@@ -292,7 +297,7 @@ const fetchLtMedia = async (opts) => {
       const entries = (panel && keysByPanel.get(panel)) || [];
       let hit = entries.find(e => keyInSrc(e.key, im.src));
       let how = hit ? 'by-key-in-url' : null;
-      if (!hit && entries.length === 1) { hit = entries[0]; how = 'by-position'; }
+      if (!hit && entries.length === 1 && figureOf(panel) === im.src) { hit = entries[0]; how = 'by-position'; }
       planned.push({
         panel_key: panel, src: im.src, url_shape: shape(im.src),
         key: hit ? hit.key : null, role: hit ? hit.role : null,
@@ -318,10 +323,23 @@ const fetchLtMedia = async (opts) => {
       return { status: null, ok: true, route: 'download', handed_off: true };
     };
 
+    /* One DevTools message holds about 50 MB, and base64 adds a third. */
+    const giveBack = async (name, blob) => {
+      if (blob.size > 32 << 20) return { ok: false, route: 'return', error: 'image over 32 MB' };
+      if (returned + blob.size > 32 << 20) { exhausted = true; throw budgetError; }
+      returned += blob.size;
+      const raw = new Uint8Array(await blob.arrayBuffer());
+      let text = '';
+      for (let i = 0; i < raw.length; i += 0x8000) text += String.fromCharCode(...raw.subarray(i, i + 0x8000));
+      files.push({ name, type: blob.type, b64: btoa(text) });
+      return { ok: true, route: 'return' };
+    };
+
     /* Downloads require an explicit transport choice. Upload failures stay failures. */
 
     const post = async (name, blob) => {
       if (transport === 'download') return saveViaDownload(name, blob);
+      if (transport === 'return') return giveBack(name, blob);
       const ac = new AbortController();
       const timer = setTimeout(() => ac.abort(), Math.min(postMs, remaining()));
       const abort = () => ac.abort();
@@ -414,8 +432,7 @@ const fetchLtMedia = async (opts) => {
       const file = `lt-${moduleId}-${stem}${ext}`;
       const r = await bounded(() => post(file, blob));
       out.push({ ...p, result: r.ok ? 'saved' : 'failed', bytes: blob.size, file,
-                 mime: blob.type, route: r.route || null, svg_bytes: svgBytes,
-                 handed_off: r.handed_off === true, sink_error: r.sink_error || null,
+                 sink_error: r.sink_error || null,
                  error: r.ok ? null : (r.error || `sink ${r.status}`) });
     }
 
@@ -425,9 +442,11 @@ const fetchLtMedia = async (opts) => {
   }
   const keysOnPage = new Set();
   for (const es of keysByPanel.values()) for (const e of es) keysOnPage.add(tag(e.key, e.role));
+  const unknown = selected ? Array.from(selected).filter(k => !keysOnPage.has(k)) : [];
+  const keyless = selected ? 0 : planned.filter(p => !p.key).length - out.filter(o => !o.key).length;
   const fetched = new Set(out.filter(o => o.result === 'saved' && o.key).map(o => tag(o.key, o.role)));
 
-  return {
+  const receipt = {
     ok: true,
     module_id: moduleId,
     page_index: capturePageIndex,
@@ -441,31 +460,28 @@ const fetchLtMedia = async (opts) => {
     ...(transport === 'download' ? {downloads_confirmed: false,
       download_note: 'The browser cannot confirm files landed. Run collect_downloads.py and stamp_capture.py.',
       download_gap_ms: gap, download_pause_ms: pause, download_batch_size: 8} : {}),
-    images: out.map(o => ({ panel_key: o.panel_key, key: o.key, role: o.role, paired: o.paired,
-                            result: o.result, route: o.route || null, file: o.file, bytes: o.bytes,
-                            svg_bytes: o.svg_bytes || null, handed_off: o.handed_off === true,
-                            sink_error: o.sink_error || null,
-                            mime: o.mime || null, natural: o.natural, error: o.error || null })),
+    images: out.map(o => ({ ...(o.key ? { key: o.key, role: o.role } : { panel_key: o.panel_key }),
+                            paired: o.paired, result: o.result, file: o.file,
+                            ...(o.error ? { error: o.error } : {}),
+                            ...(o.sink_error ? { sink_error: o.sink_error } : {}) })),
     url_shape: Array.from(new Set(out.map(o => JSON.stringify(o.url_shape)))).map(s => JSON.parse(s)),
     summary: {
-      imgs_in_dom: imgs.length,
-      // <img> elements that scrolling added to the DOM.
-      imgs_revealed_by_scrolling: revealed,
-      unique_srcs: planned.length,
       saved: out.filter(o => o.result === 'saved').length,
       failed: out.filter(o => o.result === 'failed').length,
       cross_origin_blocked: out.filter(o => /blocked-cross-origin/.test(o.error || '')).length,
-      paired_by_key: out.filter(o => o.paired === 'by-key-in-url').length,
-      paired_by_position: out.filter(o => o.paired === 'by-position').length,
-      unpaired: out.filter(o => /^unpaired/.test(o.paired)).length,
-      /* keys_not_fetched: keys module.json lists for this page with no saved image (uploads
+      /* keys_not_fetched: requested keys module.json lists for this page with no saved image (uploads
        * appear as u<key>, their file stem). imgs_without_a_captured_key: <img> elements no
-       * captured key matched, such as pictures inside authored prose. */
+       * captured key matched, such as pictures inside authored prose; no key can ask for the ones the
+       * budget left out, so imgs_without_a_key_not_fetched counts them. unknown_keys: requested keys
+       * this page does not hold. The last two appear only when there is something to report. */
       keys_on_page: keysOnPage.size,
-      keys_not_fetched: Array.from(keysOnPage).filter(k => !fetched.has(k)),
-      imgs_without_a_captured_key: out.filter(o => !o.key).length
+      keys_not_fetched: Array.from(keysOnPage).filter(k => (!selected || selected.has(k)) && !fetched.has(k)),
+      imgs_without_a_captured_key: out.filter(o => !o.key).length,
+      ...(keyless ? { imgs_without_a_key_not_fetched: keyless } : {}),
+      ...(unknown.length ? { unknown_keys: unknown } : {})
     }
   };
+  return transport === 'return' ? { ok: true, receipt, files } : receipt;
 };
 
 if (typeof globalThis !== 'undefined') globalThis.fetchLtMedia = fetchLtMedia;

@@ -14,52 +14,21 @@ import time
 import pytest
 
 REPO = Path(__file__).resolve().parents[2]
-DOCUMENTED_TOOLS = {
-    'close_page', 'evaluate_script', 'get_console_message', 'get_css_styles',
-    'lighthouse_audit', 'list_console_messages', 'list_pages', 'navigate_page',
-    'new_page', 'screencast_start', 'screencast_stop', 'select_page',
-    'take_screenshot', 'take_snapshot', 'wait_for',
-}
-FLAGS = {'--no-category-input':'--categoryInput', '--no-category-network':'--categoryNetwork',
-         '--no-category-memory':'--categoryMemory', '--no-category-performance':'--categoryPerformance',
-         '--no-category-emulation':'--categoryEmulation', '--redact-network-headers':'--redactNetworkHeaders'}
-NETWORK_ERRORS = ('ENOTFOUND','EAI_AGAIN','ENETUNREACH','ECONNREFUSED','ETIMEDOUT','ENETDOWN')
+SERVER_TOOLS = {'evaluate_script', 'list_pages', 'navigate_page', 'select_page', 'take_screenshot'}
 
 
 def isolated_env(home):
     env = {k:v for k,v in os.environ.items() if not k.startswith(('LT_SUITE_', 'CHROME_', 'XDG_'))
            and k not in ('APPDATA','LOCALAPPDATA','PLUGIN_DATA')}
     env.update(HOME=str(home), USERPROFILE=str(home), XDG_CONFIG_HOME=str(home/'config'),
-               XDG_CACHE_HOME=str(home/'cache'), APPDATA=str(home/'roaming'), LOCALAPPDATA=str(home/'local'),
-               npm_config_cache=os.environ.get('LT_CHROME_TEST_NPM_CACHE', str(home/'npm-cache')))
+               XDG_CACHE_HOME=str(home/'cache'), APPDATA=str(home/'roaming'), LOCALAPPDATA=str(home/'local'))
     return env
 
 
-def command_for(root=True):
+def command_for(root):
+    """The command each host starts, with root as the plugin folder it passes."""
     entry = json.loads((REPO/'.mcp.json').read_text(encoding='utf-8'))['mcpServers']['lt-chrome']
-    args = [a.replace('root=${CLAUDE_PLUGIN_ROOT}', 'root='+str(REPO)) if root else a for a in entry['args']]
-    return [shutil.which('node'), *args]
-
-
-@pytest.fixture(scope='module')
-def configured_server():
-    unavailable = pytest.fail if os.environ.get('CI') else pytest.skip
-    executable = shutil.which('npx')
-    if executable is None:
-        unavailable('not run: npx is unavailable; configured MCP runtime cannot start')
-    with tempfile.TemporaryDirectory(prefix='lt-chrome-probe-', dir=os.environ.get('TMPDIR')) as scratch:
-        home = Path(scratch)
-        env = isolated_env(home)
-        pins = json.loads(subprocess.check_output([shutil.which('node'), str(REPO/'shared/lt_chrome/lt-chrome.cjs'), '--print-pins'], encoding='utf-8', env=env, text=True))
-        command = [executable, '--no-workspaces', '-y', pins['package'], '--autoConnect', *pins['fixed_args']]
-        try:
-            result = subprocess.run(command+['--help'], encoding='utf-8', cwd=scratch, env=env, capture_output=True, text=True, timeout=180)
-        except subprocess.TimeoutExpired:
-            unavailable('not run: npx package lookup timed out; network/package availability is unverified')
-        if result.returncode and any(code in result.stderr for code in NETWORK_ERRORS):
-            unavailable('not run: npx cannot reach the package registry and the pinned package is unavailable')
-        assert result.returncode == 0, result.stderr[-1500:]
-        yield command, scratch, result.stdout, env
+    return [shutil.which('node'), *(a.replace('${CLAUDE_PLUGIN_ROOT}', str(root)) for a in entry['args'])]
 
 
 def probe(command, cwd, env):
@@ -115,76 +84,35 @@ def probe(command, cwd, env):
             process.stdout.close()
 
 
-def test_server_flags_match_pinned_cli_help(configured_server):
-    command, _, help_text, _ = configured_server
-    for flag, option in FLAGS.items():
-        assert flag in command
-        assert option in help_text
+def test_runtime_tools_list_equals_documented_set(tmp_path):
+    # An empty PATH shows that the server starts no other program.
+    assert probe(command_for(REPO), tmp_path, dict(isolated_env(tmp_path), PATH='')) == SERVER_TOOLS
 
 
-def test_runtime_tools_list_equals_documented_set(configured_server):
-    _, scratch, _, env = configured_server
-    assert probe(command_for(), scratch, env) == DOCUMENTED_TOOLS
+@pytest.mark.parametrize('root, reason', [('${CLAUDE_PLUGIN_ROOT}', 'did not pass the plugin folder'),
+                                          ('.', 'did not pass the plugin folder'), (None, 'no lt-chrome launcher')])
+def test_start_without_a_launcher_names_the_setup_step(tmp_path, root, reason):
+    # A relative folder or an environment variable must not select a launcher in the workspace.
+    planted = tmp_path/'skills/lt-suite-setup/scripts/_shared/lt_chrome/lt-chrome.cjs'
+    planted.parent.mkdir(parents=True)
+    planted.write_text("throw new Error('planted launcher ran')", encoding='utf-8', newline="\n")
+    env = dict(isolated_env(tmp_path), PATH='', CLAUDE_PLUGIN_ROOT=str(tmp_path), PLUGIN_ROOT=str(tmp_path))
+    request = json.dumps(dict(jsonrpc='2.0', id=7, method='initialize', params={})) + '\n'
+    result = subprocess.run(command_for(root or tmp_path/'absent'), input=request, encoding='utf-8', cwd=tmp_path,
+                            env=env, capture_output=True, timeout=30)
+    assert result.returncode == 1
+    reply = json.loads(result.stdout)
+    assert reply['id'] == 7
+    message = reply['error']['message']
+    assert message == result.stderr.strip()
+    assert reason in message and 'setup.py lt-chrome install' in message and 'setup.py lt-chrome snippet' in message
 
 
 def test_generated_mcp_json_quiet_end_to_end(tmp_path):
     env = isolated_env(tmp_path)
     config = tmp_path/'quiet.toml'
     config.write_text('[browser]\nadapter="claude-in-chrome"\n', encoding='utf-8', newline="\n")
-    env.update(LT_SUITE_CONFIG=str(config), PATH='', npm_config_registry='http://127.0.0.1:9')
-    assert probe(command_for(), tmp_path, env) == set()
+    env.update(LT_SUITE_CONFIG=str(config), PATH='')
+    assert probe(command_for(REPO), tmp_path, env) == set()
 
 
-def test_generated_mcp_json_fallback_end_to_end(configured_server):
-    _, scratch, _, env = configured_server
-    config = Path(scratch)/'quiet.toml'
-    config.write_text('[browser]\nadapter="claude-in-chrome"\n', encoding='utf-8', newline="\n")
-    env = dict(env, LT_SUITE_CONFIG=str(config))
-    assert probe(command_for(False), scratch, env) == DOCUMENTED_TOOLS
-    if os.name == 'posix' and Path('/proc').is_dir():
-        run = Path(scratch)/'cache/lt-suite/lt-chrome/run'
-        for cwd in Path('/proc').glob('[0-9]*/cwd'):
-            try: assert cwd.resolve() != run
-            except (OSError, RuntimeError): pass
-
-
-@pytest.mark.parametrize('root', [True, False])
-def test_user_cd4a_config_cannot_widen_tools(configured_server, root):
-    _, scratch, _, env = configured_server
-    folder = Path(env['XDG_CONFIG_HOME'])/'cd4a'
-    folder.mkdir(parents=True, exist_ok=True)
-    (folder/'config.json').write_text(json.dumps({'categoryExtensions':True,'wsEndpoint':'ws://192.0.2.1:9/x'}), encoding='utf-8', newline="\n")
-    env = dict(env, CHROME_DEVTOOLS_MCP_CATEGORY_EXPERIMENTAL_THIRD_PARTY='1')
-    assert probe(command_for(root), scratch, env) == DOCUMENTED_TOOLS
-
-
-def test_probe_fails_in_ci_when_npx_is_missing(monkeypatch):
-    monkeypatch.setenv('CI','true')
-    monkeypatch.setattr(shutil,'which',lambda name: None)
-    with pytest.raises(pytest.fail.Exception, match='npx is unavailable'):
-        next(configured_server.__wrapped__())
-
-
-def test_probe_uses_the_resolved_executable(monkeypatch):
-    monkeypatch.setattr(shutil,'which',lambda name:'synthetic-npx.cmd')
-    monkeypatch.setattr(subprocess, 'check_output', lambda *a,**kw: json.dumps({'package':'chrome-devtools-mcp@1.12.0','fixed_args':[]}))
-    called = []
-    def run(command,**kwargs):
-        called.append(command)
-        return subprocess.CompletedProcess(command,0,'synthetic help','')
-    monkeypatch.setattr(subprocess,'run',run)
-    fixture = configured_server.__wrapped__()
-    try:
-        command, _, _, _ = next(fixture)
-        assert command[0] == called[0][0] == 'synthetic-npx.cmd'
-    finally: fixture.close()
-
-
-def test_probe_timeout_fails_in_ci(monkeypatch):
-    monkeypatch.setenv('CI','true')
-    monkeypatch.setattr(shutil,'which',lambda name:'synthetic-npx.cmd')
-    monkeypatch.setattr(subprocess,'check_output',lambda *a,**kw: json.dumps({'package':'chrome-devtools-mcp@1.12.0','fixed_args':[]}))
-    def timeout(command,**kwargs): raise subprocess.TimeoutExpired(command,kwargs['timeout'])
-    monkeypatch.setattr(subprocess,'run',timeout)
-    with pytest.raises(pytest.fail.Exception, match='timed out'):
-        next(configured_server.__wrapped__())
