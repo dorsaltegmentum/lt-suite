@@ -1714,8 +1714,9 @@ def fit_key(base, data):
     """Open the column gaps, then the row gaps, until the measured key fits its panel: in a small case the
     panel spans rows and columns with few or no boxes, which are smaller than Metrics' estimate. The data comes
     back unchanged when no gap makes the key fit on a page within PAGE_W_MAX."""
-    opened = data
-    for name, top in (("GAP_X", 120), ("ROW_GAP", 90)):
+    opened, (c0, c1, _, _) = data, data["KEY_SPAN"]
+    # a column gap widens only a panel that spans it
+    for name, top in (("GAP_X", 120 if c1 > c0 else D["GAP_X"]), ("ROW_GAP", 90)):
         for gap in range(D[name], top + 1, 4):
             trial = dict(opened, **{name: gap}) if gap > D[name] else opened
             R = Real(base, trial)

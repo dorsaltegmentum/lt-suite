@@ -1,6 +1,8 @@
 # SPDX-FileCopyrightText: 2026 dorsaltegmentum
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Routing ends on both boxes and leaves them outward; the key opens a gap only when that helps."""
+from types import SimpleNamespace
+
 import diagram_testkit  # noqa: F401  (engine on sys.path)
 import pytest
 
@@ -48,7 +50,16 @@ def test_fit_key_keeps_a_gap_only_when_the_key_then_fits(monkeypatch, widest, ta
     monkeypatch.setattr(autoplace, "Real", Real)
     monkeypatch.setattr(autoplace, "PAGE_W_MAX", 700)
     monkeypatch.setattr(autoplace, "key_fits", lambda base, w, h: w >= widest and h >= tallest)
-    assert autoplace.fit_key(None, {"POS": {}}) == {"POS": {}, **want}
+    assert autoplace.fit_key(None, {"KEY_SPAN": (0, 1, 0, 1)}) == {"KEY_SPAN": (0, 1, 0, 1), **want}
+
+
+def test_fit_key_tries_no_column_gap_for_a_key_one_column_wide(monkeypatch):
+    built = []
+    monkeypatch.setattr(autoplace, "Real", lambda base, data: built.append(data) or SimpleNamespace(
+        allrects={"key": (20, 0, 176, 300)}))
+    monkeypatch.setattr(autoplace, "key_fits", lambda base, w, h: False)
+    data = {"KEY_SPAN": (1, 1, 1, 5)}
+    assert autoplace.fit_key(None, data) == data and built == [data]
 
 
 def trunk(kind_a, kind_b, x=100, target_b="d"):
