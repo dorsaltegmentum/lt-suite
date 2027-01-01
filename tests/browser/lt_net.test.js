@@ -345,6 +345,34 @@ test('lt_net: several models written under one key all need their own correlated
   }
 });
 
+test('lt_net: a failed save stays failed when a later write of the same key saves', async () => {
+  // A table: one key, one path per cell, and every request sent before the next write.
+  const calibration = { source: 'model', method: 'PUT', path_template: '/api/panels/{uuid}/cells/{n}' };
+  const send = (env, n, status) => env.request('PUT', '/api/panels/' + K1 + '/cells/' + n, '{}', { status, latency: 100 });
+  for (const [first, second, signal] of [[500, 200, 'error'], [200, 500, 'error'], [200, 200, 'model']]) {
+    const { env, N } = setup();
+    for (const [n, status] of [[1, first], [2, second]]) {
+      const cell = env.model('cell-model-' + n, { strategy: 'never' });
+      const options = {};
+      N.expect(K1, cell);
+      cell.set('content', 'x');
+      cell.trigger('request', cell, send(env, n, status), options);
+      env.at(env.clock.now() + 100, () => cell.trigger(status === 200 ? 'sync' : 'error', cell, {}, options));
+    }
+    const r = await N.waitForSave([K1], cal({ calibration }));
+    assert.equal(r.save_signal, signal, `models: ${first}, then ${second}`);
+  }
+  for (const [path, signal] of [[2, 'error'], [1, 'net']]) {
+    const { env, N } = setup();
+    N.expect(K1);
+    send(env, 1, 500);
+    N.expect(K1);
+    send(env, path, 200);
+    const r = await N.waitForSave([K1], cal({ calibration }));
+    assert.equal(r.save_signal, signal, `no model: 500 on cell 1, then 200 on cell ${path}`);
+  }
+});
+
 test('lt_net: answer text that mentions another key does not acknowledge it', async () => {
   const { env, N } = setup();
   N.expect(K1);
