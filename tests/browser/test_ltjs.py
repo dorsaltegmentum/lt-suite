@@ -143,9 +143,9 @@ def test_check_url_start_up_loads_no_unused_module(run_py):
         r = run_py("-X", "importtime", *args)
         assert r.returncode == 0, r.stderr
         return {line.rpartition("|")[2].strip() for line in r.stderr.splitlines()}
-    # Python 3.14's argparse loads inspect by itself.
+    # Python 3.14's argparse loads inspect by itself once a parser runs.
     ours = loaded(str(SHARED / "ltcore" / "ltjs.py"), "check-url", "--plan", str(PLAN), "--from", f"{RUN}/page/1",
-                  f"{RUN}/page/2") - loaded("-c", "import argparse")
+                  f"{RUN}/page/2") - loaded("-c", "import argparse; argparse.ArgumentParser().parse_args([])")
     assert "ltcore.config" in ours
     assert not ours & {"subprocess", "importlib.util", "inspect", "hashlib", "ltcore.rat", "ltcore.store"}
 
