@@ -19,7 +19,8 @@ validator also uses:
                                        run's approvals.json, never submitted; later pages
                                        are still planned, because moving between pages
                                        submits nothing. A draft with no
-                                       single_attempt_approval is held (skip class
+                                       single_attempt_approval, or any single on a page
+                                       filled from a RAT sheet, is held (skip class
                                        single-attempt-unapproved): the payload refuses it
                                        and the report lists it skipped, yours to submit
   per-item        unmapped             the item becomes a TODO and is never written to
@@ -114,6 +115,10 @@ def _first_stop(module: dict) -> dict | None:
             return d
     return {"class": cls, "severity": "stop", "page_index": idx, "item_id": item,
             "detail": "first stop-severity door"}
+
+
+SHEET_SINGLE = ("single-attempt on a RAT page filled from the user's sheet; a sheet is no draft to "
+                "approve, so it is never written. The user enters it from the sheet and submits it")
 
 
 def rat_policy(cfg) -> dict:
@@ -341,8 +346,9 @@ def plan(mod: dict, answers: dict | None, include_rat: bool, cfg=None, *, record
                 # lists it skipped instead of asking for a note per item.
                 entry["fillable"] = False
                 entry["skip"] = {"class": "single-attempt-unapproved", "severity": "per-item",
-                                 "skip_reason": "needs-approval",
-                                 "detail": "single-attempt and answers.json carries no "
+                                 "skip_reason": "rat-sheet" if from_sheet else "needs-approval",
+                                 "detail": SHEET_SINGLE if from_sheet else
+                                           "single-attempt and answers.json carries no "
                                            "single_attempt_approval. Record the user's approval "
                                            "with emit_fill.py approve, or leave the item to the "
                                            "user to check and submit."}

@@ -75,12 +75,12 @@ A RAT is a readiness test: iRAT is individual, tRAT is team.
 - At plan approval, ask each open question alone and record it with `page_kinds.py mark`, or
   `python3 "$SKILL_DIR/scripts/page_kinds.py" choose --module M --answers A --page N --fill sheet|draft|leave [--sheet <file>] --answer "<reply>"`.
   Then re-run `plan_fill.py`.
-- The fill uses the user's sheet or an explicitly chosen tRAT draft. An iRAT is never drafted.
+- The fill uses the user's sheet or an explicitly chosen tRAT draft. It never writes a
+  single-attempt item from a sheet: tell the user to enter and submit that one.
 - Never open a sheet with agent tools, and never quote or summarise a RAT answer.
-- Fill, verify, check and reconcile ordinary pages first. RAT scripts (`-rat-pN`) run last, one page
-  per call.
+- RAT scripts (`-rat-pN`) run last, one page per call, after ordinary pages are reconciled.
 - Keep the executed RAT payload and `page-kinds.json` unchanged until the report is built.
-  Reclassifying needs new fill and verify receipts. A RAT payload is never re-pinned.
+  Reclassifying needs new receipts. A RAT payload is never re-pinned.
 - After the RAT verify, rebuild the report. If a reconciliation exists, refresh its report pin with
   the answer skill's `reconcile.py rebind`, passing
   `--previous-fill-report fill-report-pre-rat.json`.

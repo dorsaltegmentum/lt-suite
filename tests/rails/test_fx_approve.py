@@ -121,3 +121,48 @@ def test_an_unmeasured_checkpoint_list_stops_the_plan(kit, bounds):
     assert rc == 3 and "checkpoint list" in out, out
     r = kit.run("plan_fill.py", "module.json", "--answers", "answers.json")
     assert r.returncode == 3 and "checkpoint list" in r.stderr, r.stderr
+
+
+def test_an_old_approval_blocks_only_its_own_item(kit):
+    # A 0.2.4 approval names no draft. Its item may be written already, so other pages still fill.
+    from ltcore import approvals
+    from ltcore.digest import question_digest
+    mod = fk.module([(4, [fk.item("p4-10", "10", "text-response", "text-question", attempts="single")]),
+                     (5, [fk.item("p5-20", "20", "text-response", "text-question")])])
+    rec = approvals.append(kit.run_dir() / "approvals.json", "c1-r101", "p4-10", "Yes.",
+                           question_digest=question_digest(mod))
+    ans = fk.answers([fk.drafted("p4-10", single_attempt_approval={
+        "approved_by": "user", "approval_id": rec["approval_id"]}), fk.drafted("p5-20")])
+    for extra in (["--pages", "5"], ["--exclude", "p4-10"]):
+        rc, pay, out = kit.payload(mod, ans, *extra)
+        assert (rc, fk.jobs(pay)) == (0, ["p5-20"]), out
+    rc, _, out = kit.payload(mod, ans)
+    assert rc == 3 and "already written" in out and "--exclude p4-10" in out, out
+
+
+def _team_test(kit, *extra):
+    """One drafted page whose text names both RAT kinds, marked tRAT with its draft chosen."""
+    mod = fk.module(fk.text_pages(1, 2))
+    mod["pages"][0]["content"] = [{"text": "Readiness iRAT then tRAT"}]
+    ans = fk.answers([fk.drafted(i["item_id"]) for i in mod["pages"][0]["items"]])
+    kit.write("module.json", mod)
+    kit.write("answers.json", ans)
+    files = ("--module", "module.json", "--answers", "answers.json", *extra)
+    for step in (["classify"], ["mark", "--mark", "1=trat", "--answer", "Team test"],
+                 ["choose", "--page", "1", "--fill", "draft", "--answer", "Use the draft"]):
+        r = kit.run("page_kinds.py", step[0], *files, *step[1:])
+        assert r.returncode in (0, 1), r.stdout + r.stderr
+    return mod, ans
+
+
+def test_payload_reads_the_page_kinds_of_its_data_dir(kit):
+    mod, ans = _team_test(kit, "--data-dir", "mydata")
+    rc, pay, out = kit.payload(mod, ans, "--data-dir", "mydata")
+    assert (rc, len(fk.jobs(pay))) == (0, 2), out
+
+
+def test_an_edit_after_classify_asks_for_a_new_classification(kit):
+    mod, ans = _team_test(kit)
+    ans["items"][0]["segments"][0]["text"] = "Edited after classification"
+    rc, _, out = kit.payload(mod, ans)
+    assert rc == 3 and "run page_kinds.py classify" in out and "cannot be drafted" not in out, out

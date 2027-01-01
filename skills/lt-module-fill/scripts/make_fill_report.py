@@ -709,6 +709,9 @@ def build(mod, ans, raw_receipts, notes, answers_path, receipts_path, *, save_wa
         elif sheet_item and iid in fillable:
             missing.append(iid)
             continue
+        elif sheet_item and ((held.get(iid) or {}).get("skip") or {}).get("class") == "single-attempt-unapproved":
+            base.update(attempted=False, method="not-attempted", result="skipped", verified=False,
+                        stopped_reason=joined(note.get("stopped_reason"), f"Not written: {plan_fill.SHEET_SINGLE}."))
         elif pg in page_skips:
             base.update(attempted=False, method="not-attempted", result="skipped", verified=False,
                         stopped_reason=joined(page_skips[pg]["reason"], page_skips[pg].get("detail")))

@@ -125,6 +125,8 @@ script text into that context. Receipt hashes also permit guessing small selecti
 Finish ordinary filling, checks and reconciliation first. Fill RAT pages last,
 one page per call, with occupancy preserved. A single-attempt question is never filled
 from a sheet: an approval covers a draft, and a sheet is no draft the user approved.
+The plan, payload and fill report name each such question. Enter it in Lt from your
+sheet and submit it yourself.
 Do no further drafting in that session. Rebuild the final report after verification;
 reconcile rebinding belongs to the Check Answer feature.
 

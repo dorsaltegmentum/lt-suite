@@ -96,6 +96,8 @@ verbatim.
 Refused before any script exists (exit 3):
   * a single-attempt item without single_attempt_approval, or with an approval that is
     missing from approvals.json, names another item or module, or is not single-attempt
+  * a single-attempt item on a page filled from a RAT sheet, approved or not: the user enters it
+  * an approval from before draft_digest on an item this payload would write
   * answers for another module or run, or a draft whose question_digest no longer matches
   * a page-kinds.json classified against other answers.json bytes
   * replace mode on anything but text and table items
@@ -388,14 +390,7 @@ def check_binding(mod: dict, ans: dict) -> list[str]:
 def check_approvals(mod: dict, ans: dict, path: Path | None) -> dict[str, dict]:
     """item_id -> approval record, each checked against the capture and approvals.json."""
     try:
-        got = approvals.check(mod, ans, path)
-        old = [iid for iid, rec in got.items() if not rec.get("draft_digest")]
-        if old:
-            raise approvals.ApprovalError([
-                f"{iid}: approval {got[iid]['approval_id']} has no draft_digest, so it names no draft; "
-                "show the user the draft, ask for approval again and record it with `approve`"
-                for iid in old])
-        return got
+        return approvals.check(mod, ans, path)
     except approvals.ApprovalError as e:
         raise Refusal("; ".join(e.problems))
 
@@ -472,6 +467,16 @@ def plan_fields(pl: dict, mod: dict) -> dict:
 
 
 # ---- payload ----------------------------------------------------------------------------------
+def current_page_kinds(mod: dict, ans: dict, args, cfg) -> tuple[dict | None, str]:
+    """(page-kinds record or None, sha256 of answers.json), or a Refusal when the record is stale."""
+    answer_hash = sha256(Path(args.answers))
+    stale = stale_page_kinds(_open_store(args, cfg).run_dir(mod["module_id"]) / "page-kinds.json", answer_hash)
+    if stale:
+        raise Refusal(stale)
+    return page_kinds.load_current(mod, cfg, ans, data_dir=getattr(args, "data_dir", None),
+                                   answers_sha256=answer_hash), answer_hash
+
+
 def build_jobs(mod: dict, ans: dict, args, cfg, *, approvals_path: Path | None,
                only_items: set[str] | None = None) -> dict:
     """The whole payload as a dict. Raises Refusal on a run-level problem."""
@@ -491,11 +496,7 @@ def build_jobs(mod: dict, ans: dict, args, cfg, *, approvals_path: Path | None,
         for iid, rec in appr.items():
             notes.append(f"{iid}: single-attempt item approved by the user ({rec['approval_id']}); "
                          f"written through the model only, never submitted")
-    answer_hash = sha256(Path(args.answers))
-    stale = stale_page_kinds(_open_store(args, cfg).run_dir(mod["module_id"]) / "page-kinds.json", answer_hash)
-    if stale:
-        raise Refusal(stale)
-    record = page_kinds.load_current(mod, cfg, ans, data_dir=getattr(args, "data_dir", None), answers_sha256=answer_hash)
+    record, answer_hash = current_page_kinds(mod, ans, args, cfg)
     if record is None and any(page_kinds.is_candidate(p, rat.policy_from_config(cfg)) for p in mod["pages"]):
         raise Refusal("rat-record-stale: run page_kinds.py classify --json")
     pl = plan_fill.plan(mod, ans, bool(getattr(args, "include_rat", False)), cfg, record=record,
@@ -518,7 +519,7 @@ def build_jobs(mod: dict, ans: dict, args, cfg, *, approvals_path: Path | None,
               for s in plan_out["boundary_map"].get("single_attempts_passed") or []]
 
     pages: dict[str, dict] = {}
-    todo, refused, not_emitted = [], [], []
+    todo, refused, not_emitted, unbound = [], [], [], []
     unchanged = 0
 
     def page_entry(p: dict) -> dict:
@@ -568,6 +569,10 @@ def build_jobs(mod: dict, ans: dict, args, cfg, *, approvals_path: Path | None,
         if iid in appr:
             base["single_attempt_approved"] = True
             base["approval_id"] = appr[iid]["approval_id"]
+            if not appr[iid].get("draft_digest"):
+                unbound.append(f"{iid}: approval {base['approval_id']} has no draft_digest, so it names no "
+                               f"draft. If the item is already written, pass --exclude {iid}. Otherwise show "
+                               "the user the draft, ask for approval again and record it with `approve`")
         if typ in UPLOAD_TYPES:
             todo.append({"item": iid, "page": idx, "panel_key": str(cap["panel_key"]), "kind": "upload",
                          "asset_refs": a.get("asset_refs") or [],
@@ -686,6 +691,8 @@ def build_jobs(mod: dict, ans: dict, args, cfg, *, approvals_path: Path | None,
 
     # Sheet mappings live only in this process and the emitted payload/scripts.
     root_paths = dict(rat.effective_roots(rat.policy_from_config(cfg)))
+    if unbound:
+        raise Refusal("; ".join(unbound))
     answer_map = {a["item_id"]: a for a in ans.get("items", [])}
     for idx, status in sheet_pages.items():
         if only_pages is not None and idx not in only_pages:
@@ -722,7 +729,8 @@ def build_jobs(mod: dict, ans: dict, args, cfg, *, approvals_path: Path | None,
                 continue
             if cap.get("attempts") != "multi":
                 # An approval covers a draft, and the sheet's selection is no approved draft.
-                refused.append({"item": iid, "page": idx, "reason": "refused-single-attempt"})
+                refused.append({"item": iid, "page": idx, "reason": "refused-single-attempt",
+                                "detail": plan_fill.SHEET_SINGLE})
                 continue
             if iid not in planned or not planned[iid][1]["fillable"]:
                 continue
@@ -938,9 +946,10 @@ def cmd_payload(args, cfg) -> int:
         recorded = approvals.load(apath, mod["module_id"], missing_ok=True)
     except approvals.ApprovalError as e:
         raise Refusal("; ".join(e.problems))
+    kinds, answer_hash = current_page_kinds(mod, ans, args, cfg)
     res = validate.validate_doc(ans, "answers", module=mod, config_path=args.config, approvals=recorded,
                                 base_dir=Path(args.answers).resolve().parent,
-                                document_sha256=sha256(Path(args.answers)),
+                                document_sha256=answer_hash, kinds=kinds,
                                 module_path=Path(args.module).resolve())
     if res.exit_code:
         raise Refusal("answers.json fails validation: "
@@ -1760,6 +1769,8 @@ def cmd_approve(args, cfg) -> int:
     ans = load(args.answers)
     check_binding(mod, ans)
     draft = next((a for a in ans.get("items", []) if a.get("item_id") == args.item), None)
+    if (draft or {}).get("skip_reason") == "rat-sheet":
+        raise Refusal(f"{args.item}: {plan_fill.SHEET_SINGLE}")
     if draft is None or draft.get("status") != "drafted":
         raise Refusal(f"{args.item} has no draft in {args.answers}; draft it, show the user, then approve")
     path = Path(args.approvals) if args.approvals else st.approvals_path(mod["module_id"])

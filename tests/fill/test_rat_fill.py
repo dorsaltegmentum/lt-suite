@@ -75,7 +75,10 @@ def test_T30_missing_answer_refuses_and_single_attempt_held(rat_run):
     page_kinds.classify(mod, rat.policy_from_config(cfg), answers=ans, path=path, answers_sha256=hashlib.sha256((kit.tmp / "answers.json").read_bytes()).hexdigest())
     rc, pay, out = kit.payload(mod, ans)
     assert rc == 0, out
-    assert {'item': 'p3-81', 'page': 3, 'reason': 'refused-single-attempt'} in pay['refused']
+    assert [r['item'] for r in pay['refused']] == ['p3-81']
+    assert 'from the sheet and submit' in out
+    r = kit.emit('approve', '--module', 'module.json', '--answers', 'answers.json', '--item', 'p3-81', '--quote', 'Yes.')
+    assert r.returncode == 3 and 'from the sheet and submit' in r.stderr and 'draft it' not in r.stderr, r.stderr
     assert 'p3-81' not in [j['item'] for j in pay['pages']['3']['jobs']]
     # An approval covers a draft; the sheet's selection is no draft the user approved.
     from ltcore import approvals
@@ -88,13 +91,30 @@ def test_T30_missing_answer_refuses_and_single_attempt_held(rat_run):
     page_kinds.classify(mod, rat.policy_from_config(cfg), answers=ans, path=path, answers_sha256=hashlib.sha256((kit.tmp / "answers.json").read_bytes()).hexdigest())
     rc, pay, out = kit.payload(mod, ans)
     assert rc == 0, out
-    assert {'item': 'p3-81', 'page': 3, 'reason': 'refused-single-attempt'} in pay['refused']
+    assert [(r['item'], r['reason']) for r in pay['refused']] == [('p3-81', 'refused-single-attempt')]
     import sys
     sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'skills/lt-module-fill/scripts'))
     import plan_fill
     plan = plan_fill.plan(mod, ans, False, cfg, answers_sha256=hashlib.sha256((kit.tmp / "answers.json").read_bytes()).hexdigest())
     held = next(i for p in plan['pages'] for i in p['items'] if i['item_id'] == 'p3-81')
     assert not held['fillable'] and held['skip']['class'] == 'single-attempt-unapproved'
+    assert 'from the sheet and submit' in held['skip']['detail'] and 'emit_fill.py approve' not in held['skip']['detail']
+
+
+def test_report_hands_a_single_attempt_sheet_question_to_the_user(rat_run, emit_mod):
+    kit, mod, ans, cfg, record, path = rat_run
+    from ltcore.digest import question_digest
+    mod['pages'][2]['items'][0]['attempts'] = 'single'
+    ans['source_module']['question_digest'] = question_digest(mod)
+    kit.write('module.json', mod)
+    kit.write('answers.json', ans)
+    page_kinds.classify(mod, rat.policy_from_config(cfg), answers=ans, path=path, answers_sha256=hashlib.sha256((kit.tmp / "answers.json").read_bytes()).hexdigest())
+    sheet_receipts(kit, mod, ans, emit_mod, bound=True)
+    r = report(kit)
+    assert r.returncode == 0, r.stdout + r.stderr
+    rep = json.loads((kit.run_dir('c1-r109') / 'fill-report.json').read_text(encoding="utf-8"))
+    item = next(i for i in rep['items'] if i['item_id'] == 'p3-81')
+    assert item['result'] == 'skipped' and 'from the sheet and submit' in item['stopped_reason']
 
 
 def test_T30_scripts_rat_names_and_last_group(rat_run):

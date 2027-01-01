@@ -23,7 +23,7 @@ Look up the receipt name or symptom. A fresh-load verify is the only proof of a 
 | `guard-degraded`. | Stop fill, verify, probe and check calls in that document. |
 | `guard_trips` above 0. | A commit mutator was called and refused. Stop and report. Never retry through another mutator. |
 | `fatal: lt-not-painted`. | Lt painted no page within `fill.save_wait.render_wait_ms`; nothing was written and this document cannot recover. Report it, quoting `guard_last` and `guard_late_define_blocked`. If the user agrees, run `check-url`, load the page again and run the guard next. |
-| `refused-single-attempt`, `single-attempt-not-locked`. | The item lacks a recorded approval, or an earlier submitted item no longer reads read-only. Stop and ask. |
+| `refused-single-attempt`, `single-attempt-not-locked`. | The item lacks a recorded approval, or an earlier submitted item no longer reads read-only. Stop and ask. One on a RAT sheet page is the user's to enter. |
 | `no-panel`. | The live page does not show that panel. Keep a TODO, or capture again. |
 | Read-only, locked, changed title, header geometry, missing cell, unresolved pool. | The page differs from the plan. Capture again or keep a TODO. |
 
