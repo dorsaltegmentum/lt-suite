@@ -130,6 +130,23 @@ def test_T30_scripts_rat_names_and_last_group(rat_run):
     assert any(c['name'] == '_verify-c1-r109-rat-p3.js' for c in manifest['calls'])
 
 
+def test_the_documented_commands_write_the_rat_scripts(rat_run):
+    import re
+    kit, mod, ans, cfg, record, path = rat_run
+    run = kit.run_dir('c1-r109')
+    text = (Path(__file__).resolve().parents[2] / 'skills/lt-module-fill/references/write-paths.md').read_text(encoding='utf-8')
+    commands = re.findall(r'`EMIT ([^`]*RUN/fill-js-rat)`', text)
+    assert [c.split()[0] for c in commands] == ['payload', 'scripts']
+    values = {'M': 'module.json', 'A': 'answers.json', 'N': '3', 'RUN/fill-js-rat': str(run / 'fill-js-rat')}
+    for command in commands:
+        r = kit.emit(*[values.get(word, word) for word in command.split()])
+        assert r.returncode == 0, r.stdout + r.stderr
+    calls = kit.read(run / 'fill-js-rat' / 'scripts.json')['calls']
+    assert [c['name'] for c in calls if c['kind'] == 'fill'] == ['_fill-c1-r109-rat-p3.js']
+    for c in calls:
+        Path(c['rendered']).unlink()
+
+
 def test_T31_drafts_need_confirmation_irat_never_drafted(rat_run):
     kit, mod, ans, cfg, record, path = rat_run
     ans['items'][5].update(status='drafted', segments=[], provenance=[])

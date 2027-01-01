@@ -41,7 +41,7 @@ route and never edit a script.
    Individual test; Not a test. Record the verbatim reply with
    `python3 "$SKILL_DIR/scripts/page_kinds.py" mark --module M --answers A --mark N=trat|irat|not-rat --answer "<reply>"`.
    Team and individual tests are never pressed. Reuse current marks.
-2. `EMIT check --module M --answers A --fill <fill receipts> --payload RUN/fill-js/fill-payload.json`.
+2. `EMIT check --module M --answers A --fill <fill receipts> --payload <the payload: path fill.py printed last>`.
    Exit 2: no eligible items. 3: invalid or stale input. 4: disabled. Show the user the eligible
    items, refused reasons and candidate pages. A check page holding a single-attempt item needs
    `manual` approval mode; that item is never pressed.
@@ -78,7 +78,10 @@ A RAT is a readiness test: iRAT is individual, tRAT is team.
 - The fill uses the user's sheet or an explicitly chosen tRAT draft. It never writes a
   single-attempt item from a sheet: tell the user to enter and submit that one.
 - Never open a sheet with agent tools, and never quote or summarise a RAT answer.
-- RAT scripts (`-rat-pN`) run last, one page per call, after ordinary pages are reconciled.
+- RAT scripts (`-rat-pN`) run last, one page per call, after ordinary pages are reconciled. Write them with
+  `EMIT payload --module M --answers A --pages N --out RUN/fill-js-rat`, then
+  `EMIT scripts --module M --pages N --out RUN/fill-js-rat`. Run, verify and record each call by
+  [tool-route.md](tool-route.md#per-call-fill-verify-record).
 - Keep the executed RAT payload and `page-kinds.json` unchanged until the report is built.
   Reclassifying needs new receipts. A RAT payload is never re-pinned.
 - After the RAT verify, rebuild the report. If a reconciliation exists, refresh its report pin with

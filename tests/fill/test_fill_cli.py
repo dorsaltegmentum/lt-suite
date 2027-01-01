@@ -367,7 +367,7 @@ def test_an_unreachable_chrome_and_a_refused_prompt_differ(rig, code, want):
     rig.setup(text_pages(1))
     rig.tab.refused = BrowserError(code, "one line")
     got, out = rig.run()
-    assert got == want and "one line" in out
+    assert got == want and "one line" in out and "nothing to fill" not in out
     assert ("tool-route.md" in out) == (want == 4)
 
 
@@ -462,3 +462,30 @@ def test_a_guard_trip_and_an_unlocked_single_attempt_get_no_way_around(rig):
 def test_every_stop_name_of_the_visit_is_explained(name):
     text = (SCRIPTS.parent / "references" / "failure-modes.md").read_text(encoding="utf-8")
     assert f"`{name}`" in text
+
+
+def test_undone_placements_and_uploads_come_before_the_report(rig):
+    pages = text_pages(1)
+    pages[0][1].append(item("p1-77", "77", "image-labeling", "lab", options=[{"option_id": "o1", "text": "A"}]))
+    pages[0][1].extend(item(f"p1-{n}", str(n), "upload-and-annotate", "up") for n in range(100, 140))
+    rig.kit.write("module.json", module(pages))
+    label = drafted("p1-77", label_placements=[{"label": "A", "target": "anchor 0 at 1% across, 2% down"}])
+    rig.kit.write("answers.json", answers([drafted("p1-10"), label, *(drafted(f"p1-{n}") for n in range(100, 140))]))
+    code, out = rig.run()
+    assert code == 0 and len(out.encode()) <= 1500, out
+    assert "next: 1 placement(s): references/placement.md" in out
+    assert "next: 40 upload(s): references/micrographs.md" in out
+    assert "report step" not in out
+
+
+def test_an_empty_plan_says_so(rig):
+    rig.setup(text_pages(1))
+    code, out = rig.run("--pages", "9")
+    assert code == 2 and "next: nothing to fill: tell the user" in out
+
+
+def test_the_output_names_the_payload_in_use(rig):
+    rig.setup(text_pages(1))
+    assert f"payload: {rig.payload()}" in rig.run()[1]
+    edit_draft(rig, "p1-10")
+    assert f"payload: {rig.payload('fill-js-2')}" in rig.run()[1]

@@ -248,8 +248,9 @@ class Run:
         lines += [f"{t['item']} page {t['page']}: {t['kind']}, see "
                   + ("references/micrographs.md" if t["kind"] == "upload" else "references/write-paths.md")
                   for t in self.pay["todo"]]
-        lines += [f"{n['item']} page {n['page']}: placement, see references/placement.md"
+        placed = [f"{n['item']} page {n['page']}: placement, see references/placement.md"
                   for n in self.pay["not_emitted"] if n["item"] in self.placements and "--exclude" in n["reason"]]
+        lines += placed
         plan_held = Counter(n["reason"] for n in self.pay["not_emitted"] if n["reason"].startswith("plan"))
         lines += [f"{n} drafted item(s) not planned: {why}" for why, n in plan_held.items()]
 
@@ -283,15 +284,22 @@ class Run:
             steps.append(f"RAT pages {','.join(map(str, self.rat))} run last: references/write-paths.md")
         if code is None:
             code = 1 if stopped or waiting or kinds["unconfirmed"] else 2 if steps or not self.page_of else 0
+        if not stopped:
+            uploads = sum(t["kind"] == "upload" for t in self.pay["todo"])
+            steps += [f"{n} {what}" for n, what in ((len(placed), "placement(s): references/placement.md"),
+                                                    (uploads, "upload(s): references/micrographs.md")) if n]
+            if code and not steps:
+                steps.append("nothing to fill: tell the user")
         told, problems, step = report(self, stopped)
         head.append(told)
         lines = problems + lines
         code = code or int(bool(problems))
-        steps += [step] if step else []
+        if step and (problems or self.page_of):
+            steps.append(step)
         if not steps and self.cfg.get("fill.check_answer.enabled", False) is True:
             steps.append("Check Answer, then build the report again with make_fill_report.py")
         log = self.logs / f"fill-{self.stamp}.txt"
-        tail = [f"next: {s}" for s in steps] + [f"log: {log}"]
+        tail = [f"next: {s}" for s in steps] + [f"payload: {self.payload}", f"log: {log}"]
         log.write_text("\n".join([*head, *lines, *tail, "", *self.trace]), encoding="utf-8", newline="\n")
         room = MAX_OUTPUT - 40 - sum(len(s.encode()) + 1 for s in head + tail)
         shown = [s for s, used in zip(lines, itertools.accumulate(len(s.encode()) + 1 for s in lines)) if used <= room]
