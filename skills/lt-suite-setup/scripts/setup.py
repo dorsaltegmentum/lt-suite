@@ -1170,6 +1170,8 @@ def cmd_lt_chrome(a):
                 name.unlink()
         say(str(target))
         return 0
+    if not target.is_file():
+        err("note: no launcher at %s yet; run setup.py lt-chrome install first" % target)
     server = {"command": "node", "args": [str(target)]}
     forward = ["LT_SUITE_CONFIG", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "APPDATA", "LOCALAPPDATA"]
     if a.host == "codex":

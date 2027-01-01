@@ -941,3 +941,15 @@ def test_write_and_ping_read_files_with_a_bom(setup, tmp_path, capsys):
     assert setup.main(["write", "--answers", str(answers), "--config", str(cfg)]) == 0
     reply.write_bytes(BOM + b'{"ok": true, "lt_client": true, "origin": "https://example.invalid"}')
     assert setup.main(["ping", "verify", "--config", str(cfg), "--reply-file", str(reply)]) == 0
+
+
+def test_snippet_says_when_the_launcher_is_not_installed(setup, tmp_path, monkeypatch, capsys):
+    from ltcore import paths
+    monkeypatch.setattr(paths, "config_dir", lambda *a, **k: tmp_path / "conf")
+    assert setup.main(["lt-chrome", "snippet", "--host", "codex"]) == 0
+    out = capsys.readouterr()
+    assert "lt-chrome install" in out.err and "lt-chrome install" not in out.out
+    assert setup.main(["lt-chrome", "install"]) == 0
+    capsys.readouterr()
+    assert setup.main(["lt-chrome", "snippet", "--host", "codex"]) == 0
+    assert capsys.readouterr().err == ""
