@@ -149,7 +149,9 @@ class Run:
                      if root and re.split(r"[?#]", t["url"])[0].startswith(root.group(0) + "/")), None)
 
     def fill(self, browser) -> None:
-        self.visit = visit.Visit(browser, self.cfg, str(self.out / "plan.json"), self.logs)
+        plan = self.out / "plan.json"
+        emit_fill.write_json(plan, self.pay["plan"])   # never navigate by what another writer left there
+        self.visit = visit.Visit(browser, self.cfg, str(plan), self.logs)
         try:
             self.loop()
         finally:

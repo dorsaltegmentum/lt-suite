@@ -9,6 +9,7 @@ import json
 import re
 import sys
 from collections import Counter
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -140,7 +141,11 @@ def rig(kit, monkeypatch, capsys):
     tab = Tab()
     tab.logs = kit.run_dir() / "logs"
     monkeypatch.setattr(fill, "chrome", SimpleNamespace(connect=tab.connect, BrowserError=BrowserError))
-    monkeypatch.setattr(fill, "visit", SimpleNamespace(Visit=lambda c, cfg, plan, logs: tab, Stop=Stop))
+
+    def visit(c, cfg, plan, logs):
+        tab.plan = json.loads(Path(plan).read_text(encoding="utf-8"))
+        return tab
+    monkeypatch.setattr(fill, "visit", SimpleNamespace(Visit=visit, Stop=Stop))
 
     def setup(pages):
         kit.write("module.json", module(pages))
@@ -401,3 +406,21 @@ def test_the_report_accepts_what_the_command_recorded(rig):
     assert sum(i["verified"] for i in rig.kit.read(rig.kit.run_dir() / "fill-report.json")["items"]) == 3
     sha = hashlib.sha256(rig.payload().read_bytes()).hexdigest()
     assert {row["source_payload"]["sha256"] for row in receipts(rig)} == {sha}
+
+
+def edit_draft(rig, item_id, text="Another draft"):
+    ans = rig.kit.read("answers.json")
+    next(a for a in ans["items"] if a["item_id"] == item_id)["segments"][0]["text"] = text
+    rig.kit.write("answers.json", ans)
+
+
+def test_an_edited_plan_file_never_steers_the_tab(rig):
+    """plan.json on disk carries the checkpoint and stop rules of every navigation check."""
+    rig.setup(text_pages(3))
+    rig.tab.error[2] = Stop("crosses-checkpoint")
+    assert rig.run()[0] == 1
+    path = rig.payload().with_name("plan.json")
+    good = rig.kit.read(path)
+    rig.kit.write(path, dict(good, stop_before_page=None, checkpoint_pages=[], pages=[]))
+    assert rig.run()[0] == 0
+    assert rig.tab.plan == good == rig.kit.read(rig.payload())["plan"]
