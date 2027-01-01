@@ -42,6 +42,11 @@ class Visit:
             raise Stop("bad-plan", str(exc)) from None
         self._tabs: tuple[str, str] | None = None  # (first tab, fresh tab) while a fresh tab is open
         self._at: str | None = None  # the address goto() reached last
+        here = _run_of(chrome.url()) if chrome.tab else None
+        twins = {t["id"] for t in chrome.tabs() if here and _run_of(t["url"]) == here} - {chrome.tab}
+        if twins and {chrome.context(t) for t in twins} != {chrome.context(chrome.tab)}:
+            raise Stop("two-sign-ins", "this run is open in two browser profiles or windows that may hold different "
+                                       "accounts; ask the user to close one of them")
 
     def _check(self, url: str, start: str, ended: bool = False) -> int:
         """Flow index of ``url``; Stop when check-url does not allow the move from ``start``."""

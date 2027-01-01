@@ -260,3 +260,14 @@ def test_a_commit_call_blocked_after_the_receipt_stops_the_next_move(run, site, 
     assert f"{RUN}/page/4" not in site.hits and len(run.chrome.tabs()) == before
 
 
+def test_one_run_in_two_sign_ins_is_a_question_for_the_user(run, tmp_path, monkeypatch):
+    monkeypatch.setattr(chrome, "METHODS", chrome.METHODS | {"Target.createBrowserContext", "Target.disposeBrowserContext"})
+    c = run.chrome
+    c._ask("Target.createTarget", {"url": run.base + "/page/2", "background": True})
+    Visit(c, run.cfg, None, tmp_path)
+    context = c._ask("Target.createBrowserContext")["browserContextId"]
+    c._ask("Target.createTarget", {"url": run.base + "/page/2", "browserContextId": context})
+    try:
+        assert stopped(Visit, c, run.cfg, None, tmp_path).code == "two-sign-ins"
+    finally:
+        c._ask("Target.disposeBrowserContext", {"browserContextId": context})
