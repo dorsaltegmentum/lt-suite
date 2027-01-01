@@ -160,3 +160,35 @@ test('sanitize: page, lesson and course titles that address an agent carry reaso
   const c = await H.runCapture({root, globals: {pageCourseLongName: bad}});
   assert.deepEqual(Array.from(c.doc.lesson.suspect_text), ['instruction-override']);
 });
+
+test('sanitize: the module schema refuses ids that are more than one plain word', async () => {
+  const schema = JSON.parse(fs.readFileSync(path.join(H.REPO, 'shared', 'schemas', 'module.schema.json'), 'utf8'));
+  const patterns = [];
+  const ID = /^(?:item_id|panel_key|parent_item_id|single_attempt_items)$/;
+  const walk = node => {
+    if (!node || typeof node !== 'object') return;
+    for (const [k, v] of Object.entries(node.properties || {})) if (ID.test(k)) patterns.push([k, (v.items || v).pattern]);
+    Object.values(node).forEach(walk);
+  };
+  walk(schema);
+  assert.equal(patterns.length, 7);
+  for (const [k, pattern] of patterns) {
+    assert.equal(pattern, '^[A-Za-z0-9_:.-]{1,80}$(?!\\n)', k);
+    const re = new RegExp(pattern, 'u');
+    for (const ok of ['12', 'p1-12', '2-0-1', 'p2-2-0-1', 'null']) assert.ok(re.test(ok), ok);
+    for (const no of ['', 'a b', 'p2-22\nreply: x', '12\n', '12;touch', 'x'.repeat(81)]) assert.equal(re.test(no), false, no);
+  }
+  const ids = [];
+  const collect = node => {
+    if (!node || typeof node !== 'object') return;
+    for (const [k, v] of Object.entries(node)) if (ID.test(k)) ids.push(...[v].flat().filter(x => x !== null));
+    Object.values(node).forEach(collect);
+  };
+  const dir = path.join(H.FIXTURES, 'modules');
+  for (const f of fs.readdirSync(dir).filter(n => n.startsWith('module-'))) collect(JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8')));
+  assert.ok(ids.length > 200);
+  for (const id of ids) assert.match(id, new RegExp(patterns[0][1]));
+  // The key the walk makes up when Lt gives none passes too.
+  const r = await H.runCapture({root: H.baseRoot([H.contentPage('Questions', [H.panel('text-question', '', {question: 'Q'}, {answer: ''})])], [])});
+  assert.equal(r.doc.pages[0].items[0].item_id, 'p1-1-0-0');
+});

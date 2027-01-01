@@ -151,7 +151,8 @@
     "single_attempt_items": {
      "type": "array",
      "items": {
-      "type": "string"
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_:.-]{1,80}$(?!\\n)"
      },
      "description": "item_id values where content.singleAttempt is not literally false."
     },
@@ -191,7 +192,8 @@
         "type": "integer"
        },
        "item_id": {
-        "type": "string"
+        "type": "string",
+        "pattern": "^[A-Za-z0-9_:.-]{1,80}$(?!\\n)"
        },
        "reason": {
         "type": "string"
@@ -446,7 +448,8 @@
    ],
    "properties": {
     "panel_key": {
-     "type": "string"
+     "type": "string",
+     "pattern": "^[A-Za-z0-9_:.-]{1,80}$(?!\\n)"
     },
     "plugin_key": {
      "type": "string",
@@ -605,10 +608,12 @@
    "properties": {
     "item_id": {
      "type": "string",
+     "pattern": "^[A-Za-z0-9_:.-]{1,80}$(?!\\n)",
      "minLength": 1
     },
     "panel_key": {
-     "type": "string"
+     "type": "string",
+     "pattern": "^[A-Za-z0-9_:.-]{1,80}$(?!\\n)"
     },
     "plugin_key": {
      "type": "string",
@@ -885,6 +890,7 @@
       "string",
       "null"
      ],
+     "pattern": "^[A-Za-z0-9_:.-]{1,80}$(?!\\n)",
      "description": "Set when the item was found inside a subpage panel. Subpage children are absent from the parent page's allPanels. Capture must recurse to avoid losing them."
     },
     "ilo_refs": {
@@ -978,6 +984,7 @@
      "properties": {
       "item_id": {
        "type": "string",
+       "pattern": "^[A-Za-z0-9_:.-]{1,80}$(?!\\n)",
        "description": "The earlier item this panel re-displays."
       },
       "page_index": {
