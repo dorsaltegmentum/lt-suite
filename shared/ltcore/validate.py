@@ -925,18 +925,17 @@ def _plain_date(v):
 def _receipt_rails(doc):
     """``verified`` is the verdict of a fresh-load hash receipt. Where an item carries one,
     the result and verified flag must be what the receipt says, and the load must fall
-    inside the run. A report built from receipts may not claim ``filled`` without one. A
+    inside the run. No item may claim ``filled`` or ``verified`` without one. A
     receipt with ``binding: unbound-legacy`` is tied to no executed payload, so its equal
     hashes give ``filled-unverified`` and it never sets ``verified``."""
     errs = []
     start, end = _aware(doc.get("started_at")), _aware(doc.get("ended_at"))
-    from_receipts = "source_receipts" in doc
     for it in doc.get("items", []):
         iid, r = it["item_id"], it.get("receipt")
         if r is None:
-            if from_receipts and it.get("result") == "filled":
-                errs.append(f"{iid}: result='filled' with no receipt in a report built from "
-                            f"source_receipts; verified comes from a fresh-load hash receipt, "
+            if it.get("result") == "filled" or it.get("verified"):
+                errs.append(f"{iid}: result={it.get('result')!r}, verified={it.get('verified')!r} "
+                            f"with no receipt; verified comes from a fresh-load hash receipt, "
                             f"never from a literal")
             continue
         match = str(r.get("expected_hash")) == str(r.get("observed_hash"))

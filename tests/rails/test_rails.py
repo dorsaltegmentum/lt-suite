@@ -911,8 +911,7 @@ def m_fill_receipt_naive_timestamp(d):
 
 def m_fill_filled_without_receipt_from_receipts(d):
     d["source_receipts"] = {"path": "runs/x/receipts.json", "sha256": "0" * 64}
-    for iid in ("i-upann-1", "i-table-1"):
-        fitem(d, iid)["receipt"] = _receipt(5, 5)
+    fitem(d, "i-text-1").pop("receipt")
     return d
 
 

@@ -42,3 +42,18 @@ def test_verified_contradicts_an_unverified_or_failed_result():
         it.update(result=result, verified=True)
         errs = fill_errors(doc, load("module"))
         assert any(it["item_id"] in e and "verified=true" in e for e in errs), (result, errs)
+
+
+@pytest.mark.parametrize("claim", [
+    {"method": "view-model", "result": "filled", "verified": True},
+    {"method": "manual-todo", "result": "filled", "verified": True},
+    {"method": "view-model", "result": "filled-unverified", "verified": True},
+])
+def test_a_filled_or_verified_claim_needs_a_receipt(claim):
+    doc = load("fill-report")
+    assert "source_receipts" not in doc
+    it = next(i for i in doc["items"] if i["item_id"] == "i-table-1")
+    it.pop("receipt", None)
+    it.update(claim)
+    errs = fill_errors(doc, load("module"))
+    assert any(it["item_id"] in e and "never from a literal" in e for e in errs), errs

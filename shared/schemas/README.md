@@ -129,7 +129,7 @@ Schema violations are structural. Rails reject documents that parse but break a 
 | `never_navigated` lists the completion route; `pages_filled` excludes report and policy-skipped pages | the completion page is out of bounds, not merely stop-before-Commit |
 | No `pages_filled` entry or write at or past the first checkpoint | a run never advances through a live checkpoint |
 | A single-attempt item written by automation carries an `approval_id`; never a drag | the user approves each single-attempt write |
-| `result: filled` requires `verified: true`; a receipt decides both; a receipt with `binding: unbound-legacy` gives `filled-unverified` at best | every item is verified by a fresh load before the run moves on, against a payload bound to today's draft |
+| `result: filled` requires `verified: true`; neither stands without a receipt, which decides both; a receipt with `binding: unbound-legacy` gives `filled-unverified` at best | every item is verified by a fresh load before the run moves on, against a payload bound to today's draft |
 | Boundary stop implies `approval_mode: manual` | a page with a boundary is filled under manual approval |
 | A waiver rests on a recorded approval and waives a real violation | an idle waiver would pass the next violation unread |
 | Tier-4 `source_id` is a DOI or `PMID:` | an unresolvable identifier is a fabrication |
