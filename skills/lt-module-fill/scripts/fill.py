@@ -42,6 +42,7 @@ from ltcore import chrome, config, page_kinds, rat, store, visit  # noqa: E402
 
 import argparse  # noqa: E402
 import contextlib  # noqa: E402
+import datetime as dt  # noqa: E402
 import io  # noqa: E402
 import itertools  # noqa: E402
 import json  # noqa: E402
@@ -50,7 +51,6 @@ import re  # noqa: E402
 import shlex  # noqa: E402
 import tempfile  # noqa: E402
 import textwrap  # noqa: E402
-import time  # noqa: E402
 from collections import Counter  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -81,7 +81,8 @@ class Run:
         self.logs.mkdir(parents=True, exist_ok=True)
         for folder in (self.dir, self.logs):
             os.chmod(folder, 0o700)
-        self.stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+        # Microseconds: a second command in the same second must not replace the first one's receipts.
+        self.stamp = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%S.%fZ")
         self.trace, self.calls, self.signals = [], itertools.count(1), Counter()
         self.status: dict[str, tuple[str, str]] = {}   # item -> (confirmed | unconfirmed | skipped | stopped, why)
         self.build()
@@ -131,11 +132,16 @@ class Run:
         latest = {}
         if (self.dir / "receipts.json").is_file():
             latest = {r["item_id"]: r for r in emit_fill.load(self.dir / "receipts.json")["receipts"]}
-        sha = emit_fill.sha256(self.payload)
-        for pg in pages.values():
+        wrote = {}   # (payload sha256, item) -> digest of the job that payload holds
+        for path in self.dir.glob("fill-js*/*-payload.json"):
+            sha = emit_fill.sha256(path)
+            wrote.update({(sha, j["item"]): emit_fill.job_digest(p, j)
+                          for p, pg in emit_fill.load(path).get("pages", {}).items() for j in pg["jobs"]})
+        for p, pg in pages.items():
             for job in pg["jobs"]:
                 r = latest.get(job["item"], {})
-                if ((r.get("source_payload") or {}).get("sha256") == sha
+                sha = (r.get("source_payload") or {}).get("sha256")
+                if (wrote.get((sha, job["item"])) == emit_fill.job_digest(p, job)
                         and str(r["observed_hash"]) == str(emit_fill.expected_hash(job))):
                     self.status[job["item"]] = ("confirmed", "")
         self.todo = [p for p in sorted(pages) if p not in {*self.rat, *self.manual}
@@ -213,12 +219,27 @@ class Run:
         ver, verify_path = self.script(check)
         if ver.get("ok") is not True or ver.get("fresh_load") is not True:
             raise Halt(str(ver.get("fatal") or "fresh_load is not true"), f"verify of page {call['pages'][0]}")
-        self.quiet(emit_fill.cmd_record, fill=[fill_path], verify=verify_path, payload=[str(self.payload)],
-                   supersede=False, check=None, dialog=None)
+        results = {r["item"]: r["result"] for r in got.get("items") or []}
+        self.quiet(emit_fill.cmd_record, fill=[*self.unrecorded(results), fill_path], verify=verify_path,
+                   payload=[str(self.payload)], supersede=False, check=None, dialog=None)
         if not ran:
             raise Halt("calibration-stale", "recorded; nothing written in this call")
-        return self.judge(items, {r["item"]: r["result"] for r in got["items"]},
-                          {r[0]: r[1] for r in ver["items"]})
+        return self.judge(items, results, {r[0]: r[1] for r in ver["items"]})
+
+    def unrecorded(self, results) -> list[str]:
+        """Fill receipts an earlier command saved and never recorded, because it ended before its
+        verify, when this call found everything they wrote on the page."""
+        there = {i for i, r in results.items() if r == "already-new"}
+        waits = self.dir / "save-waits.json"
+        known = {w["receipt_sha256"] for w in emit_fill.load(waits)["save_waits"]} if waits.is_file() else set()
+        sha16, out = emit_fill.sha256(self.payload)[:16], []
+        for path in sorted(self.logs.glob("fill-*-p*.json")) if there else []:
+            doc = emit_fill.load(path)
+            wrote = {r["item"] for r in doc.get("items") or [] if r["result"] in emit_fill.PASS_RESULTS}
+            if (wrote and wrote <= there and doc.get("source_payload_sha16") == sha16
+                    and emit_fill.sha256(path) not in known):
+                out.append(str(path))
+        return out
 
     def judge(self, items, results, read) -> set[int]:
         unknown = {i: str(r) for i, r in results.items() if i not in items}

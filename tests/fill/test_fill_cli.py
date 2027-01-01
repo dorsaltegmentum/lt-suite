@@ -508,3 +508,80 @@ def test_a_trial_over_pages_already_filled_decides_nothing(rig):
     assert rig.run()[0] == 0
     assert [pages for pages, _ in rig.tab.did("fill")] == [[2, 3], [4, 5], [6, 7, 8]]
     assert rig.kit.read(rig.kit.calibration_path)[ORIGIN]["cross_page"]["ok"] is True
+
+
+def choice_pages(rig, n):
+    """n pages with one checkable choice item each, and Check Answer switched on."""
+    rig.kit.config("[fill.check_answer]\nenabled = true\n")
+    pages = [(p, [item(f"p{p}-{p}0", f"{p}0", "multiple-choice", "select", assessment_type="instantFeedback",
+                       options=[{"option_id": "o1", "text": "A"}, {"option_id": "o2", "text": "B"}],
+                       constraints={"note": "single-select"})]) for p in range(1, n + 1)]
+    rig.kit.write("module.json", module(pages))
+    rig.kit.write("answers.json", answers([drafted(f"p{p}-{p}0", proposed_selection=["o1"]) for p in range(1, n + 1)]))
+
+
+def check(rig, folder="fill-js", *extra):
+    return rig.kit.emit("check", "--module", "module.json", "--answers", "answers.json", "--no-render",
+                        "--payload", str(rig.payload(folder)), *extra)
+
+
+def test_a_changed_payload_opens_no_confirmed_page(rig):
+    choice_pages(rig, 4)
+    assert rig.run()[0] == 0
+    rig.tab.calls.clear()
+    code, out = rig.run("--exclude", "p4-40")
+    assert code == 0 and "3 of 3" in out and rig.payload("fill-js-2").is_file()
+    assert rig.tab.did("goto") == []
+    r = check(rig, "fill-js-2")
+    assert r.returncode == 0 and "3 items on pages 1, 2, 3" in r.stdout, r.stdout + r.stderr
+
+
+def test_a_page_opens_again_when_a_draft_on_it_changed(rig):
+    rig.setup(text_pages(2, 2))
+    assert rig.run()[0] == 0
+    edit_draft(rig, "p2-21")
+    rig.tab.calls.clear()
+    code, out = rig.run()
+    assert code == 2 and "p2-21 page 2: occupied-skipped" in out
+    assert [pages for pages, _ in rig.tab.did("fill")] == [[2]]
+
+
+def test_check_answer_keeps_an_item_that_a_rerun_found_already_written(rig):
+    choice_pages(rig, 2)
+    assert rig.run()[0] == 0
+    (rig.kit.run_dir() / "receipts.json").unlink()   # every page opens again and reads already-new
+    assert rig.run()[0] == 0
+    r = check(rig)
+    assert "2 items on pages 1, 2" in r.stdout, r.stdout + r.stderr
+    fills = sorted((rig.kit.run_dir() / "logs").glob("fill-*.json"))
+    assert "2 items on pages 1, 2" in check(rig, "fill-js", "--fill", *map(str, fills)).stdout
+
+
+def test_an_answer_this_run_never_wrote_stays_unowned(rig):
+    choice_pages(rig, 2)
+    assert rig.run()[0] == 0
+    path = rig.kit.run_dir() / "fill-results.json"
+    doc = rig.kit.read(path)
+    first = next(r for r in doc["items"] if r["item_id"] == "p1-10")
+    first["h"] = "0"   # an earlier write of another answer
+    doc["items"].append(dict(first, result="already-new", receipt_sha256="0" * 64, h="1"))
+    rig.kit.write(path, doc)
+    r = check(rig)
+    assert "1 items on pages 2" in r.stdout and "p1-10: draft-not-written" in r.stdout
+
+
+def test_a_stop_between_write_and_verify_keeps_the_write(rig):
+    choice_pages(rig, 3)
+    goto = rig.tab.goto
+
+    def killed(url, fresh_tab=False):
+        if rig.tab.doc == 1:
+            raise KeyboardInterrupt
+        return goto(url, fresh_tab)
+    rig.tab.goto = killed
+    with pytest.raises(KeyboardInterrupt):
+        rig.run()
+    rig.tab.goto = goto
+    assert rig.run()[0] == 0
+    r = check(rig)
+    assert "3 items on pages 1, 2, 3" in r.stdout, r.stdout + r.stderr

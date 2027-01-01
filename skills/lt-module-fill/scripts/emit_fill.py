@@ -1587,9 +1587,17 @@ def cmd_check(args,cfg):
     pl['single_attempt_items']=singles
     written={}
     saved=st.run_dir(mid)/'fill-results.json'
-    for entry in load(saved).get('items',[]) if saved.exists() else []:
-        written[entry['item_id']]=entry
+    rows=load(saved).get('items',[]) if saved.exists() else []
+    for entry in rows:
+        old=written.get(entry['item_id'],{})
+        # A rerun that found the same content there does not undo this run's own write of it.
+        if not (entry.get('result')=='already-new' and old.get('result') in PASS_RESULTS
+                and entry.get('h') is not None and entry['h']==old.get('h')):
+            written[entry['item_id']]=entry
+    recorded={entry.get('receipt_sha256') for entry in rows}
     for path in args.fill or []:
+        if sha256(Path(path)) in recorded:   # read above, in the order of the calls
+            continue
         receipt=_receipt(path)
         if receipt.get('module')!=mid:
             raise Refusal('fill receipt module mismatch')
@@ -2399,7 +2407,10 @@ def cmd_record(args, cfg) -> int:
     nw = _append_unique(run_dir / "save-waits.json", "save_waits", waits,
                         lambda r: r["receipt_sha256"])
     _append_unique(run_dir / 'fill-results.json', 'items',
-        [{'item_id':r['item'], 'result':r.get('result'), 'receipt_sha256':sha256(p), **{k:r[k] for k in ('pool_h','index_state') if k in r}} for p,f in fills for r in f.get('items',[])],
+        # Every fill shares the verify's payload, so `jobs` of the last one serves all.
+        [{'item_id':r['item'], 'result':r.get('result'), 'receipt_sha256':sha256(p),
+          **({'h':str(expected_hash(jobs[r['item']]))} if r['item'] in jobs else {}),
+          **{k:r[k] for k in ('pool_h','index_state') if k in r}} for p,f in fills for r in f.get('items',[])],
         lambda r:(r['item_id'],r['receipt_sha256']))
     print(f"{run_dir / 'receipts.json'}: {nr} receipt(s) added; {run_dir / 'save-waits.json'}: {nw} wait(s) added")
     for line in kept:
