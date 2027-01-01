@@ -1712,15 +1712,22 @@ def page_size(R):
 
 def fit_key(base, data):
     """Open the column gaps, then the row gaps, until the measured key fits its panel: in a small case the
-    panel spans rows and columns with few or no boxes, which are smaller than Metrics' estimate."""
+    panel spans rows and columns with few or no boxes, which are smaller than Metrics' estimate. The data comes
+    back unchanged when no gap makes the key fit on a page within PAGE_W_MAX."""
+    opened = data
     for name, top in (("GAP_X", 120), ("ROW_GAP", 90)):
         for gap in range(D[name], top + 1, 4):
-            trial = dict(data, **{name: gap}) if gap > D[name] else data
-            x0, y0, x1, y1 = Real(base, trial).allrects["key"]
+            trial = dict(opened, **{name: gap}) if gap > D[name] else opened
+            R = Real(base, trial)
+            x0, y0, x1, y1 = R.allrects["key"]
+            if "GAP_X" in trial and page_size(R)[0] > PAGE_W_MAX:
+                return data
             if key_fits(base, x1 - x0, 2000 if name == "GAP_X" else y1 - y0):
                 break
-        data = trial
-    return data
+        else:
+            return data
+        opened = trial
+    return opened
 
 
 def fit_width(base, data, quiet=True, min_aspect=2.0):

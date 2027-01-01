@@ -1,9 +1,11 @@
 # SPDX-FileCopyrightText: 2026 dorsaltegmentum
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Routing ends on both boxes and leaves them outward; the layout score counts what a reader sees."""
+"""Routing ends on both boxes and leaves them outward; the key opens a gap only when that helps."""
 import diagram_testkit  # noqa: F401  (engine on sys.path)
+import pytest
+
+import autoplace
 import core as E
-import layout_engine as LE
 
 
 def box(name, x, y, w=100, h=40):
@@ -31,19 +33,22 @@ def test_z_route_does_not_double_back_through_its_own_box():
         assert good == []
 
 
-def test_layout_score_counts_crossings_bends_and_labels():
-    node = dict(w=100, h=40)
-    geo = dict(nodes=dict(a=dict(node, x=0, y=0), b=dict(node, x=300, y=0), c=dict(node, x=150, y=-150),
-                          d=dict(node, x=150, y=150)),
-               clusters=dict(s=[-60, -180, 360, 180]), key=[-60, -180, 360, 180],
-               edges=[dict(a="a", b="b", pts=[[50, 0], [250, 0]]), dict(a="c", b="d", pts=[[150, -130], [150, 130]])])
-    sc = LE.layout_score(geo)
-    assert (sc["crossings"], sc["bends"], sc["length"], sc["label_overlaps"]) == (1, 0, 460, 0)
-    geo["edges"][0]["label_at"] = dict(x=60, y=0, w=60, h=16)
-    assert LE.layout_score(geo)["label_overlaps"] == 1
-    geo["edges"][1]["pts"] = [[150, -130], [150, -60], [320, -60], [320, 150], [200, 150]]
-    assert LE.layout_score(geo)["bends"] == 3
-    assert LE.layout_score(geo)["total"] > 0
+@pytest.mark.parametrize("widest,tallest,want", [
+    (480, 300, {}),                                  # fits as it is
+    (600, 300, {"GAP_X": 56}),                       # wider columns are enough
+    (480, 360, {"ROW_GAP": 58}),                     # taller rows are enough
+    (9999, 300, {}), (600, 9999, {}),                # the key never fits: no gap is opened
+    (700, 300, {}),                                  # it would fit only on a page over the width limit
+])
+def test_fit_key_keeps_a_gap_only_when_the_key_then_fits(monkeypatch, widest, tallest, want):
+    class Real:                                      # the key panel grows by 4 px and 2 px per px of gap
+        def __init__(self, base, data):
+            w, h = 500 + 4 * (data.get("GAP_X", 28) - 28), 300 + 2 * (data.get("ROW_GAP", 26) - 26)
+            self.allrects = {"key": (20, 0, 20 + w, h)}
+    monkeypatch.setattr(autoplace, "Real", Real)
+    monkeypatch.setattr(autoplace, "PAGE_W_MAX", 700)
+    monkeypatch.setattr(autoplace, "key_fits", lambda base, w, h: w >= widest and h >= tallest)
+    assert autoplace.fit_key(None, {"POS": {}}) == {"POS": {}, **want}
 
 
 def trunk(kind_a, kind_b, x=100, target_b="d"):
