@@ -44,3 +44,23 @@ def test_layout_score_counts_crossings_bends_and_labels():
     geo["edges"][1]["pts"] = [[150, -130], [150, -60], [320, -60], [320, 150], [200, 150]]
     assert LE.layout_score(geo)["bends"] == 3
     assert LE.layout_score(geo)["total"] > 0
+
+
+def trunk(kind_a, kind_b, x=100, target_b="d"):
+    boxes = {b.id: b for b in (box("s", 0, 0), box("t", 0, 120), box("d", 250, 300, h=80), box("e", 250, 420))}
+    y = 310 if target_b == "d" else 420
+    edges = [dict(a="s", b="d", kind=kind_a, pts=[[50, 0], [100, 0], [100, 290], [200, 290]]),
+             dict(a="t", b=target_b, kind=kind_b, pts=[[50, 120], [x, 120], [x, y], [200, y]])]
+    return E.check(boxes, edges, {})
+
+
+def test_two_kinds_on_one_line_are_a_problem():
+    probs, warns, _ = trunk("stim", "req")                  # a dashed line under a solid one is invisible
+    assert any("170px" in p for p in probs) and warns == []
+    probs, warns, _ = trunk("stim", "stim")
+    assert probs == [] and any("shared trunk" in w for w in warns)
+
+
+def test_unrelated_lines_closer_than_6_px_are_a_problem():
+    assert any("OVERLAP" in p for p in trunk("stim", "stim", x=103, target_b="e")[0])
+    assert trunk("stim", "stim", x=92, target_b="e")[0] == []

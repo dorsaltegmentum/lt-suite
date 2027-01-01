@@ -1448,11 +1448,9 @@ class Real:
         si, sj = E.segs(list(pi)), E.segs(list(pj))
         for s in si:
             for t in sj:
-                if not related and E._overlap(s, t):
-                    c += 10
-                elif related and E._overlap(s, t):
-                    # arrows into one box share their last stretch: the heads merge (a tee and an arrow worst)
-                    c += (10 if A["kind"] != B["kind"] else 4) if fan_in else 0.3
+                if E._overlap(s, t):
+                    # arrows into one box share their last stretch: the heads merge
+                    c += 10 if not related or A["kind"] != B["kind"] else 4 if fan_in else 0.3
                 if E._inter(s, t):
                     c += 10
         if not related:

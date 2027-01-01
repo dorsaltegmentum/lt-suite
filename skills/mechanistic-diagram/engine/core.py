@@ -459,7 +459,8 @@ def _inter(s, t):
     return None
 
 
-def _overlap(s, t, tol=3.0):
+def _overlap(s, t, tol=6.0):
+    """Length over which two parallel segments run less than tol px apart (they read as one line)."""
     (a, b), (c, d) = s, t
     if abs(a[1] - b[1]) < 0.01 and abs(c[1] - d[1]) < 0.01 and abs(a[1] - c[1]) < tol:
         lo, hi = max(min(a[0], b[0]), min(c[0], d[0])), min(max(a[0], b[0]), max(c[0], d[0]))
@@ -522,8 +523,9 @@ def check(boxes, edges, clusters, labels=()):
                 for t in segs(B["pts"]):
                     ov = _overlap(s, t)
                     if ov:
-                        (warns if related else probs).append(
-                            f"{'shared trunk' if related else 'OVERLAP'} {A['a']}->{A['b']} / {B['a']}->{B['b']} ({ov:.0f}px)")
+                        trunk = related and A["kind"] == B["kind"]     # two kinds on one line: one hides the other
+                        (warns if trunk else probs).append(
+                            f"{'shared trunk' if trunk else 'OVERLAP'} {A['a']}->{A['b']} / {B['a']}->{B['b']} ({ov:.0f}px)")
                     x = _inter(s, t)
                     if x:
                         crossings.append((A["a"] + "->" + A["b"], B["a"] + "->" + B["b"], x))
