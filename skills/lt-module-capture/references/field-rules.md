@@ -44,7 +44,7 @@ Each rule blocks a read that once gave a believable wrong value without an error
 ## Images
 
 - `content.*` is the author's image; `input.*` is the student's upload. Upload panels take `presented_ratio` and `image_key` from `input`, annotate-only panels from `content`. `media[].role` names the image. The drafting brief leaves the student's upload out, because it is an answer.
-- `[picture]` in a prompt, option or text stands for a picture inside that text. The report lists each item or panel that marks more pictures than it has saved images; look at those in Lt.
+- `[picture]` in a prompt, option or text stands for a picture inside that text. Such a picture is never saved, so the report lists each item or panel with one; look at those in Lt.
 - `presented_ratio` is `naturalHeight / naturalWidth` of the stored image; screen size plays no part. An empty slot gives `null` and `degrade-todo` with `geometry-unknown-until-presented`: the capture worked, so keep the null. Its `key: null` media entry has nothing to download. Lt shrinks uploads to 1920 px on the longest side, so fill reads the ratio back after saving.
 - Label pools are sorted, because the source order might reveal Lt's answer key.
 

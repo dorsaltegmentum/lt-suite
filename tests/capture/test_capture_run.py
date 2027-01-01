@@ -405,13 +405,11 @@ def test_report_names_every_picture_that_was_not_saved(world):
         text, other = [i for i in items.values() if i["type"] == "text-response"][:2]
         text |= {"prompt_text": "Name it. [picture]", "media": [{**picture, "role": "student-upload"}]}
         other |= {"prompt_text": "Name it. [picture]", "media": [picture]}
-        change.want = [i for i in items if i in (choice["item_id"], text["item_id"])]
-        change.saved = other["item_id"]
+        change.want = [i for i in items if i in (choice["item_id"], text["item_id"], other["item_id"])]
         doc["pages"][0]["content"] = [{"panel_key": "5", "plugin_key": "text", "kind": "text", "text": "[picture]"}]
     path = write(world, change)
     line = next(x for x in world.run("report", path)[1].splitlines() if x.startswith("pictures without a file"))
     assert line.split(": ")[1].split(", ") == [*change.want, "p1-5"]
-    assert change.saved not in line
 
 
 def test_report_looks_for_the_image_files_on_disk(world):

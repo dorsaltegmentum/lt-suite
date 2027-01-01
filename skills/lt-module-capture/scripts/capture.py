@@ -103,10 +103,9 @@ def missing_images(page: dict, folder: Path) -> list[str]:
     return list(dict.fromkeys(("u" if m.get("role") == "student-upload" else "") + str(m["key"]) for m in media))
 
 
-def unsaved_picture(panel: dict, folder: Path) -> bool:
-    """Whether the text of an item or panel marks more pictures than it has saved author images."""
-    saved = sum(m.get("role") != "student-upload" and on_disk(m, folder) for m in panel.get("media") or [])
-    return json.dumps(panel).count("[picture]") > saved
+def unsaved_picture(panel: dict) -> bool:
+    """Whether the text of an item or panel marks a picture: those carry no key, so none is saved."""
+    return "[picture]" in json.dumps(panel)
 
 
 def doors(module: dict) -> str:
@@ -158,7 +157,7 @@ def report(module: dict, path: Path) -> str:
                                            and i["target_geometry"].get("presented_ratio") is None],
         "missing images": [f"page {p['page_index']} key {token(k)}" for p in pages
                            for k in missing_images(p, path.parent)],
-        "pictures without a file, visible only in Lt": named(lambda x: unsaved_picture(x, path.parent)),
+        "pictures without a file, visible only in Lt": named(unsaved_picture),
         "content without a reader": [token(f"{c['plugin_key']}:{c['panel_key']}") for _, c in content
                                      if c["kind"] == "other" and c.get("capture_note")],
         "tables by author grid": [f"{n} {s}" for s, n in grids.items()],

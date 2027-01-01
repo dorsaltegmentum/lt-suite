@@ -318,10 +318,21 @@ def test_a_smaller_capture_never_replaces_the_saved_one(tmp_path, lose, named):
     assert f"{reference} came with the smaller capture" in r.stderr
     reference.unlink()
     assert r.returncode == 1 and named in r.stderr, r.stdout + r.stderr
+    assert "stay on a content page" in r.stderr
     assert str(cap / name) in r.stderr and str(inc / name) in r.stderr
     assert (cap / name).read_bytes() == before and (inc / name).is_file()
     (cap / name).rename(tmp_path / name)
     assert run(tmp_path, doc["module_id"]).returncode == 0
+
+
+def test_a_question_that_moved_to_another_page_number_is_not_lost(tmp_path):
+    """Lt drops a committed Checkpoint from the run, and every later page number goes down by one."""
+    def doc(*ids):
+        return {"route_source": "datakey+location", "pages": [{"items": [{"item_id": i}]} for i in ids]}
+    refusal, new = load_script(STAMP).lost_refusal, tmp_path / "new.json"
+    saved = put(tmp_path / "saved.json", doc("p1-11", "p3-12", "p4-12"))
+    assert refusal(doc("p1-11", "p2-12", "p3-12"), new, saved) is None
+    assert '1 item(s) ["p4-12"]' in refusal(doc("p1-11", "p2-12"), new, saved)
 
 
 def test_a_recapture_may_correct_the_addresses_an_early_capture_guessed(tmp_path):

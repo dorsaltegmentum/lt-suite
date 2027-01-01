@@ -55,7 +55,7 @@ Versions follow [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html)
 - Number a new capture above the highest waiting copy, and create captures with mode 0600 everywhere.
 - Keep a capture when it holds a lone surrogate, and leave no stub after a failed copy.
 - Keep a failed save failed after a later save of the same key, and hold a key whose save was only accepted.
-- List the pictures that a capture did not save.
+- List the pictures that a capture did not save. A picture gets an image key only when it is the one figure of its panel.
 - Let lt-chrome scripts count as a user gesture, so that Chrome reports unsaved work before a navigation.
 - Keep a missing optional program a WARN under `setup.py doctor --require`, and name the font keys that were read.
 - Keep confirmed pages in the fill report after `emit_fill.py repin`.

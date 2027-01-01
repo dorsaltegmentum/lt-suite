@@ -262,15 +262,22 @@ def same_json(a: Path, b: Path) -> bool:
 
 def lost_refusal(new: dict, src: Path, dest: Path) -> str | None:
     """Why ``new``, read from ``src``, may not replace the saved module ``dest``: it lacks item
-    ids or page addresses, as a capture does when Lt has not loaded every page. None when it may."""
+    ids or page addresses, as a capture does when Lt has not loaded every page. None when it may.
+    Item ids count without their page number: Lt drops a committed Checkpoint, and later numbers move."""
     if src.resolve() == dest.resolve():
         return None
     def held(doc: dict) -> tuple[list[str], list[str]]:
         return ([i["item_id"] for p in doc["pages"] for i in p["items"]],
                 [p["url"] for p in doc["pages"] if p.get("url")])
+    def lacking(had: list[str], has: list[str]) -> list[str]:
+        left, lost = [re.sub(r"^p\d+-", "", v) for v in has], []
+        for v in had:
+            key = re.sub(r"^p\d+-", "", v)
+            left.remove(key) if key in left else lost.append(v)
+        return lost
     try:
         old = json.loads(dest.read_text(encoding="utf-8-sig"))
-        missing = [[v for v in had if v not in has] for had, has in zip(held(old), held(new))]
+        missing = [lacking(had, has) for had, has in zip(held(old), held(new))]
         if not old.get("route_source"):
             missing[1] = []  # an early capture numbered its addresses itself, and a recapture corrects them
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
@@ -281,7 +288,8 @@ def lost_refusal(new: dict, src: Path, dest: Path) -> str | None:
         return None
     return (f"REFUSED: the new capture lacks {' and '.join(lost)}, so the saved file stays.\n"
             f"saved: {dest}\nnew: {src}\n"
-            "next: ask the user to open the run's pages in the Lt tab and let them load, then capture again. If the user "
+            "next: ask the user to open the run's pages in the Lt tab, let them load and stay on a content page (a "
+            "Checkpoint page shows no page address), then capture again. If the user "
             "wants the smaller capture, move the saved file to another folder first.")
 
 
