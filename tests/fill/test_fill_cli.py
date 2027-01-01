@@ -263,13 +263,15 @@ def test_an_unknown_result_stops_after_the_call_is_recorded(rig):
     assert [r["item_id"] for r in receipts(rig)] == ["p1-11"]
 
 
-@pytest.mark.parametrize("error,word", [(Stop("guard-trip", "1 trip"), "guard-trip"),
-                                        (BrowserError("closed", "Chrome closed"), "Chrome closed")])
-def test_a_stop_in_the_browser_ends_the_run_and_the_same_command_resumes(rig, error, word):
+@pytest.mark.parametrize("error,word,rerun", [(Stop("guard-trip", "1 trip"), "guard-trip", False),
+                                              (BrowserError("closed", "Chrome closed"), "Chrome closed", True)])
+def test_a_stop_in_the_browser_ends_the_run_and_the_same_command_resumes(rig, error, word, rerun):
     rig.setup(text_pages(3))
     rig.tab.error[2] = error
     code, out = rig.run()
     assert code == 1 and word in out and "1 of 3" in out and "p2-20 page 2: unconfirmed" in out
+    # A guard trip, a login page or a refused address goes to the user, never straight to a second try.
+    assert ("run the same command" in out, "report this stop to the user" in out) == (rerun, not rerun)
     rig.tab.calls.clear()
     code, out = rig.run()
     assert code == 0, out

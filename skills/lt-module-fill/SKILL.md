@@ -54,11 +54,12 @@ It fills each planned page, verifies it from a fresh load and records the receip
 | Exit | Next step |
 |---|---|
 | 0 | every planned item is confirmed by a fresh load |
-| 1 | stopped or unconfirmed: look the name up in [failure-modes.md](references/failure-modes.md), then run the same command; it skips confirmed pages. The same stop twice goes to the user |
+| 1 | stopped or unconfirmed: look the name up in [failure-modes.md](references/failure-modes.md), then do what the `next:` lines say. The same command skips confirmed pages. The same stop twice goes to the user |
 | 2 | the user must act: do what the `next:` lines say |
 | 3 | refused input: fix the printed cause |
 | 4 | Chrome cannot be reached from this shell: [tool-route.md](references/tool-route.md) |
 
+- A guard trip, login page or CAPTCHA: stop all browser work and report it. Never bypass the guard.
 - A page with a commit boundary, or at or after a submitted single-attempt item, is held. Ask about each, then add `--manual-pages 7,9`.
 - `occupied-skipped` and the other skipped targets: ask before any replacement ([tool-route.md](references/tool-route.md)).
 - Labels and categories ([placement.md](references/placement.md)) and uploads ([micrographs.md](references/micrographs.md)) keep their own steps.
@@ -70,7 +71,7 @@ Run after ordinary fills verify and before any RAT entry. Read [write-paths.md](
 To settle an uncertain placement, unless `model_answer.read` is false: run `LTJS render model_answer --arg keys=<k1,k2>` by the tool route, then `EMIT save-model-answer --module M --from <result.json>`. A cited draft that Lt contradicts stays on the page; record `lt_conflict` ([placement.md](references/placement.md)).
 
 ### 6. Report
-Put `approval_mode` and what only you saw in `RUN/fill-notes.json` ([fill-notes.md](references/fill-notes.md): keys, waivers, refusals, `repin`). `manual` means that the user approved each filled page. Then:
+Put `approval_mode` and what only you saw in `RUN/fill-notes.json` ([fill-notes.md](references/fill-notes.md): keys, waivers, refusals, `repin`). The mode is `manual` when the user approved each filled page, else `auto` or `skip-all`. Then:
 ```bash
 python3 "$SKILL_DIR/scripts/make_fill_report.py" --module M --answers A [--check-notes]
 ```
