@@ -3,8 +3,9 @@
 `fill-notes.json` holds what only the operator saw during a fill run.
 `make_fill_report.py` reads it with `receipts.json` and writes `fill-report.json`.
 The schema is `scripts/_shared/schemas/fill-notes.schema.json`.
-`emit_fill.py payload` writes a template to `<run>/fill-notes.json` when the run has none.
-Edit that file as the run goes; never move a note to another file.
+`fill.py` creates it, sets `approval_mode` and builds the report, so a normal fill needs no edit.
+Edit it only for an exception: an item without a receipt, a waiver, a connection event, a
+time that differs. Never move a note to another file.
 
 ## A full example
 
@@ -32,7 +33,7 @@ Edit that file as the run goes; never move a note to another file.
 
 | Key | Rule |
 |---|---|
-| `approval_mode` | Required: `manual`, `auto` or `skip-all`, as the browser tool was supervised. The template leaves it null. |
+| `approval_mode` | Required: `manual`, `auto` or `skip-all`, as the browser tool was supervised. `fill.py --approval-mode` writes it and refuses a second value. |
 | `started_at`, `ended_at` | Optional. The defaults are the earliest bound payload `generated_at` (with no bound payload, the earliest payload in the run folder; the first receipt only when the run folder holds none) and the last receipt. A value that differs needs `times_reason`. A receipt observed before its own payload's `generated_at` refuses whatever the notes say. |
 | `times_reason` | Why a time differs. The report keeps it in `run_notes`. |
 | `items` | `{item_id: note}`. See below. |

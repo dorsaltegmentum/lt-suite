@@ -36,25 +36,24 @@ RUN is `<data>/runs/<module_id>`. "Ask" means ask the user and wait.
 ## Workflow
 ### 1. Plan, before the browser
 ```bash
-python3 "$SKILL_DIR/scripts/page_kinds.py" classify --module M --answers A --json
-python3 "$SKILL_DIR/scripts/plan_fill.py" M --answers A
+python3 "$SKILL_DIR/scripts/fill.py" plan --module M --answers A
 ```
-Exit 2 means nothing is fillable: report that. Show the user the doors, stop page, TODO items and every candidate test page with its source; wait for plan approval. If a page is a candidate or unknown test (RAT), read [write-paths.md](references/write-paths.md#rat-pages) first. Never open a RAT sheet with agent tools and never draft an iRAT.
+Show the user the output and wait for plan approval. Exit 1: first ask each `ask:` line alone, run its `reply:` command and plan again. 2: nothing is fillable, report that. For a possible test (RAT), read [write-paths.md](references/write-paths.md#rat-pages) first. Never open a RAT sheet with agent tools and never draft an iRAT.
 
 ### 2. Single-attempt items
-Ask per item, then `EMIT approve --module M --answers A --item p3-12 --quote "<verbatim reply>"`. Put `"single_attempt_approval": {"approved_by": "user", "approval_id": "<printed id>"}` on that item in A. A draft edited after approval needs a new approval. It permits the write only. Without it the item is held as "yours to check and submit".
+Ask per held item, then run the plan's approve command with the verbatim reply; it writes the approval into A. A draft edited after approval needs a new approval. It permits the write only. Without it the item is held as "yours to check and submit".
 
-### 3. Fill and verify
+### 3. Fill, verify and report
 The user has the run open in a signed-in tab. After plan approval, with a 10-minute tool timeout:
 ```bash
-python3 "$SKILL_DIR/scripts/fill.py" --module M --answers A [--pages 4-11] [--exclude ITEM ...]
+python3 "$SKILL_DIR/scripts/fill.py" --module M --answers A --approval-mode manual|auto|skip-all [--pages 4-11] [--exclude ITEM ...]
 ```
-It fills each planned page, verifies it from a fresh load and records the receipts. The user clicks Allow in Chrome once. Run no other browser tool on the run meanwhile.
+The mode is `manual` when the user approved each filled page, else `auto` or `skip-all`. It fills each planned page, verifies it from a fresh load and builds the report. The user clicks Allow in Chrome once. Run no other browser tool on the run meanwhile.
 
 | Exit | Next step |
 |---|---|
 | 0 | every planned item is confirmed by a fresh load |
-| 1 | stopped or unconfirmed: look the name up in [failure-modes.md](references/failure-modes.md), then do what the `next:` lines say. The same command skips confirmed pages. The same stop twice goes to the user |
+| 1 | stopped, unconfirmed or report refused: look the name up in [failure-modes.md](references/failure-modes.md), then do what the `next:` lines say. The same command skips confirmed pages. The same stop twice goes to the user |
 | 2 | the user must act: do what the `next:` lines say |
 | 3 | refused input: fix the printed cause |
 | 4 | Chrome cannot be reached from this shell: [tool-route.md](references/tool-route.md) |
@@ -71,11 +70,11 @@ Run after ordinary fills verify and before any RAT entry. Read [write-paths.md](
 To settle an uncertain placement, unless `model_answer.read` is false: run `LTJS render model_answer --arg keys=<k1,k2>` by the tool route. A cited draft that Lt contradicts stays on the page; record `lt_conflict` ([placement.md](references/placement.md)).
 
 ### 6. Report
-Put `approval_mode` and what only you saw in `RUN/fill-notes.json` ([fill-notes.md](references/fill-notes.md): keys, waivers, refusals, `repin`). The mode is `manual` when the user approved each filled page, else `auto` or `skip-all`. Then:
+Step 3 builds it. For `no report`, fill each named item or note what happened to it ([fill-notes.md](references/fill-notes.md), only for such exceptions), then repeat step 3. Never invent a result. After any work outside `fill.py`, rebuild it:
 ```bash
-python3 "$SKILL_DIR/scripts/make_fill_report.py" --module M --answers A [--check-notes]
+python3 "$SKILL_DIR/scripts/make_fill_report.py" --module M --answers A
 ```
-Never hand-write the report. Never edit A to pass it; if A changed but no written draft did, run `EMIT repin --module M --answers A`.
+Never hand-write the report. Never edit A to pass it; if A changed but no written draft did (a late approval), run `EMIT repin --module M --answers A`.
 
 ### 7. Hand back
 State the doors and stop page, items confirmed by a fresh load, items held and why, occupied targets and the decision on each, TODOs with location, save signals, and where the run ended. Name single-attempt items "yours to check and submit". End with where the user reviews and submits.

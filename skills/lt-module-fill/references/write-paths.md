@@ -36,7 +36,7 @@ for an explicit calibration: `EMIT calibrate --module M --answers A --item <id>`
 Requires `fill.check_answer.enabled = true` and a valid save calibration. Never press by another
 route and never edit a script.
 
-1. Show the `page_kinds.py classify` list. Ask about each unknown page alone: "Is page N
+1. Show the possible tests `fill.py plan` lists. Ask about each unknown page alone: "Is page N
    (<title>, K items) a team test, an individual test or an ordinary page?" Options: Team test;
    Individual test; Not a test. Record the verbatim reply with
    `python3 "$SKILL_DIR/scripts/page_kinds.py" mark --module M --answers A --mark N=trat|irat|not-rat --answer "<reply>"`.
@@ -74,7 +74,7 @@ A RAT is a readiness test: iRAT is individual, tRAT is team.
 
 - At plan approval, ask each open question alone and record it with `page_kinds.py mark`, or
   `python3 "$SKILL_DIR/scripts/page_kinds.py" choose --module M --answers A --page N --fill sheet|draft|leave [--sheet <file>] --answer "<reply>"`.
-  Then re-run `plan_fill.py`.
+  Then run `fill.py plan` again.
 - The fill uses the user's sheet or an explicitly chosen tRAT draft. It never writes a
   single-attempt item from a sheet: tell the user to enter and submit that one.
 - Never open a sheet with agent tools, and never quote or summarise a RAT answer.
