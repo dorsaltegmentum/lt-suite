@@ -593,12 +593,15 @@ class Chrome:
                 "expression": "(\n" + source.rstrip().removesuffix(";") + "\n)()",
                 "userGesture": True, "awaitPromise": True, "returnByValue": True}, self._session(), timeout)
         except _Refused as exc:
-            raise BrowserError("navigation", f"the page left while the script ran ({exc})") from None
+            if re.search(r"navigat|context", str(exc), re.I):
+                raise BrowserError("navigation", f"the page left while the script ran ({exc})") from None
+            raise BrowserError("script-error", f"the browser could not return the script's value ({exc})") from None
         failed, result = reply.get("exceptionDetails"), reply.get("result", {})
         if failed:
             e = failed.get("exception", {})
             text = e.get("description") or str(e.get("value", failed.get("text", "")))
-            raise BrowserError("script-error", "the script failed: " + text.split("\n    at ")[0][:300])
+            said = json.dumps(text.split("\n    at ")[0][:120], ensure_ascii=False)
+            raise BrowserError("script-error", f"the script failed; the page said (data): {said}")
         if "unserializableValue" in result:
             raise BrowserError("script-error", "the script returned a value that is not JSON")
         return result.get("value")
