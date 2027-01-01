@@ -385,6 +385,10 @@ def main(argv: list[str] | None = None) -> int:
     refusal = lost_refusal(doc, src, dest)
     if refusal:
         print(refusal, file=sys.stderr)
+        ref_in = st.incoming_dir / f"reference-{module_id}.json"
+        if ref_in.is_file():
+            print(f"{ref_in} came with the smaller capture: ask the user to move it away too, or the next stamp "
+                  "saves it.", file=sys.stderr)
         return 1
 
     # 4. media paths, then validate again with them filled in

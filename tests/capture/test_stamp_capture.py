@@ -313,7 +313,10 @@ def test_a_smaller_capture_never_replaces_the_saved_one(tmp_path, lose, named):
     smaller = json.loads(json.dumps(doc))
     lose(smaller)
     put(inc / name, smaller)
+    reference = put(inc / f"reference-{doc['module_id']}.json", {"module_id": doc["module_id"]})
     r = run(tmp_path, doc["module_id"])
+    assert f"{reference} came with the smaller capture" in r.stderr
+    reference.unlink()
     assert r.returncode == 1 and named in r.stderr, r.stdout + r.stderr
     assert str(cap / name) in r.stderr and str(inc / name) in r.stderr
     assert (cap / name).read_bytes() == before and (inc / name).is_file()
