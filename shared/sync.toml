@@ -36,6 +36,9 @@ scripts = ["fonts/", "style.defaults.toml"]
 references = ["lexicon/answer-provenance-style.md"]
 scripts = ["fonts/", "style.defaults.toml"]
 
+[skill.mechanistic-diagram.notices]
+"engine/elk.bundled.js" = "elkjs 0.12.2, used under GPL-3.0-or-later; Kiel University and others; source at https://github.com/kieler/elkjs"
+
 # Third-party files a skill may carry, listed in its NOTICE.txt. Keys are globs on
 # the path relative to shared/; values name the licence and where its text is.
 [notices]

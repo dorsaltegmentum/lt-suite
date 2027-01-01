@@ -85,6 +85,10 @@ Optional font files are excluded from the release; only the two Noto defaults ar
 - Nerd Fonts extraction source: [Nerd Fonts](https://github.com/ryanoasis/nerd-fonts); MIT for the patcher; Copyright (c) 2014 Ryan L McIntyre; extracted MDI and Font Awesome Extension glyphs retain the licences above; the carrier font is excluded.
 - JSON Schema: [Draft 2020-12](https://json-schema.org/draft/2020-12); the handoff schemas are lt-suite code under AGPL-3.0-or-later; `$schema` links reference the external specification without bundling its meta-schema or implementation.
 
+## Bundled layout library
+
+- elkjs 0.12.2: [elkjs](https://github.com/kieler/elkjs); upstream offers `EPL-2.0 OR GPL-3.0-or-later`; credit Kiel University and others. `skills/mechanistic-diagram/engine/elk.bundled.js` is the published `lib/elk.bundled.js`, unchanged. lt-suite takes the GPL-3.0-or-later option: GPL-3.0 section 13 allows linking with AGPL-3.0 code, and EPL-2.0 alone does not. The Java source it is generated from is in the [Eclipse Layout Kernel](https://github.com/eclipse-elk/elk).
+
 ## Python dependencies installed separately
 
 These packages retain their own licences and notices when installed.

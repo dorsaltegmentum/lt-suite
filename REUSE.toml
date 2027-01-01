@@ -57,3 +57,11 @@ path = ["shared/fonts/noto-sans/**", "shared/fonts/noto-sans-mono/**", "skills/*
 precedence = "override"
 SPDX-FileCopyrightText = "2022 The Noto Project Authors (https://github.com/notofonts/latin-greek-cyrillic)"
 SPDX-License-Identifier = "OFL-1.1"
+
+
+# Unmodified elkjs 0.12.2 (EPL-2.0 OR GPL-3.0-or-later upstream); used under the GPL option, which section 13 lets join AGPL code.
+[[annotations]]
+path = ["skills/mechanistic-diagram/engine/elk.bundled.js"]
+precedence = "override"
+SPDX-FileCopyrightText = "Kiel University and others (https://github.com/kieler/elkjs)"
+SPDX-License-Identifier = "GPL-3.0-or-later"
