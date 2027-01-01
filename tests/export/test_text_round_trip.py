@@ -23,6 +23,7 @@ HOSTILE = [
     "[[Tessin]]", "[x](https://example.invalid/a)", "![x](../assets/a.png)",
     "key:: value", "lt-module:: c9-r999", "std::vector", "DNA is read 5` to 3 prime", "`code`",
     "# heading", "## heading", "#tag", "- item", "---", "+ item", "> quote", "| a | b |",
+    "{{video https://example.invalid/a}} and {{{x}}} and {y}",
     "1. first", "C:\\new\\*", "ends in a backslash \\", "\\alpha \\* \\\\",
     "a\n- b\nlt-run:: c\n\n# d\n| e | f |\n---",
 ]
@@ -46,6 +47,11 @@ def test_escaped_text_reads_back_exactly(export_module, need_fonts, text, wrap):
         markup = module_pdf._mk(shown, pdf_base.LIGHT)
         assert html.unescape(re.sub(r"<[^>]*>", "", markup)) == want
         assert ("<b>" in markup) == (wrap[:2] == "**" and bool(line))
+
+
+def test_course_text_cannot_hold_a_logseq_macro(export_module):
+    page = export_module.literal("{{video https://example.invalid/a}} and {{{x}}} and {y}")
+    assert "{{" not in re.sub(r"\\.", "", page) and page.endswith("{y}")
 
 
 def test_markdown_still_renders_and_word_internal_asterisks_do_not(need_fonts):
