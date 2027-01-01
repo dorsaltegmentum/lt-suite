@@ -60,7 +60,7 @@ Use the mode the plan prints. Where it prints all three: `manual` when the user 
 
 - A guard trip, login page or CAPTCHA: stop all browser work and report it. Never bypass the guard.
 - A page with a commit boundary, or at or after a submitted single-attempt item, is held. Ask about each, then add `--manual-pages 7,9`.
-- `occupied-skipped` and the other skipped targets: ask before any replacement ([tool-route.md](references/tool-route.md)).
+- `occupied-skipped` and the other skipped targets: ask before any replacement ([tool-route.md](references/tool-route.md)). Only text and tables can be replaced. A partly filled label, category or choice panel: the user completes it, or clears it and you run the same command again.
 - Labels and categories ([placement.md](references/placement.md)) and uploads ([micrographs.md](references/micrographs.md)) keep their own steps.
 
 ### 4. Check Answer, only when `fill.check_answer.enabled` is true

@@ -836,6 +836,18 @@ def test_a_placement_with_a_note_is_no_next_step(rig):
     assert "placement(s)" not in out and "next: Check Answer" in out, out
 
 
+def test_an_occupied_panel_that_the_user_keeps_is_no_next_step(rig):
+    rig.setup(text_pages(2))
+    rig.tab.server["p1-10"] = 99
+    code, out = rig.run()
+    assert code == 2 and "ask the user about each skipped target" in out
+    path = rig.kit.run_dir() / "fill-notes.json"
+    rig.kit.write(path, dict(rig.kit.read(path), items={"p1-10": {
+        "result": "skipped", "stopped_reason": "the earlier text stays", "attempted": True}}))
+    code, out = rig.run()
+    assert code == 0 and "report: " in out and "ask the user about each skipped target" not in out, out
+
+
 def test_a_mode_the_report_rejects_is_refused_before_any_write(rig):
     rig.kit.write("module.json", module(text_pages(3), commit_boundaries={
         "checkpoint_pages": [3], "checkpoints": [], "checkpoints_container_present": True}))

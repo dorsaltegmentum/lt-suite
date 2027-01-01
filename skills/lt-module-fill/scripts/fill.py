@@ -326,7 +326,8 @@ class Run:
                          "(references/failure-modes.md names the cause)")
         elif kinds["unconfirmed"]:
             steps.append("report these items as unconfirmed")
-        if kinds["skipped"]:
+        skipped = [i for i, (kind, _) in self.status.items() if kind == "skipped" and i not in done]
+        if skipped:
             steps.append("ask the user about each skipped target; replacing is in references/tool-route.md")
         if self.manual:
             pages = ",".join(map(str, self.manual))
@@ -341,7 +342,7 @@ class Run:
             if not (self.page_of or gaps or steps):
                 steps.append("nothing to fill: tell the user")
             if (self.cfg.get("fill.check_answer.enabled", False) is True and kinds["confirmed"] and not self.rat_begun
-                    and not (problems or unfit or self.manual or waiting or kinds["unconfirmed"] or kinds["skipped"])):
+                    and not (problems or unfit or self.manual or waiting or kinds["unconfirmed"] or skipped)):
                 steps.append("Check Answer, then build the report again with make_fill_report.py")
         if self.rat:
             steps.append(f"RAT pages {','.join(map(str, self.rat))} run last: references/write-paths.md")
