@@ -17,7 +17,7 @@ MAX_BYTES = {
     "AGENTS.md": 3200,
     "skills/lt-module-fill/SKILL.md": 7000,
     "skills/lt-module-capture/SKILL.md": 4600,
-    "skills/lt-module-answer/SKILL.md": 5700,
+    "skills/lt-module-answer/SKILL.md": 4700,
     "skills/lt-module-export/SKILL.md": 4700,
     "skills/lt-suite-setup/SKILL.md": 4700,
     "skills/mechanistic-diagram/SKILL.md": 4700,

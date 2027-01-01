@@ -6,11 +6,11 @@ Describe configured source tiers, citation requirements and answer quarantine.
 
 # Provenance for proposed answers
 
-Read `tiers.tier` from the effective config before researching. Each entry supplies
-`id`, `label`, `tag_template`, `requires_accessed`, `issuer_order` and `access_note`.
-Follow their configured order. Defaults cover course material, licensed references,
-published guidance and peer-reviewed literature. The numeric tier records source class;
-changing its display label changes no citation requirement.
+`draft.py brief` prints each `tiers.tier` entry: id, label, whether to record the access
+date, issuer order and access note. Follow the printed order; an unprinted key is unset.
+Defaults cover course material, licensed references, published guidance and peer-reviewed
+literature. The numeric tier records source class; changing its display label changes no
+citation requirement.
 
 Use `tiers.reference_set` for preferred references, `tiers.fallback_sources` for the
 search sequence after course material, and `tiers.framing` for jurisdiction framing.
