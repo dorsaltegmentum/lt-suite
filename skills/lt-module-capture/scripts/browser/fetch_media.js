@@ -275,11 +275,19 @@ const fetchLtMedia = async (opts) => {
 
     /* Matches each rendered <img> to a key and records how:
      *   by-key-in-url   the key appears unchanged inside src
-     *   by-position     its panel has exactly one key and this is the img for it
+     *   by-position     its panel has exactly one key and this is its one figure
      *   unpaired-*      no match; listed under its panel in the receipt */
     const keyInSrc = (key, src) => {
       const esc = String(key).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
       return new RegExp(`(^|[^A-Za-z0-9])${esc}([^A-Za-z0-9]|$)`).test(src);
+    };
+    /* The one picture of a panel, icons under 64 px aside. Of two figures nothing tells which one the key
+     * names, and a wrong picture would reach the drafting agent; the report then lists the key as missing. */
+    const figureOf = panel => {
+      const shown = imgs.filter(x => ownerPanelKey(x.node) === panel);
+      const large = shown.filter(x => !(x.w && x.h && Math.max(x.w, x.h) < 64));
+      const srcs = new Set((large.length ? large : shown).map(x => x.src));
+      return srcs.size === 1 ? [...srcs][0] : null;
     };
     const seenSrc = new Set();
     for (const im of imgs) {
@@ -289,7 +297,7 @@ const fetchLtMedia = async (opts) => {
       const entries = (panel && keysByPanel.get(panel)) || [];
       let hit = entries.find(e => keyInSrc(e.key, im.src));
       let how = hit ? 'by-key-in-url' : null;
-      if (!hit && entries.length === 1) { hit = entries[0]; how = 'by-position'; }
+      if (!hit && entries.length === 1 && figureOf(panel) === im.src) { hit = entries[0]; how = 'by-position'; }
       planned.push({
         panel_key: panel, src: im.src, url_shape: shape(im.src),
         key: hit ? hit.key : null, role: hit ? hit.role : null,

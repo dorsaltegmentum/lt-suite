@@ -165,6 +165,17 @@ describe('fetch-media', () => {
       ['by-position', `lt-${H.MODULE_ID}-40.png`]);
   });
 
+  test('fetch-media: a key goes to the one figure of its panel, never to an icon or to one of two figures', async () => {
+    const shown = async (...imgs) => {
+      const r = await runMedia({ panels: [{ vm: vmPanel('23', { imageResourceKey: '40' }), imgs }] });
+      return [r.receipt.images.map(i => i.key ?? null), r.receipt.summary.keys_not_fetched];
+    };
+    const icon = { src: `${IMG_HOST}zoom`, w: 24, h: 24 }, figure = { src: `${IMG_HOST}figure`, w: 800, h: 600 };
+    assert.deepEqual(await shown(icon, figure), [[null, '40'], []]);
+    assert.deepEqual(await shown(figure, figure), [['40'], []], 'the same picture shown twice');
+    assert.deepEqual(await shown({ src: `${IMG_HOST}prompt`, w: 300, h: 200 }, figure), [[null, null], ['40']]);
+  });
+
   test('fetch-media: a key matches the src only as a whole token', async () => {
     const p = { vm: vmPanel('24', { predefinedImageKey: '12' }, { imageKey: '123' }),
                 imgs: [{ src: `${IMG_HOST}123?x=1` }, { src: `${IMG_HOST}12?x=1` }] };
