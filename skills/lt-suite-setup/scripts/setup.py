@@ -697,7 +697,7 @@ def cmd_locate(a):
         "python": "%d.%d.%d" % sys.version_info[:3],
         "venv_exists": bool(venv_py and venv_py.is_file()),
         "platform_config_file": str(pm.config_file()),
-        "tools": {n: bool(shutil.which(n)) for n in ("uv", "node", "npx", "rsvg-convert")},
+        "tools": {n: bool(shutil.which(n)) for n in ("uv", "node", "rsvg-convert")},
     }
     if a.json:
         say(json.dumps(rep, indent=1))
@@ -1320,7 +1320,7 @@ def check_browser(ctx):
     quiet = adapter in ("claude-in-chrome", "playwright-mcp", "manual-paste") or (plan and plan["action"] == "serve-none")
     if quiet:
         add("PASS", "adapter %s: lt-chrome serves no tools%s" % (adapter,
-            "; setup step 7 checks Claude in Chrome" if adapter == "claude-in-chrome" else ""))
+            "; setup's ping checks Claude in Chrome" if adapter == "claude-in-chrome" else ""))
     elif adapter == "auto":
         add("PASS", "adapter auto: the agent picks Claude in Chrome, then lt-chrome, then Playwright MCP, then manual paste")
     if adapter == "playwright-mcp":

@@ -953,3 +953,9 @@ def test_snippet_says_when_the_launcher_is_not_installed(setup, tmp_path, monkey
     capsys.readouterr()
     assert setup.main(["lt-chrome", "snippet", "--host", "codex"]) == 0
     assert capsys.readouterr().err == ""
+
+
+def test_locate_probes_no_tool_that_setup_does_not_start(setup, capsys):
+    # npx starts only the optional Playwright server; doctor checks it for that adapter.
+    assert setup.main(["locate", "--json"]) == 0
+    assert set(json.loads(capsys.readouterr().out)["environment"]["tools"]) == {"uv", "node", "rsvg-convert"}
