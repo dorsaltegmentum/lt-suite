@@ -329,6 +329,9 @@ def test_a_job_on_the_background_page_names_it_for_the_location_rail(kit, emit_m
     assert rc == 0, out
     assert emit_mod.background_page(pay) == 1
     sw = {"quiet_ms": 300, "max_ms": 20000, "fallback_ms": 4000, "render_wait_ms": 5000, "calibration": None}
+    # verify and a batch carry it too, or they refuse the page's own route.
+    assert emit_mod.cfg_base(pay, sw)["background_page"] == 1
+    assert emit_mod.cfg_batch(pay, sw, ["1", "2"])["background_page"] == 1
     assert emit_mod.cfg_page(pay, sw, "1", pay["pages"]["1"])["background_page"] == 1
     assert emit_mod.cfg_page(pay, sw, "2", pay["pages"]["2"])["background_page"] == 1
     man = scripts(kit)

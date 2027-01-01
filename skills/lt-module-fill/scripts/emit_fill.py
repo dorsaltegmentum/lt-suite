@@ -1158,6 +1158,7 @@ def save_wait(cfg, save_rec: dict | None) -> tuple[dict, list[str]]:
 def cfg_base(pay: dict, sw: dict) -> dict:
     return {"module_id": pay["module_id"], "run_id": pay["run_id"], "instance": pay.get("instance"),
             "course_id": pay.get("course_id"), "origin": pay.get("origin"), "mode": pay["mode"],
+            "background_page": background_page(pay),
             "save_wait": sw, "source_payload_sha256": pay.get("_source_payload_sha256"),
             "source_payload_sha16": (pay.get("_source_payload_sha256") or "")[:16]}
 
@@ -1176,7 +1177,7 @@ def cfg_page(pay: dict, sw: dict, page: str, pg: dict, ticket: str | None = None
     c = cfg_base(pay, sw)
     if ticket:
         c["ticket"] = ticket
-    c.update({"page": int(page), "title": pg.get("title"), "background_page": background_page(pay),
+    c.update({"page": int(page), "title": pg.get("title"),
               "single_attempt_keys": pg.get("single_attempt_keys", []),
               "single_attempt_locked": pg.get("single_attempt_locked", []),
               "todo": [{"item": t["item"], "kind": t["kind"]} for t in pg.get("todo", [])]})

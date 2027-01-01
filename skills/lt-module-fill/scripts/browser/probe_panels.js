@@ -52,10 +52,12 @@ const probeLtPanels = async (jobs) => {
     .replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
 
   const cellsOf = row => { const ra = A(row) || {}; const c = models(ra.cells); return c.length ? c : models(ra.columns); };
-  const cellText = cl => { const ca = A(cl) || {}; return S(U(ca.content ?? ca.text ?? '')); };
+  /* Work with no text of its own, as in fill_lib.js. */
+  const hasMedia = h => /<(img|svg|math|table|video|audio|iframe|object|embed|canvas|input|hr)\b/i.test(String(h ?? ''));
+  const cellHolds = cl => { const ca = A(cl) || {}, h = U(ca.content ?? ca.text ?? ''); return S(h).length > 0 || hasMedia(h); };
   const grid = coll => models(coll).map(row => ({
     header: U((A(row) || {}).headerRow) === true,
-    cells: cellsOf(row).map(cl => ({ text: cellText(cl), header: U((A(cl) || {}).headerColumn) === true }))
+    cells: cellsOf(row).map(cl => ({ filled: cellHolds(cl), header: U((A(cl) || {}).headerColumn) === true }))
   }));
   const gridBody = g => g.filter(r => !r.header);
 
@@ -86,7 +88,7 @@ const probeLtPanels = async (jobs) => {
       /* Measure visible text rather than rich-text markup.
        * A cleared field may retain <p></p>. */
       const s = S(U(inp.answer));
-      return { occupied: s.length > 0, evidence: { chars: s.length, html_chars: String(U(inp.answer) ?? '').length } };
+      return { occupied: s.length > 0 || hasMedia(U(inp.answer)), evidence: { chars: s.length, html_chars: String(U(inp.answer) ?? '').length } };
     },
     'select': (c, inp) => {
       const idx = models(inp.selectedAnswers).filter(n => Number.isInteger(n));
@@ -97,7 +99,7 @@ const probeLtPanels = async (jobs) => {
         const rows = grid(inp.rows), targets = new Set(job.cells.map(cell => cell.row + ',' + cell.col));
         let filled = 0, others = 0;
         rows.forEach((row, r) => row.cells.forEach((cell, col) => {
-          if (!cell.text.length) return;
+          if (!cell.filled) return;
           if (targets.has(r + ',' + col)) filled++; else others++;
         }));
         return {occupied: filled > 0, evidence: {filled_cells: filled, student_cells: targets.size, other_cells_filled: others}};
@@ -108,7 +110,7 @@ const probeLtPanels = async (jobs) => {
         for (const cell of row.cells) {
           if (cell.header) continue;          // Header columns contain authored content.
           cells++;
-          if (cell.text.length > 0) filled++;
+          if (cell.filled) filled++;
         }
       }
       return { occupied: filled > 0, evidence: { filled_cells: filled, student_cells: cells } };

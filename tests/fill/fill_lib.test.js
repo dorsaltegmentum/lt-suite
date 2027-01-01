@@ -113,6 +113,12 @@ test('rail 1: the plan\'s Background page passes at /run/background, by current(
   let env = makeEnv(shown(4), { location: { pathname: BG } });
   let r = await run(env, { background_page: 4 }, [textJob('10', '<p>ours</p>')]);
   await check(t, 'the Background page painted at /run/background: the item is written', [r.ok, byItem(r, 'p4-10').result], [true, 'written']);
+  r = await env.L.verify(CFG({ background_page: 4 }), { 4: [textJob('10', '<p>ours</p>')] });
+  await check(t, 'verify reads the Background page on its own route', [r.ok, r.fatal || null, r.counts && r.counts.ok], [true, null, 1]);
+  r = await env.L.verify(CFG({}), { 4: [textJob('10', '<p>ours</p>')] });
+  await check(t, 'verify without background_page refuses the route', r.fatal, 'not-a-run-page');
+  r = await env.L.fillPages(CFG({ background_page: 4 }), [{ page: 4, jobs: [] }]);
+  await check(t, 'a batch passes the location rail there too', r.fatal, 'batch-needs-ltnet');
   for (const [label, cfg] of [['no background_page', {}], ['background_page names another flow page', { background_page: 1 }]]) {
     env = makeEnv(shown(4), { location: { pathname: BG } });
     r = await run(env, cfg, [textJob('10', '<p>ours</p>')]);
@@ -280,6 +286,26 @@ test('rail 5: direct occupancy, every write path (a probe that sees none of them
   await check(t, 'categories: an unmeasured answer shape reads unknown, never empty', byItem(r, 'p4-15').result, 'occupancy-unknown-skipped');
   await check(t, 'nothing written over the student work', env.writes, 0);
   await check(t, 'the text skip reports a length, not the text', byItem(r, 'p4-10').chars, 'SECRET-STUDENT-TEXT'.length);
+});
+
+test('rail 5: an answer that is only an image or other media is occupied', async t => {
+  const img = '<p><img src="/f/a.png"></p>', ours = '<p>ours</p>', oh = hText('<p>old</p>');
+  const cell = (col, extra) => Object.assign({ row: 0, col, html: ours, h: hText(ours) }, extra || {});
+  const blind = { probe: async () => ({ ok: true, page_index: 4, panels: [] }) };
+  const make = () => makeEnv(e => fourPages(e, [
+    textPanel(e, '10', img), textPanel(e, '11', '<p><svg><path d="M0 0"/></svg></p>'), textPanel(e, '12', '<p></p>'),
+    textPanel(e, '13', '<p>old</p>' + img), textPanel(e, '14', '<p>1 &lt;img 2</p>'),
+    tablePanel(e, '15', [{ cells: [{ text: img }, {}] }]), tablePanel(e, '16', [{ cells: [{ text: '<p>old</p>' + img }, {}] }])
+  ]));
+  const jobs = [textJob('10', ours), textJob('11', ours), textJob('12', ours), textJob('13', ours, { oh }),
+    textJob('14', ours, { oh: hText('<p>1 &lt;img 2</p>') }),
+    { item: 'p4-15', panel_key: '15', kind: 'table', cells: [cell(0), cell(1)] },
+    { item: 'p4-16', panel_key: '16', kind: 'table', cells: [cell(0, { oh })] }];
+  const results = async (cfg, deps) => { const r = await run(make(), cfg, jobs, deps); return jobs.map(j => byItem(r, j.item).result); };
+  const skip = 'occupied-skipped', kept = 'changed-since-fill-skipped';
+  await check(t, 'fill, direct test', await results({}, blind), [skip, skip, 'written', skip, skip, skip, skip]);
+  await check(t, 'fill, with the probe', await results({}), [skip, skip, 'written', skip, skip, skip, skip]);
+  await check(t, 'replace keeps every image the student added', await results({ mode: 'replace' }), [kept, kept, 'written', kept, 'replaced', kept, kept]);
 });
 
 test('rail 6: table geometry', async t => {

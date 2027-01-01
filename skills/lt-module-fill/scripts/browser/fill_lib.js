@@ -230,6 +230,8 @@ const LtFillLib = (function () {
     const m = path.match(RUN_PAGE);
     if (!m) return { fatal: 'not-a-run-page' };
     const background = m[5] === 'background';
+    /* verify and a batch name no page: on this route the plan's Background page is the one. */
+    if (background && wantPage == null) wantPage = cfg.background_page;
     if (background && (wantPage == null || cfg.background_page == null ||
         Number(cfg.background_page) !== Number(wantPage))) return { fatal: 'not-a-run-page' };
     const inUrl = background ? null : Number(m[4]);
@@ -372,7 +374,11 @@ const LtFillLib = (function () {
     if (typeof cell.set !== 'function') return { err: 'no-cell-model' };
     return { cell };
   };
-  const cellText = cell => pageText(U((A(cell) || {}).content));
+  const cellHtml = cell => U((A(cell) || {}).content);
+  const cellText = cell => pageText(cellHtml(cell));
+  /* Work with no text of its own. The payload writes only <p> text, so any of it is the student's. */
+  const hasMedia = h => /<(img|svg|math|table|video|audio|iframe|object|embed|canvas|input|hr)\b/i.test(String(h ?? ''));
+  const cellHolds = cell => cellText(cell).length > 0 || hasMedia(cellHtml(cell));
 
   /* ---- live answers as canonical hashes, shared by the write receipt and verify ---- */
   const liveSelection = inp => models((A(inp) || {}).selectedAnswers).filter(n => Number.isInteger(n));
@@ -555,7 +561,7 @@ const LtFillLib = (function () {
     let pe = occ ? occ[key] : undefined;
     if (job.kind === 'table' && pe) {
       const rows = gridOf(inputOf(raw));
-      const filled = job.cells.filter(t => {const cell = cellAt(rows, t.row, t.col).cell; return cell && cellText(cell).length;}).length;
+      const filled = job.cells.filter(t => {const cell = cellAt(rows, t.row, t.col).cell; return cell && cellHolds(cell);}).length;
       pe = Object.assign({}, pe, {occupied: filled > 0});
     }
     // rail 3: the capture's flag, the live flag and the probe's flag, any one of them.
@@ -588,12 +594,13 @@ const LtFillLib = (function () {
     };
 
     if (job.kind === 'text') {
-      const before = pageText(U((A(inp) || {}).answer));
-      if (before.length) {
+      const html = U((A(inp) || {}).answer);
+      const before = pageText(html), media = hasMedia(html);
+      if (before.length || media) {
         const bh = djb2(before);
         if (bh === job.h) { rec.result = 'already-new'; rec.h = bh; return rec; }
         if (!replace) { rec.result = 'occupied-skipped'; rec.by = 'direct'; rec.chars = before.length; return rec; }
-        if (job.oh == null || bh !== job.oh) { rec.result = 'changed-since-fill-skipped'; rec.chars = before.length; return rec; }
+        if (media || job.oh == null || bh !== job.oh) { rec.result = 'changed-since-fill-skipped'; rec.chars = before.length; return rec; }
         rec.replacing = true;
       }
       if (!write(inp, () => inp.set('answer', job.html))) { rec.result = 'write-threw'; delete rec.replacing; return rec; }
@@ -611,7 +618,7 @@ const LtFillLib = (function () {
       let changed = 0, filled = 0;
       for (const t of targets) {
         const now = cellText(t.cell);
-        t.state = !now.length ? 'empty' : djb2(now) === t.job.h ? 'new' : (t.job.oh != null && djb2(now) === t.job.oh) ? 'ours' : 'other';
+        t.state = djb2(now) === t.job.h ? 'new' : hasMedia(cellHtml(t.cell)) ? 'other' : !now.length ? 'empty' : (t.job.oh != null && djb2(now) === t.job.oh) ? 'ours' : 'other';
         if (t.state !== 'empty') filled++;
         if (t.state === 'other' || (!replace && t.state !== 'empty')) changed++;
       }
@@ -622,7 +629,7 @@ const LtFillLib = (function () {
       if (!todo.length) { rec.result = 'already-new'; rec.cells_ok = targets.length + '/' + targets.length; return rec; }
       const tset = new Set(job.cells.map(t => t.row + ',' + t.col));
       let others = 0;
-      rows.forEach((row, r) => cellsOfRow(row).forEach((cell, ci) => { if (!tset.has(r + ',' + ci) && cellText(cell).length) others++; }));
+      rows.forEach((row, r) => cellsOfRow(row).forEach((cell, ci) => { if (!tset.has(r + ',' + ci) && cellHolds(cell)) others++; }));
       rec.other_cells_filled = others;
       const anyOurs = todo.some(t => t.state === 'ours');
       let threw = 0;
@@ -888,7 +895,7 @@ const LtFillLib = (function () {
     if (G.LtGuard && G.LtGuard.status().ok !== true) return {ok: false, fatal: 'guard-degraded', ...head};
     const fatal = (reason, extra) => Object.assign({ ok: false, fatal: reason }, head, extra || {}, { writes: 0, guard_trips: guardTrips() });
 
-    const loc = checkLocation(cfg, null);
+    const loc = await awaitLocation(cfg, null, ck, sw);
     if (loc.fatal) return fatal(loc.fatal, loc.run_in_url != null ? { run_in_url: loc.run_in_url } : {});
     if (!pagesWanted.length) return fatal('empty-batch');
     /* A batch needs a save calibration that holds on this page: LtNet present, a record of
@@ -984,7 +991,7 @@ const LtFillLib = (function () {
     // binds the full sha256 of the payload file on the host.
     if (cfg.source_payload_sha256) head.source_payload_sha16 = cfg.source_payload_sha256.slice(0, 16);
     if (G.LtGuard && G.LtGuard.status().ok !== true) return {ok: false, fatal: 'guard-degraded', ...head};
-    const loc = checkLocation(cfg, null);
+    const loc = await awaitLocation(cfg, null, ck, sw);
     if (loc.fatal) return Object.assign({ ok: false, fatal: loc.fatal }, head);
     const root = rootOf();
     if (!root) return Object.assign({ ok: false, fatal: 'no-lt-client' }, head);
