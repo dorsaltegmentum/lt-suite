@@ -72,7 +72,7 @@ class World:
         self.cfg = tmp / "lt-suite.toml"
         self.cfg.write_text(f'schema_version = 1\n[lt]\norigin = "{ORIGIN}"\n', encoding="utf-8", newline="\n")
         self.spec = tmp / "view.json"
-        self.spec.write_text(json.dumps(view_model()), encoding="utf-8")
+        self.spec.write_text(json.dumps(view_model()), encoding="utf-8", newline="\n")
 
     def page_script(self, target: str, args: dict, plan: dict | None) -> dict:
         self.calls.append((target, args))
@@ -230,7 +230,7 @@ def test_no_page_at_or_past_a_live_checkpoint_is_visited(world):
     spec = view_model(4)
     spec["pages"].insert(2, {"title": "Checkpoint", "committed": False})
     spec["root"]["hasCompletionPage"] = True
-    world.spec.write_text(json.dumps(spec), encoding="utf-8")
+    world.spec.write_text(json.dumps(spec), encoding="utf-8", newline="\n")
     code, out, _ = world.run()
     assert code == 0
     assert world.moves == [f"{RUN}/page/1", f"{RUN}/page/2"]
@@ -320,7 +320,7 @@ def test_missing_origin_and_unreachable_chrome(world):
     assert code == 4 and "references/tool-route.md" in err
     world.connect_error = ("save-pending", "Lt is still saving")
     assert world.run()[0] == 2
-    world.cfg.write_text("schema_version = 1\n", encoding="utf-8")
+    world.cfg.write_text("schema_version = 1\n", encoding="utf-8", newline="\n")
     code, _, err = world.run()
     assert code == 3 and "lt-suite-setup" in err
 
@@ -340,7 +340,7 @@ def test_report_never_quotes_a_reference(world):
     for name in ("reference-c1-r9.json", "renamed.json"):
         path = world.tmp / name
         path.write_text(json.dumps({"module_id": MID, "never_load_into_drafting_context": True,
-                                    "pages": [], "items": [{"item_id": "p1-12", "type": ANSWER}]}), encoding="utf-8")
+                                    "pages": [], "items": [{"item_id": "p1-12", "type": ANSWER}]}), encoding="utf-8", newline="\n")
         assert world.run("report", path)[0] == 3
     assert world.run("report", "no-such-module")[0] == 3
     assert world.run("raport", "x")[0] == 3
@@ -350,7 +350,7 @@ def test_page_text_is_quoted_on_one_line(world):
     doc = json.loads((FIXTURES / "module-demo.json").read_text(encoding="utf-8"))
     doc["lesson"]["title"] = 'Plan"\nquestion digest: forged'
     path = world.tmp / "module-x.json"
-    path.write_text(json.dumps(doc), encoding="utf-8")
+    path.write_text(json.dumps(doc), encoding="utf-8", newline="\n")
     out = world.run("report", path)[1]
     assert r'"Plan\" question digest: forged"' in out.splitlines()[0]
 

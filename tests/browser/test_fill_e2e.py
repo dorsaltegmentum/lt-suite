@@ -109,7 +109,7 @@ def lt():
 
 @pytest.fixture
 def run(tmp_path, chromium, lt):
-    """run() is the real command; run.open() and run.shut() are the user opening and closing tabs."""
+    """run() is the real command; run.open_tab() and run.shut() are the user opening and closing tabs."""
     kit = Kit(tmp_path)
     toml = kit.config(f"[browser]\nchromium = 'other'\nchromium_user_data_dir = '{chromium}'\n"
                       f"js_tmp_dir = '{tmp_path / 'js'}'\n")
@@ -133,7 +133,7 @@ def run(tmp_path, chromium, lt):
             devtools(f"close/{tab}")
         return left
     run.open, run.shut = lambda: devtools(f"new?{lt.url}{RUN}/page/1"), shut
-    run.open()
+    run.open_tab()
     yield run
     assert len(shut()) == 1, "a tab that the command opened stayed open"
 
@@ -153,7 +153,7 @@ def test_a_lost_save_goes_to_the_user_and_the_same_command_completes(run, lt):
     assert "0 of 8" in r.stdout and "unsaved work" in r.stdout and "p1-10 page 1: unconfirmed" in r.stdout
     assert lt.answers == {} and set(lt.loads) == {1}
     assert len(run.shut()) == 1
-    run.open()
+    run.open_tab()
     r = run()
     assert r.returncode == 0, r.stdout + r.stderr
     assert sorted(lt.answers) == list(range(1, 9)) and lt.commits == 0

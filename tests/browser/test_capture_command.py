@@ -75,7 +75,7 @@ def test_capture_of_a_run_with_images(chromium, make_cfg, site, tmp_path):
     for n in range(1, pages + 1):
         site.pages[f"{RUN}/page/{n}"] = page_html(n, pages)
     with chrome.connect(make_cfg(browser={"chromium_user_data_dir": chromium})) as browser:
-        tab = browser.open()
+        tab = browser.open_tab()
         browser.navigate(f"{site.url}{RUN}/page/1")
         r = capture(tmp_path, chromium, site)
         assert r.returncode == 0, r.stdout + r.stderr
@@ -99,7 +99,7 @@ def test_a_sign_in_page_on_the_way_goes_back_to_the_user(chromium, make_cfg, sit
     site.pages[f"{RUN}/page/1"] = page_html(1, 2)
     site.redirects[f"{RUN}/page/2"] = "/login"
     with chrome.connect(make_cfg(browser={"chromium_user_data_dir": chromium})) as browser:
-        tab = browser.open()
+        tab = browser.open_tab()
         browser.navigate(f"{site.url}{RUN}/page/1")
         r = capture(tmp_path, chromium, site)
         assert r.returncode == 2 and "/login" in r.stderr, r.stdout + r.stderr

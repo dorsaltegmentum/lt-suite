@@ -215,14 +215,14 @@ def test_no_port_file_and_a_bad_one(tmp_path, make_cfg):
     assert "chrome://inspect/#remote-debugging" in refused("no-browser", chrome.connect, cfg)
     f = tmp_path / "DevToolsActivePort"
     for text in ("", "99999\n/devtools/browser/x", "80\n/other", "80\n/devtools/browser/x y", "x\n/devtools/browser/x"):
-        f.write_text(text, encoding="utf-8")
+        f.write_text(text, encoding="utf-8", newline="\n")
         assert "not a DevTools port file" in refused("no-browser", chrome.connect, cfg)
 
 
 def test_a_dead_port_is_no_browser(tmp_path, make_cfg):
     with socket.create_server(("127.0.0.1", 0)) as s:
         port = s.getsockname()[1]
-    (tmp_path / "DevToolsActivePort").write_text(f"{port}\n/devtools/browser/x", encoding="utf-8")
+    (tmp_path / "DevToolsActivePort").write_text(f"{port}\n/devtools/browser/x", encoding="utf-8", newline="\n")
     refused("no-browser", chrome.connect,
             make_cfg(browser={"chromium": "other", "chromium_user_data_dir": str(tmp_path)}))
     refused("no-browser", chrome.connect, make_cfg(browser={"devtools_url": f"http://127.0.0.1:{port}"}))
@@ -237,8 +237,8 @@ def test_a_workspace_config_cannot_override_the_platform_adapter(tmp_path, monke
     from ltcore import config, paths
     platform = Path(str(paths.config_file()))
     platform.parent.mkdir(parents=True)
-    platform.write_text("[browser]\nadapter = 'manual-paste'\n", encoding="utf-8")
-    (tmp_path / "lt-suite.toml").write_text("[browser]\nadapter = 'auto'\n", encoding="utf-8")
+    platform.write_text("[browser]\nadapter = 'manual-paste'\n", encoding="utf-8", newline="\n")
+    (tmp_path / "lt-suite.toml").write_text("[browser]\nadapter = 'auto'\n", encoding="utf-8", newline="\n")
     monkeypatch.chdir(tmp_path)
     assert "workspace" in refused("no-browser", chrome.connect, config.load())
 
@@ -273,10 +273,10 @@ def test_profile_folders_match_lt_chrome(tmp_path):
         "  for (const b of ['chrome','chrome-beta','chrome-dev','chrome-canary','chromium','edge','brave','vivaldi','other']) {\n"
         "    const home = p === 'win32' ? 'C:\\\\H\\\\x' : '/h/x';\n"
         "    out.push([e, p, b, home, c.profileFolder(b, p, e, c.directories(p, e, home))]);\n"
-        "  }\nconsole.log(JSON.stringify(out));\n", encoding="utf-8")
+        "  }\nconsole.log(JSON.stringify(out));\n", encoding="utf-8", newline="\n")
     envs = [{}, {"XDG_CONFIG_HOME": "/cfg", "LOCALAPPDATA": "D:\\L"}, {"CHROME_CONFIG_HOME": "/chrome"}]
     p = subprocess.run(["node", str(script), str(REPO / "shared/lt_chrome/lt-chrome.cjs"), json.dumps(envs)],
-                       capture_output=True, text=True, timeout=60)
+                       capture_output=True, text=True, timeout=60, encoding="utf-8")
     rows = json.loads(p.stdout)
     assert len(rows) == 81
     for env, platform, browser, home, folder in rows:
@@ -293,7 +293,7 @@ def test_an_unsafe_devtools_socket_is_refused(tmp_path, make_cfg):
     path = folder / "d.sock"
     cfg = make_cfg(browser={"devtools_url": url, "devtools_socket": str(path)})
     assert "no socket" in refused("no-browser", chrome.connect, cfg)
-    path.write_text("", encoding="utf-8")
+    path.write_text("", encoding="utf-8", newline="\n")
     assert "not a Unix socket" in refused("no-browser", chrome.connect, cfg)
     path.unlink()
     with socket.socket(socket.AF_UNIX) as u:
@@ -351,7 +351,7 @@ def connect(chromium, make_cfg):
 @pytest.fixture
 def c(connect):
     with connect() as conn:
-        tab = conn.open()
+        tab = conn.open_tab()
         yield conn
         with contextlib.suppress(BrowserError):
             conn.close_tab(tab)
@@ -432,7 +432,7 @@ def test_a_page_dialog_while_loading_stays_open(c, site):
 
 def test_tabs_opened_here_are_the_only_ones_closed(c, site, connect):
     first = c.tab
-    second = c.open()
+    second = c.open_tab()
     assert c.tab == second and c.url() == "about:blank"
     c.navigate(site.url + "/three")
     with connect() as other:
@@ -446,7 +446,7 @@ def test_tabs_opened_here_are_the_only_ones_closed(c, site, connect):
 
 
 def test_closing_a_tab_keeps_unsaved_work(c, site):
-    tab = c.open()
+    tab = c.open_tab()
     c.navigate(site.url + "/one")
     c.call(UNSAVED)
     refused("save-pending", c.close_tab, tab)

@@ -81,7 +81,7 @@ class Tab:
         head = {"ok": True, "module": cfg["module_id"], "run": cfg["run_id"], "client_sig": SIG,
                 "doc_id": f"doc{self.doc:08}", "source_payload_sha16": cfg["source_payload_sha16"]}
         doc = (self.verify if m.group(1) == "verify" else self.fill)(cfg, jobs, head)
-        (self.logs / save_as).write_text(json.dumps(doc), encoding="utf-8")
+        (self.logs / save_as).write_text(json.dumps(doc), encoding="utf-8", newline="\n")
         return doc
 
     def fill(self, cfg, jobs, head):

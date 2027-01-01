@@ -41,13 +41,13 @@ def run(site, chromium, make_cfg, tmp_path):
     """A Visit on page 1 of the synthetic run."""
     doc = (HERE / "fixtures" / "plan-demo.json").read_text(encoding="utf-8")
     plan = tmp_path / "plan.json"
-    plan.write_text(doc.replace("https://lt.example.invalid", site.url), encoding="utf-8")
+    plan.write_text(doc.replace("https://lt.example.invalid", site.url), encoding="utf-8", newline="\n")
     for n in (1, 2, 4):
         site.pages[f"{RUN}/page/{n}"] = lt_page(n)
     js = tmp_path / "js"
     cfg = make_cfg(browser={"chromium": "other", "chromium_user_data_dir": str(chromium), "js_tmp_dir": str(js)})
     with chrome.connect(cfg) as c:
-        tab = c.open()
+        tab = c.open_tab()
         c.navigate(f"{site.url}{RUN}/page/1")
         v = Visit(c, cfg, plan, tmp_path / "logs")
         v.base, v.js = site.url + RUN, js
@@ -156,9 +156,9 @@ def test_run_takes_a_rendered_file(run):
 def test_run_refuses_any_other_file(run, tmp_path):
     good = Path(rendered(run, "return {ok: true};"))
     outside = tmp_path / "x.js"
-    outside.write_text(good.read_text(encoding="utf-8"), encoding="utf-8")
+    outside.write_text(good.read_text(encoding="utf-8"), encoding="utf-8", newline="\n")
     raw = run.js / "raw.js"
-    raw.write_text("async () => ({ok: true, guard_trips: 0})", encoding="utf-8")
+    raw.write_text("async () => ({ok: true, guard_trips: 0})", encoding="utf-8", newline="\n")
     for path in (outside, raw, tmp_path / "absent.js"):
         assert stopped(run.run, str(path)).code == "refused-script"
     assert stopped(run.run, str(good), args={"a": 1}).code == "refused-script"
@@ -183,5 +183,5 @@ def test_the_import_is_small():
     """A run must reach the browser in under 150 ms, so slow modules load on first use."""
     code = ("import sys; import ltcore.visit; "
             "print([m for m in ('ltcore.config', 'ltcore.store', 'http.client', 'ssl', 'asyncio', 'gzip') if m in sys.modules])")
-    p = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, cwd=REPO / "shared", timeout=60)
+    p = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, cwd=REPO / "shared", timeout=60, encoding="utf-8")
     assert p.stdout.strip() == "[]", p.stdout + p.stderr
