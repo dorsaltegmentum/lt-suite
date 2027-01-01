@@ -26,6 +26,9 @@ python3 "$S/page_kinds.py" mark --module M --mark N=trat|irat|not-rat --answer "
 python3 "$S/page_kinds.py" choose --module M --page N --fill sheet|draft|leave --answer "<words>"
 ```
 
-Only `page_kinds.py` and the fill read `rat.answers_dir` and `rat.answers_dirs`. Never open,
-list, quote, summarise or cite files there. Report pages stay held by the fill plan.
+Team answers go into the user's `rat.answers_dir` folder (more: `rat.answers_dirs`). Only
+`page_kinds.py` and the fill read it. Never open, list, quote, summarise or cite files there.
+After building a drafted tRAT, classify again with `--answers A` before `validate_answers.py`.
+
+Report pages mirror other pages: leave their items out of draft.json.
 Unmapped panels still need researched answers; their write path gets a todo.

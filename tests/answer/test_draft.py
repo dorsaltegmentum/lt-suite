@@ -190,6 +190,12 @@ def test_a_page_marked_team_builds_whatever_its_text_says(build, capture, run_py
         assert r.returncode in (0, 1), r.stdout + r.stderr
     r = build([CLAIM])
     assert r.returncode == 0, r.stdout + r.stderr
+    # references/scope.md: classify against the new file, then the validator accepts it too.
+    answers = str(tmp_path / "run/answers.json")
+    for script, *args in (["page_kinds.py", "classify", "--module", module, "--answers", answers],
+                          ["validate_answers.py", answers, "--module", module]):
+        r = run_py(str(SCRIPTS / script), *args, cwd=tmp_path, shared_on_path=False)
+    assert r.returncode == 0, r.stdout + r.stderr
 
 
 def test_an_individual_page_without_a_record_is_refused(build, capture, tmp_path):
